@@ -22,6 +22,7 @@ import { categoryFirstUse } from "./category-first-use";
 import { savingsGoal } from "./savings-goal";
 import { bankFee } from "./bank-fee";
 import { noSpendStreak } from "./no-spend-streak";
+import { offerExpiring } from "./offer-expiring";
 import { digest } from "./digest";
 import { monthEndCashflow } from "./month-end-cashflow";
 
@@ -30,6 +31,7 @@ export const TRIGGERS: TriggerDef[] = [
   budgetExceeded, budgetThreshold, budgetPace,
   billDue, ccDue, recurringPriceChange, recurringMissing, paycheckMissing,
   largeTransaction, merchantFrequency, newMerchant, lowBalance, ccUtilization, incomeReceived, duplicateCharge, spendingSpike, categoryFirstUse, savingsGoal, bankFee, noSpendStreak,
+  offerExpiring,
   digest,
   monthEndCashflow,
 ];
@@ -41,5 +43,6 @@ export const TRIGGER_GROUPS: { id: TriggerGroup; label: string }[] = [
   { id: "budgets", label: "Budgets" },
   { id: "bills", label: "Bills & recurring" },
   { id: "transactions", label: "Transactions & balances" },
+  { id: "offers", label: "Card offers" },
   { id: "digest", label: "Digest" },
 ];

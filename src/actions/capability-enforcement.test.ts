@@ -24,6 +24,7 @@ const GATES: Record<string, string[]> = {
   "tags.ts": ["EDIT_TRANSACTIONS"],
   "retirement.ts": ["MANAGE_RETIREMENT"],
   "card-rewards.ts": ["MANAGE_ACCOUNTS"],
+  "card-offers.ts": ["MANAGE_OFFERS"],
 };
 
 function read(file: string): string {

@@ -3,9 +3,10 @@ import Link from "next/link";
 const TABS = [
   { key: "accounts", label: "Accounts", href: "/accounts" },
   { key: "rewards", label: "Card Rewards", href: "/accounts/rewards" },
+  { key: "offers", label: "Offers", href: "/accounts/offers" },
 ] as const;
 
-export function AccountsTabs({ active }: { active: "accounts" | "rewards" }) {
+export function AccountsTabs({ active }: { active: "accounts" | "rewards" | "offers" }) {
   return (
     <nav className="mb-5 inline-flex rounded-full border border-line bg-surface p-1 text-sm">
       {TABS.map((tab) => {

@@ -17,6 +17,7 @@ import type {
 import type { RecurringSuggestion } from "@/lib/recurring-suggestions";
 import type { BudgetSuggestionsDTO } from "@/lib/budget-suggestions";
 import type { RewardCardDTO } from "@/lib/queries/card-rewards";
+import type { CardOfferDTO, CardOffersDTO } from "@/lib/queries/card-offers";
 import { findCatalogCard } from "@/lib/card-rewards/catalog";
 import { isoDay, periodStart, type CapProgressDTO } from "@/lib/card-rewards/rank";
 import { ROTATING_CAP_KEY } from "@/lib/card-rewards/types";
@@ -863,3 +864,65 @@ export const DEMO_CAP_PROGRESS: CapProgressDTO[] = [
     activated: true,
   },
 ];
+
+// ---------------------------------------------------------------------------
+// Card offers
+// ---------------------------------------------------------------------------
+
+function offerExpiry(daysOut: number): { expiresOn: string; daysLeft: number } {
+  const now = new Date();
+  const base = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  return { expiresOn: isoDay(new Date(base + daysOut * 86_400_000)), daysLeft: daysOut };
+}
+
+function demoOffer(
+  id: string,
+  merchant: string,
+  value: string,
+  daysOut: number,
+  account: { id: string; name: string },
+  score: number,
+  matches: { count: number; total: number },
+  flags: { pinned?: boolean; hidden?: boolean } = {},
+): CardOfferDTO {
+  const percent = /^(\d+)%/.exec(value);
+  const amount = /^\$(\d+)/.exec(value);
+  return {
+    id,
+    merchant,
+    value,
+    valuePercent: percent ? Number(percent[1]) : null,
+    valueAmount: amount ? Number(amount[1]) : null,
+    minSpend: null,
+    ...offerExpiry(daysOut),
+    cardLabel: account.name,
+    accountId: account.id,
+    accountName: account.name,
+    relevanceScore: score,
+    matchedTxnCount: matches.count,
+    matchedTxnTotal: matches.total,
+    lastSeenAt: day(1),
+    pinned: flags.pinned ?? false,
+    hidden: flags.hidden ?? false,
+  };
+}
+
+const DEMO_OFFER_FLEX = { id: "acct-cc-flex", name: "Freedom Flex" };
+const DEMO_OFFER_SAPPHIRE = { id: "acct-cc", name: "Sapphire Preferred" };
+
+export const DEMO_CARD_OFFERS: CardOffersDTO = {
+  relevant: [
+    demoOffer("offer-1", "Whole Foods Market", "10% back", 5, DEMO_OFFER_FLEX, 82, { count: 9, total: 742.18 }),
+    demoOffer("offer-2", "Shell", "$10 back", 11, DEMO_OFFER_FLEX, 64, { count: 6, total: 301.44 }),
+    demoOffer("offer-3", "Delta Air Lines", "5% back", 19, DEMO_OFFER_SAPPHIRE, 55, { count: 2, total: 918.0 }),
+    demoOffer("offer-4", "Chipotle", "15% back", 26, DEMO_OFFER_SAPPHIRE, 41, { count: 4, total: 68.5 }, { pinned: true }),
+  ],
+  other: [
+    demoOffer("offer-5", "Sunglass Hut", "20% back", 31, DEMO_OFFER_FLEX, 8, { count: 0, total: 0 }),
+    demoOffer("offer-6", "Hertz", "$25 back", 44, DEMO_OFFER_SAPPHIRE, 4, { count: 0, total: 0 }),
+  ],
+  hidden: [
+    demoOffer("offer-7", "Peloton", "$100 back", 52, DEMO_OFFER_FLEX, 12, { count: 0, total: 0 }, { hidden: true }),
+  ],
+  unmatchedCards: [],
+};

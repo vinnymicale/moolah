@@ -56,7 +56,13 @@ describe("household backfill", () => {
     // HouseholdMember and AuditLog are new tables, not renamed ones; the child
     // tables inherit scope through a parent relation and have no column here.
     // Tables added after households shipped are born with householdId.
-    const exempt = new Set(["HouseholdMember", "AuditLog", "CardRewardProfile", "CardCapProgress"]);
+    const exempt = new Set([
+      "HouseholdMember",
+      "AuditLog",
+      "CardRewardProfile",
+      "CardCapProgress",
+      "CardOffer",
+    ]);
     const missing = householdScopedModels()
       .filter((m) => !exempt.has(m))
       .filter(

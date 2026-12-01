@@ -109,6 +109,7 @@ model Household {
   employerMatches       EmployerMatch[]
   cardRewardProfiles    CardRewardProfile[]
   cardCapProgress       CardCapProgress[]
+  cardOffers            CardOffer[]
 
   @@index([ownerId])
 }
@@ -278,6 +279,7 @@ model FinancialAccount {
   employerMatch         EmployerMatch?
   ytdContributions      YtdContribution[]
   cardRewardProfile     CardRewardProfile?
+  cardOffers            CardOffer[]
 
   @@index([householdId])
 }
@@ -1010,4 +1012,75 @@ model CardCapProgress {
 
   @@unique([profileId, capKey, periodStart])
   @@index([householdId])
+}
+
+enum OfferSource {
+  CHASE
+  AMEX
+  BOA
+  MANUAL
+}
+
+/// A merchant offer activated on one credit card, imported from the issuer's
+/// offers page by scripts/chase-offers-bookmarklet.js. Household-scoped like
+/// CardRewardProfile: everyone in the household shares the cards.
+model CardOffer {
+  id          String    @id @default(cuid())
+  householdId String
+  household   Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+
+  /// Null when the scraped card label couldn't be matched to an account, so an
+  /// import never fails on an unrecognized card. SetNull so deleting an account
+  /// leaves its offers visible-but-orphaned rather than silently dropping them.
+  financialAccountId String?
+  financialAccount   FinancialAccount? @relation(fields: [financialAccountId], references: [id], onDelete: SetNull)
+
+  source OfferSource @default(CHASE)
+
+  /// As displayed by the issuer, e.g. "Cumberland Farms".
+  merchant     String
+  /// Lowercased, punctuation-stripped, suffix-trimmed. The join key against
+  /// transaction descriptions; see normalizeMerchant in src/lib/offers/match.ts.
+  merchantKey  String
+  /// Raw value string, e.g. "10% cash back" or "$15 back on $50+".
+  value        String
+  /// Parsed from `value` when it's unambiguous; null when it isn't (a tiered or
+  /// spend-threshold offer). Drives sorting and the notification's amount.
+  valuePercent Decimal? @db.Decimal(6, 3)
+  valueAmount  Decimal? @db.Decimal(14, 2)
+  /// Minimum spend to qualify, when the offer states one.
+  minSpend     Decimal? @db.Decimal(14, 2)
+
+  /// Null when the tile gave no parseable expiry. Treated as "unknown, show it"
+  /// rather than "never expires".
+  expiresOn DateTime?
+
+  /// The scraped card label, kept verbatim so an unmatched offer can be
+  /// reassigned by hand and so re-imports stay stable when an account is renamed.
+  cardLabel String
+
+  /// Relevance inputs, recomputed on import and on each sweep. Denormalized so
+  /// the list query doesn't aggregate the whole ledger per render.
+  matchedTxnCount Int       @default(0)
+  matchedTxnTotal Decimal   @default(0) @db.Decimal(14, 2)
+  lastSeenAt      DateTime?
+  /// 0-100. See scoreOffer in src/lib/offers/rank.ts.
+  relevanceScore  Int       @default(0)
+
+  /// User overrides on top of the score: pin keeps an offer in the shown list
+  /// regardless, hide removes it regardless.
+  pinned Boolean @default(false)
+  hidden Boolean @default(false)
+
+  /// Set when the user marks an offer as used, so it stops nagging.
+  usedAt DateTime?
+
+  firstImportedAt DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  /// A re-import updates in place. Value is in the key because a changed value
+  /// on the same merchant is a genuinely new offer.
+  @@unique([householdId, cardLabel, merchantKey, value])
+  @@index([householdId, expiresOn])
+  @@index([householdId, relevanceScore])
 }
