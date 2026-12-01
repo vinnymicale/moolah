@@ -1,5 +1,6 @@
 import cron, { type ScheduledTask } from "node-cron";
 import { prisma } from "@/lib/prisma";
+import { cleanupExpiredOffers } from "@/lib/offers/cleanup";
 import { runRules } from "./engine";
 
 let started = false;
@@ -29,6 +30,7 @@ export async function sweep(): Promise<void> {
     select: { user: { select: { id: true, membership: { select: { householdId: true } } } } },
     distinct: ["userId"],
   });
+  const cleaned = new Set<string>();
   for (const { user } of members) {
     const householdId = user.membership?.householdId;
     if (!householdId) continue;
@@ -36,6 +38,15 @@ export async function sweep(): Promise<void> {
       await runRules(user.id, householdId, { mode: "sweep" });
     } catch (e) {
       console.error(`[notifications] sweep failed for user ${user.id}:`, e);
+    }
+    // Long-lapsed offers go once per household, not once per member.
+    if (!cleaned.has(householdId)) {
+      cleaned.add(householdId);
+      try {
+        await cleanupExpiredOffers({ householdId });
+      } catch (e) {
+        console.error(`[notifications] offer cleanup failed for household ${householdId}:`, e);
+      }
     }
   }
 }

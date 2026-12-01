@@ -1,6 +1,6 @@
 import type { z } from "zod";
 
-export type TriggerGroup = "connection" | "budgets" | "bills" | "transactions" | "digest";
+export type TriggerGroup = "connection" | "budgets" | "bills" | "transactions" | "offers" | "digest";
 export type TriggerMode = "sweep" | "event";
 export type Severity = "info" | "warning" | "critical";
 

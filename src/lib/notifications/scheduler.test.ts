@@ -8,11 +8,14 @@ vi.mock("node-cron", () => ({
   default: { schedule: vi.fn(() => ({ stop: vi.fn() })) },
 }));
 vi.mock("@/lib/prisma", () => ({
-  prisma: { notificationRule: { findMany: vi.fn() } },
+  prisma: { notificationRule: { findMany: vi.fn() }, cardOffer: { deleteMany: vi.fn() } },
 }));
 vi.mock("./engine", () => ({ runRules: vi.fn() }));
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(prisma.cardOffer.deleteMany).mockResolvedValue({ count: 0 } as never);
+});
 afterEach(() => _resetSchedulerForTests());
 
 describe("startNotificationScheduler", () => {
@@ -42,6 +45,26 @@ describe("sweep", () => {
       { user: { id: "u2", membership: { householdId: "h2" } } },
     ] as never);
     vi.mocked(runRules).mockRejectedValueOnce(new Error("boom"));
+    await sweep();
+    expect(runRules).toHaveBeenCalledTimes(2);
+  });
+
+  it("cleans up long-lapsed offers once per household, not once per member", async () => {
+    vi.mocked(prisma.notificationRule.findMany).mockResolvedValue([
+      { user: { id: "u1", membership: { householdId: "h1" } } },
+      { user: { id: "u2", membership: { householdId: "h1" } } },
+      { user: { id: "u3", membership: { householdId: "h2" } } },
+    ] as never);
+    await sweep();
+    expect(prisma.cardOffer.deleteMany).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps sweeping when offer cleanup fails", async () => {
+    vi.mocked(prisma.notificationRule.findMany).mockResolvedValue([
+      { user: { id: "u1", membership: { householdId: "h1" } } },
+      { user: { id: "u2", membership: { householdId: "h2" } } },
+    ] as never);
+    vi.mocked(prisma.cardOffer.deleteMany).mockRejectedValueOnce(new Error("nope"));
     await sweep();
     expect(runRules).toHaveBeenCalledTimes(2);
   });

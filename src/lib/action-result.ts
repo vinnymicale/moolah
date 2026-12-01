@@ -2,7 +2,11 @@ import { PrismaClientKnownRequestError } from "@/generated/prisma/internal/prism
 import { ZodError } from "zod";
 import { ForbiddenError } from "@/lib/forbidden";
 
-export type ActionResult = { ok: true } | { ok: false; error: string };
+// `data` is how an action hands a value back. Most actions return nothing, so
+// for `T = void` it stays optional and a bare `{ ok: true }` is still valid.
+export type ActionResult<T = void> =
+  | ({ ok: true } & (void extends T ? { data?: T } : { data: T }))
+  | { ok: false; error: string };
 
 /**
  * An error whose message is written for the user and safe to send to the
@@ -22,10 +26,9 @@ function isNextControlFlowError(e: unknown): boolean {
  * a friendly `{ ok: false, error }` the client can display, rather than an
  * unhandled exception.
  */
-export async function run(fn: () => Promise<void>): Promise<ActionResult> {
+export async function run<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
   try {
-    await fn();
-    return { ok: true };
+    return { ok: true, data: await fn() } as ActionResult<T>;
   } catch (e) {
     if (isNextControlFlowError(e)) throw e;
     if (e instanceof ZodError) {
