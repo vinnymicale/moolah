@@ -1,6 +1,23 @@
 {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
   "buildCommand": "[ \"$VERCEL_ENV\" != \"production\" ] || prisma migrate deploy && prisma generate && next build",
   "installCommand": "npm install",
-  "regions": ["iad1"]
+  "regions": [
+    "iad1"
+  ],
+  "routes": [
+    {
+      "src": "/(transactions|calendar|budgets)",
+      "missing": [
+        {
+          "type": "header",
+          "key": "sec-fetch-mode"
+        }
+      ],
+      "mitigate": {
+        "action": "challenge"
+      }
+    }
+  ]
 }
