@@ -8,6 +8,14 @@ import { userTodayISO } from "@/lib/user-tz";
 
 const DEMO_MODE = process.env.DEMO_MODE === "true";
 
+// Cache the render for an hour. In demo mode these pages serve identical
+// public data to everyone, and a crawler hitting them was costing one
+// invocation plus a full origin transfer per request - enough to blow the
+// free tier. An hour keeps the demo's relative dates fresh. Real households
+// are unaffected: requirePageCapability() reads the session, which keeps the
+// render per-request so no one is served another household's data.
+export const revalidate = 3600;
+
 export default async function BudgetsPage({
   searchParams,
 }: {
