@@ -12,6 +12,19 @@
       "missing": [
         {
           "type": "header",
+          "key": "sec-fetch-mode",
+          "value": "navigate"
+        }
+      ],
+      "mitigate": {
+        "action": "challenge"
+      }
+    },
+    {
+      "src": "/api/auth/session",
+      "missing": [
+        {
+          "type": "header",
           "key": "sec-fetch-mode"
         }
       ],
