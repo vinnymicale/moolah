@@ -1,5 +1,6 @@
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@/generated/prisma/client";
+import { pgPoolConfig } from "@/lib/pg-ssl";
 
 // Prisma 7 uses driver adapters. PrismaPg accepts a standard postgres
 // connection string and works with Neon, local Postgres, or the bundled
@@ -11,7 +12,8 @@ const globalForPrisma = globalThis as unknown as {
 };
 
 function createClient() {
-  const adapter = new PrismaPg({ connectionString });
+  // pgPoolConfig moves an ambiguous sslmode out of the URL - see pg-ssl.ts.
+  const adapter = new PrismaPg(pgPoolConfig(connectionString));
   return new PrismaClient({ adapter });
 }
 
