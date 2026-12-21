@@ -5,6 +5,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { syncPlaidItem } from "@/lib/plaid-sync";
+import { describePlaidError, type PlaidFailure } from "@/lib/plaid-errors";
 
 // Only re-sync an item that hasn't synced within this window, so opening (or
 // reloading) the app repeatedly doesn't hammer Plaid. Bank data rarely changes
@@ -58,16 +59,50 @@ export async function findDueItems(opts: {
     where: {
       ...(opts.householdId ? { householdId: opts.householdId } : {}),
       OR: [
-        // Never synced - always due.
-        { lastSyncedAt: null },
+        // Never tried - always due.
+        { lastAttemptAt: null },
         // Healthy enough to run on the normal staleness window.
-        { failureCount: { lt: FAILURE_BACKOFF_THRESHOLD }, lastSyncedAt: stale },
+        { failureCount: { lt: FAILURE_BACKOFF_THRESHOLD }, lastAttemptAt: stale },
         // Repeatedly failing - retry, but only on the slower window.
-        { failureCount: { gte: FAILURE_BACKOFF_THRESHOLD }, lastSyncedAt: backoff },
+        { failureCount: { gte: FAILURE_BACKOFF_THRESHOLD }, lastAttemptAt: backoff },
       ],
     },
     select,
   });
+}
+
+/**
+ * Store why a sync failed and fire the connection alerts. Both the background
+ * sweep and the Sync button go through here, so neither can fail quietly.
+ */
+export async function recordSyncFailure(id: string, householdId: string, e: unknown): Promise<PlaidFailure> {
+  const failure = describePlaidError(e);
+  try {
+    const { failureCount } = await prisma.plaidItem.update({
+      where: { id },
+      data: {
+        error: failure.message,
+        errorCode: failure.code,
+        failureCount: { increment: 1 },
+        lastAttemptAt: new Date(),
+      },
+      select: { failureCount: true },
+    });
+    const { runHouseholdRules } = await import("@/lib/notifications/engine");
+    await runHouseholdRules(householdId, {
+      mode: "event",
+      event: {
+        kind: "plaid-sync-failed",
+        plaidItemId: id,
+        reauthRequired: failure.code === "ITEM_LOGIN_REQUIRED",
+        failureCount,
+        newTransactionIds: [],
+      },
+    });
+  } catch (err) {
+    console.error(`Could not record the sync failure for item ${id}:`, err);
+  }
+  return failure;
 }
 
 /**
@@ -88,14 +123,8 @@ export async function syncItems(items: { id: string; householdId: string }[]): P
       totals.balancesUpdated += r.balancesUpdated;
     } catch (e: unknown) {
       totals.failed++;
-      const msg = e instanceof Error ? e.message : "Sync failed";
       console.error(`Plaid sync error for item ${id}:`, e);
-      await prisma.plaidItem
-        .update({
-          where: { id },
-          data: { error: msg, failureCount: { increment: 1 }, lastSyncedAt: new Date() },
-        })
-        .catch(() => {});
+      await recordSyncFailure(id, householdId, e);
     }
   }
 

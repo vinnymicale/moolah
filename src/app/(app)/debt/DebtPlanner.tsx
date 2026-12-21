@@ -180,42 +180,44 @@ export function DebtPlanner({ debts }: { debts: AccountDTO[] }) {
                 />
               </div>
 
-              {/* Balance-over-time chart */}
-              <div className="card p-4">
-                <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold">
-                  <TrendingDown size={16} className="text-brand" /> Balance over time
-                </h2>
-                {!mounted ? <ChartSkeleton height={220} /> : (
-                <ResponsiveContainer width="100%" height={220}>
-                  <LineChart data={chartData} margin={{ left: 8, right: 8, top: 8 }}>
-                    <CartesianGrid stroke={theme.grid} vertical={false} />
-                    <XAxis
-                      dataKey="month"
-                      tick={{ fill: theme.axis, fontSize: 12 }}
-                      tickLine={false}
-                      axisLine={false}
-                      tickFormatter={(m) => (m % 12 === 0 ? `${m / 12}y` : "")}
-                    />
-                    <YAxis tick={{ fill: theme.axis, fontSize: 12 }} tickLine={false} axisLine={false} width={60} tickFormatter={(v) => formatUSDWhole(v)} />
-                    <Tooltip
-                      contentStyle={{ background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 8, fontSize: 12 }}
-                      labelFormatter={(m) => `Month ${m}`}
-                      formatter={(v) => [formatUSD(Number(v)), "Balance"]}
-                    />
-                    <Line type="monotone" dataKey="balance" stroke={theme.brand} strokeWidth={2.5} dot={false} isAnimationActive={!reducedMotion} />
-                  </LineChart>
-                </ResponsiveContainer>
-                )}
-              </div>
+              <div className="grid items-start gap-5 xl:grid-cols-2">
+                {/* Balance-over-time chart */}
+                <div className="card p-4">
+                  <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold">
+                    <TrendingDown size={16} className="text-brand" /> Balance over time
+                  </h2>
+                  {!mounted ? <ChartSkeleton height={300} /> : (
+                  <ResponsiveContainer width="100%" height={300}>
+                    <LineChart data={chartData} margin={{ left: 8, right: 8, top: 8 }}>
+                      <CartesianGrid stroke={theme.grid} vertical={false} />
+                      <XAxis
+                        dataKey="month"
+                        tick={{ fill: theme.axis, fontSize: 12 }}
+                        tickLine={false}
+                        axisLine={false}
+                        tickFormatter={(m) => (m % 12 === 0 ? `${m / 12}y` : "")}
+                      />
+                      <YAxis tick={{ fill: theme.axis, fontSize: 12 }} tickLine={false} axisLine={false} width={60} tickFormatter={(v) => formatUSDWhole(v)} />
+                      <Tooltip
+                        contentStyle={{ background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 8, fontSize: 12 }}
+                        labelFormatter={(m) => `Month ${m}`}
+                        formatter={(v) => [formatUSD(Number(v)), "Balance"]}
+                      />
+                      <Line type="monotone" dataKey="balance" stroke={theme.brand} strokeWidth={2.5} dot={false} isAnimationActive={!reducedMotion} />
+                    </LineChart>
+                  </ResponsiveContainer>
+                  )}
+                </div>
 
-              {/* Per-debt payoff order */}
-              <PayoffOrderList
-                perDebt={plan.perDebt}
-                accounts={activeReady}
-                cascade={cascade}
-                extraNum={extraNum}
-                strategy={strategy}
-              />
+                {/* Per-debt payoff order */}
+                <PayoffOrderList
+                  perDebt={plan.perDebt}
+                  accounts={activeReady}
+                  cascade={cascade}
+                  extraNum={extraNum}
+                  strategy={strategy}
+                />
+              </div>
             </>
           )}
           </>

@@ -133,7 +133,7 @@ describe("parseBankCsv - single debit/credit column", () => {
 
 describe("parseBankCsv - error handling", () => {
   it("reports an empty file", () => {
-    expect(parseBankCsv("")).toEqual({ rows: [], skipped: [], format: "Empty file", truncated: false });
+    expect(parseBankCsv("")).toEqual({ rows: [], skipped: [], format: "Empty file", truncated: false, positiveMeans: null });
   });
 
 
@@ -175,4 +175,49 @@ describe("guessCategoryName", () => {
   it("returns null when nothing matches", () => {
     expect(guessCategoryName("ACH Withdrawal VENMO PAYMENT", "EXPENSE")).toBeNull();
   });
+});
+
+describe("credit card exports", () => {
+  it("reads Chase payments as money in and sales as spending", () => {
+    const { rows } = parseBankCsv(
+      "Transaction Date,Post Date,Description,Category,Type,Amount,Memo\n" +
+        "12/01/2026,12/02/2026,COFFEE,Food,Sale,-4.50,\n" +
+        "12/03/2026,12/03/2026,Payment Thank You,,Payment,500.00,\n",
+    );
+    expect(rows.map((r) => r.type)).toEqual(["EXPENSE", "INCOME"]);
+  });
+
+  const discover =
+    "Trans. Date,Post Date,Description,Amount,Category\n" +
+    "12/01/2026,12/02/2026,COFFEE,4.50,Restaurants\n" +
+    "12/02/2026,12/02/2026,BOOKS,20.00,Merchandise\n" +
+    "12/03/2026,12/03/2026,INTERNET PAYMENT - THANK YOU,-500.00,Payments and Credits\n";
+
+  it("spots a file that lists purchases as positive amounts", () => {
+    const res = parseBankCsv(discover);
+    expect(res.positiveMeans).toBe("EXPENSE");
+    expect(res.rows.map((r) => r.type)).toEqual(["EXPENSE", "EXPENSE", "INCOME"]);
+  });
+
+  it("lets the user overrule the guess", () => {
+    const res = parseBankCsv(discover, { positiveMeans: "INCOME" });
+    expect(res.rows.map((r) => r.type)).toEqual(["INCOME", "INCOME", "EXPENSE"]);
+  });
+
+  it("keeps the usual bank convention for a checking export that pays a card", () => {
+    const res = parseBankCsv(
+      "Date,Description,Amount\n2026-12-01,PAYROLL,2000\n2026-12-02,CHASE AUTOPAY PAYMENT,-300\n2026-12-03,RENT,-900\n",
+    );
+    expect(res.positiveMeans).toBe("INCOME");
+  });
+
+  it("has nothing to ask when the columns already say which way money moved", () => {
+    const res = parseBankCsv("Date,Description,Debit,Credit\n2026-12-01,COFFEE,4.50,\n");
+    expect(res.positiveMeans).toBeNull();
+  });
+});
+
+it("reads a refund in Moolah's own export as money in", () => {
+  const { rows } = parseBankCsv("Date,Type,Amount,Description\n2026-12-01,REFUND,30,Costco\n2026-12-02,EXPENSE,80,Costco\n");
+  expect(rows.map((r) => [r.type, r.amount])).toEqual([["INCOME", 30], ["EXPENSE", 80]]);
 });

@@ -1,5 +1,6 @@
 import { CreditCard } from "lucide-react";
 import { formatUSD, formatUSDWhole } from "@/lib/money";
+import { isRefund } from "@/lib/refunds";
 import type { CalendarEvent, CcDueEvent } from "@/lib/calendar";
 import { compact, isStatementPayment } from "./calendar-utils";
 import { daysUntilDate } from "@/lib/dates";
@@ -12,6 +13,7 @@ export function DayCell({
   projBalance,
   inMonth,
   isToday,
+  slots,
   lastCol,
   lastRow,
   colorFor,
@@ -26,6 +28,8 @@ export function DayCell({
   projBalance?: number;
   inMonth: boolean;
   isToday: boolean;
+  /** How many chips fit in the cell before collapsing into "+N more". */
+  slots: number;
   lastCol: boolean;
   lastRow: boolean;
   colorFor: (e: CalendarEvent) => string;
@@ -36,13 +40,13 @@ export function DayCell({
 }) {
   const day = Number(iso.slice(8, 10));
   // Reserve slots for CC due chips so they don't crowd out transactions.
-  const maxTxns = Math.max(0, 3 - ccDues.length);
+  const maxTxns = Math.max(0, slots - ccDues.length);
   const visible = events.slice(0, maxTxns);
   const extra = events.length - visible.length;
 
   return (
     <div
-      className={`group relative min-h-24 cursor-pointer p-1.5 md:min-h-28 ${lastCol ? "" : "border-r"} ${lastRow ? "" : "border-b"} border-line ${
+      className={`group relative min-h-24 min-w-0 cursor-pointer p-0.5 sm:p-1.5 md:min-h-28 lg:min-h-[max(7rem,calc((100vh-19rem)/6))] ${lastCol ? "" : "border-r"} ${lastRow ? "" : "border-b"} border-line ${
         inMonth ? "" : "bg-surface2/40"
       }`}
       onClick={onAdd}
@@ -56,7 +60,7 @@ export function DayCell({
           {day}
         </span>
         {projBalance !== undefined && (
-          <span className={`hidden text-[10px] money sm:inline ${projBalance < 0 ? "text-expense" : "text-muted"}`}>
+          <span className={`hidden text-[10px] money sm:inline 2xl:text-xs ${projBalance < 0 ? "text-expense" : "text-muted"}`}>
             {formatUSDWhole(projBalance)}
           </span>
         )}
@@ -69,7 +73,7 @@ export function DayCell({
             <button
               key={due.accountId}
               onClick={(ev) => { ev.stopPropagation(); onCcDue(due); }}
-              className="flex w-full items-center gap-1 rounded border border-warning/40 bg-warning/10 px-1 py-0.5 text-left text-[11px] leading-tight hover:bg-warning/20"
+              className="flex w-full items-center gap-0.5 rounded border border-warning/40 bg-warning/10 px-0.5 py-0.5 text-left text-[10px] leading-tight sm:gap-1 sm:px-1 sm:text-[11px] 2xl:text-xs hover:bg-warning/20"
               title={`${due.accountName} payment due${due.statementBalance !== null ? ` · ${formatUSD(due.statementBalance)}` : ""}`}
             >
               <CreditCard size={10} className={`shrink-0 ${urgent ? "text-expense" : "text-warning"}`} />
@@ -87,12 +91,12 @@ export function DayCell({
               ev.stopPropagation();
               onEvent(e);
             }}
-            className={`flex w-full items-center gap-1 rounded px-1 py-0.5 text-left text-[11px] leading-tight hover:bg-surface2 ${
+            className={`flex w-full items-center gap-0.5 rounded py-0.5 text-left text-[10px] leading-tight sm:gap-1 sm:px-1 sm:text-[11px] 2xl:text-xs hover:bg-surface2 ${
               e.isVirtual ? "opacity-60" : ""
             }`}
-            title={`${e.description} · ${formatUSD(e.amount)}${e.isVirtual ? " (expected)" : !e.cleared && e.plaidTransactionId ? " (pending)" : ""}`}
+            title={`${e.description} · ${formatUSD(Math.abs(e.amount))}${isRefund(e) ? " refund" : ""}${e.isVirtual ? " (expected)" : !e.cleared && e.plaidTransactionId ? " (pending)" : ""}`}
           >
-            <span className={`h-2 w-2 shrink-0 rounded-full ${!e.cleared && !e.isVirtual ? "opacity-50" : ""}`} style={{ backgroundColor: colorFor(e) }} />
+            <span className={`h-1.5 w-1.5 shrink-0 rounded-full sm:h-2 sm:w-2 ${!e.cleared && !e.isVirtual ? "opacity-50" : ""}`} style={{ backgroundColor: colorFor(e) }} />
             <span className="hidden flex-1 truncate sm:inline">{e.description}</span>
             <Amount type={e.type} amount={e.amount} isTransfer={e.isTransfer} asExpense={isStatementPayment(e)} format={compact} className="ml-auto shrink-0" />
           </button>

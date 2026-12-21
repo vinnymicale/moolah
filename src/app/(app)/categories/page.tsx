@@ -36,7 +36,7 @@ export default async function CategoriesPage({
   }
 
   return (
-    <div className="stagger mx-auto max-w-5xl">
+    <div className="stagger page-shell">
       <PageHeader title="Categories & Rules" subtitle="Organize categories, tags and automation rules." />
 
       <div className="mb-5 flex w-fit gap-1 rounded-lg border border-line bg-surface2 p-1 text-sm">

@@ -10,6 +10,7 @@
 // configured folder, so list()/delete() work off the same filename the rest of
 // the backup system uses (see BackupDestination).
 
+import { BackupError } from "./errors";
 import { type BackupDestination, type StoredBackup, isBackupName } from "./destination";
 
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -23,6 +24,12 @@ export interface GDriveCredentials {
   // The Drive folder id backups live in. Required: a folder keeps backups out of
   // the user's Drive root and lets retention prune only this app's files.
   folderId: string;
+}
+
+/** Google's own wording goes to the log; Settings shows which step failed and the status. */
+function driveError(step: string, status: number, detail: string): BackupError {
+  console.error(`Google Drive ${step} failed (${status}): ${detail}`);
+  return new BackupError(`Google Drive ${step} failed (${status}).`);
 }
 
 export function isGDriveCredentials(c: unknown): c is GDriveCredentials {
@@ -58,12 +65,12 @@ async function accessToken(creds: GDriveCredentials): Promise<string> {
     // after 7 days because the OAuth consent screen is still in "Testing").
     // Retrying can't fix that, so point the user at the actual remedy.
     if (detail.includes("invalid_grant")) {
-      throw new Error(
+      throw new BackupError(
         "Google Drive refresh token has expired or been revoked. Generate a new refresh token and paste it in Settings. " +
           "If this keeps happening, your OAuth consent screen is in \"Testing\" mode, which expires tokens after 7 days - publish it to Production to get long-lived tokens.",
       );
     }
-    throw new Error(`Google token exchange failed (${res.status}): ${detail}`);
+    throw driveError("sign-in", res.status, detail);
   }
   const json = (await res.json()) as { access_token?: string };
   if (!json.access_token) throw new Error("Google token response had no access_token.");
@@ -109,7 +116,7 @@ export class GDriveDestination implements BackupDestination {
       body,
     });
     if (!res.ok) {
-      throw new Error(`Google Drive upload failed (${res.status}): ${await safeText(res)}`);
+      throw driveError("upload", res.status, await safeText(res));
     }
   }
 
@@ -128,7 +135,7 @@ export class GDriveDestination implements BackupDestination {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) {
-        throw new Error(`Google Drive list failed (${res.status}): ${await safeText(res)}`);
+        throw driveError("list", res.status, await safeText(res));
       }
       const json = (await res.json()) as {
         files?: { name: string }[];
@@ -154,7 +161,7 @@ export class GDriveDestination implements BackupDestination {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!lookup.ok) {
-      throw new Error(`Google Drive lookup failed (${lookup.status}): ${await safeText(lookup)}`);
+      throw driveError("lookup", lookup.status, await safeText(lookup));
     }
     const json = (await lookup.json()) as { files?: { id: string }[] };
     for (const file of json.files ?? []) {
@@ -164,7 +171,7 @@ export class GDriveDestination implements BackupDestination {
       });
       // 404 means it's already gone - fine for a delete.
       if (!res.ok && res.status !== 404) {
-        throw new Error(`Google Drive delete failed (${res.status}): ${await safeText(res)}`);
+        throw driveError("delete", res.status, await safeText(res));
       }
     }
   }

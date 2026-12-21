@@ -38,7 +38,7 @@ export default async function CalendarPage({
   ]);
 
   return (
-    <div className="stagger mx-auto max-w-6xl">
+    <div className="stagger w-full">
       <CalendarView
         data={data}
         accounts={accounts}

@@ -49,7 +49,7 @@ function post(body: unknown): Request {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  forRoute.mockResolvedValue({ ctx: { userId: "u1", householdId: "h1" } } as never);
+  forRoute.mockResolvedValue({ ctx: { userId: "u1", householdId: "h1", can: () => true } } as never);
   demoMock.mockReturnValue(false);
   rateLimit.mockReturnValue({ allowed: true, retryAfterSec: 0 } as never);
   commit.mockResolvedValue("Saved Market run for $42.50.");
@@ -74,12 +74,14 @@ describe("POST /api/chat/confirm", () => {
     expect(commit).not.toHaveBeenCalled();
   });
 
-  // Both, because there is no sense in letting someone commit an AI write they
-  // were never allowed to stage.
-  it("asks for the capabilities staging and hand-editing would need", async () => {
-    await POST(post({ staged }));
+  it("asks for the permission that change needs by hand", async () => {
+    const can = vi.fn().mockReturnValue(false);
+    forRoute.mockResolvedValue({ ctx: { userId: "u1", householdId: "h1", can } } as never);
+    const res = await POST(post({ staged }));
     expect(forRoute).toHaveBeenCalledWith("USE_CHAT");
-    expect(forRoute).toHaveBeenCalledWith("EDIT_TRANSACTIONS");
+    expect(can).toHaveBeenCalledWith("EDIT_TRANSACTIONS");
+    expect(res.status).toBe(403);
+    expect(commit).not.toHaveBeenCalled();
   });
 
   it("refuses to write in demo mode", async () => {

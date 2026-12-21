@@ -14,6 +14,7 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Generated artifacts - not our source.
     "coverage/**",
+    ".worktrees/**",
     "src/generated/**",
   ]),
 ]);

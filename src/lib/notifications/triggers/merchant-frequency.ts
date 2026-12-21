@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { formatUSD, toNumber } from "@/lib/money";
-import { addUTCDays, parseISODay } from "@/lib/dates";
+import { addUTCDays, isoDay, parseISODay, startOfUTCWeek } from "@/lib/dates";
 import type { TriggerDef, TriggerEvent } from "../types";
 
 export const merchantFrequency: TriggerDef = {
@@ -25,11 +25,12 @@ export const merchantFrequency: TriggerDef = {
   sampleVars: { merchant: "Uber", count: "5", total: "$74.50" },
   async evaluate(ctx) {
     const { count } = ctx.params as { count: number };
-    const weekStart = addUTCDays(parseISODay(ctx.todayISO), -7);
+    const today = parseISODay(ctx.todayISO);
+    const weekStart = addUTCDays(today, -7);
     const rows = await prisma.transaction.groupBy({
       by: ["description"],
       where: {
-        householdId: ctx.householdId, deletedAt: null, isTransfer: false, type: "EXPENSE",
+        householdId: ctx.householdId, deletedAt: null, isTransfer: false, type: "EXPENSE", amount: { gt: 0 },
         date: { gte: weekStart },
       },
       _count: { _all: true },
@@ -39,7 +40,7 @@ export const merchantFrequency: TriggerDef = {
     for (const r of rows) {
       if (r._count._all < count) continue;
       events.push({
-        dedupeKey: `merchant-frequency-spike:${r.description.toLowerCase()}:${ctx.todayISO}`,
+        dedupeKey: `merchant-frequency-spike:${r.description.toLowerCase()}:${isoDay(startOfUTCWeek(today))}`,
         vars: {
           merchant: r.description,
           count: String(r._count._all),

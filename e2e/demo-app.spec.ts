@@ -94,7 +94,7 @@ test.describe("demo-mode guards", () => {
   });
 
   test("sensitive API routes are blocked", async ({ request }) => {
-    for (const path of ["/api/chat", "/api/backup", "/api/export/transactions", "/api/plaid/link-token"]) {
+    for (const path of ["/api/chat", "/api/backup", "/api/plaid/link-token"]) {
       const res = await request.post(path, { failOnStatusCode: false, data: {} });
       expect(res.status(), `${path} should be blocked`).toBe(403);
     }

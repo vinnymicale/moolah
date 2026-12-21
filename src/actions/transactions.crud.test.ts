@@ -6,7 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
-vi.mock("@/lib/household", () => ({ requireCapability: vi.fn() }));
+vi.mock("@/lib/household", () => ({ requireCapability: vi.fn(), checkCapability: vi.fn() }));
 
 const demoMode = { value: false };
 vi.mock("@/lib/demo-guard", () => ({ isDemoMode: () => demoMode.value }));
@@ -213,7 +213,7 @@ describe("updateTransactionAction", () => {
   });
 
   it("replaces splits wholesale and rewrites the row", async () => {
-    txn.findFirst.mockResolvedValue({ id: "t1", cleared: false } as never);
+    txn.findFirst.mockResolvedValue({ id: "t1", cleared: false, editedFields: [], splits: [], tags: [] } as never);
     const result = await updateTransactionAction("t1", { ...baseInput, cleared: false });
 
     expect(result).toEqual({ ok: true });

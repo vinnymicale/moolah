@@ -125,3 +125,8 @@ export function formatSigned(value: MoneyInput): string {
   const sign = n > 0 ? "+" : n < 0 ? "-" : "";
   return `${sign}${usd.format(Math.abs(n))}`;
 }
+
+/** A progress bar's width. Refunds can take a category's spending below zero. */
+export function clampPercent(percent: number): number {
+  return Math.min(100, Math.max(0, percent));
+}

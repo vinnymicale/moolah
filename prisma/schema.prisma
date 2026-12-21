@@ -27,6 +27,10 @@ model User {
   // one. The app layout forces a change before any page renders.
   mustChangePassword Boolean @default(false)
 
+  // Copied into the session token at sign-in. Bumping it signs out every
+  // session issued before, e.g. when the password changes.
+  sessionVersion Int @default(0)
+
   accounts Account[] // OAuth accounts (Auth.js)
   sessions Session[]
 
@@ -35,6 +39,7 @@ model User {
   notificationChannels NotificationChannel[]
   notificationRules    NotificationRule[]
   notifications        Notification[]
+  savedFilters         SavedFilter[]
 
   ownedHouseholds Household[]      @relation("HouseholdOwner")
   membership      HouseholdMember?
@@ -108,6 +113,7 @@ model Household {
   ytdContributions      YtdContribution[]
   employerMatches       EmployerMatch[]
   cardRewardProfiles    CardRewardProfile[]
+  reconciliations       Reconciliation[]
   cardCapProgress       CardCapProgress[]
   cardOffers            CardOffer[]
 
@@ -280,6 +286,7 @@ model FinancialAccount {
   ytdContributions      YtdContribution[]
   cardRewardProfile     CardRewardProfile?
   cardOffers            CardOffer[]
+  reconciliations       Reconciliation[]
 
   @@index([householdId])
 }
@@ -308,6 +315,10 @@ model Category {
   color    String       @default("#64748b")
   icon     String       @default("tag")
   isSystem Boolean      @default(false)
+
+  // Names of categories merged into this one. Bank and CSV imports look
+  // categories up by name, so theirs keep landing here.
+  aliases String[] @default([])
 
   parentId String?
   parent   Category?  @relation("CategoryChildren", fields: [parentId], references: [id], onDelete: SetNull)
@@ -382,12 +393,16 @@ model RuleRunChange {
   prevDescription    String?
   hadCategory        Boolean  @default(false)
   prevCategoryId     String?
+  // What the run wrote, so undo can tell its own value from a later edit.
+  newDescription     String?
+  newCategoryId      String?
   hadTransfer        Boolean  @default(false)
   prevIsTransfer     Boolean?
   prevTransferPeerId String?
   // Splits the run created (undo deletes them). Prior splits are never
   // overwritten - a split only applies to a transaction that had none.
   createdSplits      Boolean  @default(false)
+  createdSplitIds    String[] @default([])
   // Tag ids the run connected, so undo disconnects exactly those.
   addedTagIds        String[]
 
@@ -408,6 +423,9 @@ model Transaction {
   categoryId String?
   category   Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
 
+  // Amounts are positive, with the direction in `type`. The exception is a
+  // refund: an EXPENSE with a negative amount, so summing a category's expenses
+  // takes the refund off what was spent there.
   type        TxnType
   amount      Decimal  @db.Decimal(14, 2)
   date        DateTime
@@ -444,6 +462,10 @@ model Transaction {
   attachments  Attachment[]
   contribution Contribution?
 
+  // The bank statement this was checked off against, if any.
+  reconciliationId String?
+  reconciliation   Reconciliation? @relation(fields: [reconciliationId], references: [id], onDelete: SetNull)
+
   // Soft delete: set when the user deletes a transaction. Deleted rows are
   // hidden everywhere but kept so they can be restored from the trash, and so a
   // re-imported Plaid charge can be matched by plaidTransactionId rather than
@@ -456,6 +478,10 @@ model Transaction {
   // copy - which arrives unflagged - still surfaces for review.
   dedupIgnored Boolean @default(false)
 
+  // Fields the user changed by hand on a bank transaction. Sync leaves these
+  // alone when the bank later updates the charge or it posts.
+  editedFields String[] @default([])
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -463,6 +489,28 @@ model Transaction {
   @@index([accountId])
   @@index([categoryId])
   @@index([householdId, deletedAt])
+  @@index([reconciliationId])
+}
+
+// A bank statement whose balance was matched, transaction by transaction. Each
+// one opens at the balance the previous one closed on.
+model Reconciliation {
+  id          String           @id @default(cuid())
+  householdId String
+  household   Household        @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  accountId   String
+  account     FinancialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  startDate      DateTime
+  statementDate  DateTime
+  openingBalance Decimal  @db.Decimal(14, 2)
+  closingBalance Decimal  @db.Decimal(14, 2)
+  createdAt      DateTime @default(now())
+
+  transactions Transaction[]
+
+  @@unique([accountId, statementDate])
+  @@index([householdId])
 }
 
 // One slice of a split transaction: part of the parent's amount attributed to a
@@ -620,8 +668,12 @@ model PlaidItem {
   institutionName String?
   // Cursor for /transactions/sync — null means "first sync not yet done".
   cursor          String?
+  // Last sync that worked. Failures leave it alone so a broken bank looks stale.
   lastSyncedAt    DateTime?
+  // Last sync that was tried, successful or not. Paces the background retries.
+  lastAttemptAt   DateTime?
   error           String? // last sync error message, if any
+  errorCode       String? // Plaid's code for it, e.g. ITEM_LOGIN_REQUIRED
   failureCount    Int       @default(0)
 
   createdAt DateTime @default(now())
@@ -757,6 +809,18 @@ model Notification {
   @@unique([ruleId, dedupeKey])
   @@index([userId, firedAt])
   @@index([userId, readAt])
+}
+
+// A named set of transaction filters. Per user, like notifications.
+model SavedFilter {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  filter    Json
+  createdAt DateTime @default(now())
+
+  @@unique([userId, name])
 }
 
 model Tag {

@@ -6,7 +6,7 @@ const demoMode = { value: false };
 vi.mock("@/lib/demo-guard", () => ({ isDemoMode: () => demoMode.value }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    transaction: { create: vi.fn(), update: vi.fn(), findFirst: vi.fn(), findMany: vi.fn() },
+    transaction: { create: vi.fn(), update: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
     transactionSplit: { deleteMany: vi.fn() },
     tag: { findMany: vi.fn(), create: vi.fn(), findFirst: vi.fn() },
     category: { findFirst: vi.fn() },
@@ -63,7 +63,7 @@ describe("createTransactionAction tags", () => {
 
 describe("updateTransactionAction tags", () => {
   it("replaces tags with set when tags are provided", async () => {
-    vi.mocked(prisma.transaction.findFirst).mockResolvedValue({ id: "x1", householdId: "h1" } as never);
+    vi.mocked(prisma.transaction.findFirst).mockResolvedValue({ id: "x1", householdId: "h1" , editedFields: [], splits: [], tags: [] } as never);
     vi.mocked(prisma.tag.findMany).mockResolvedValue([{ id: "t1", name: "Trip" }] as never);
     vi.mocked(prisma.transaction.update).mockResolvedValue({ id: "x1" } as never);
 
@@ -74,7 +74,7 @@ describe("updateTransactionAction tags", () => {
   });
 
   it("leaves tags untouched when tags is undefined", async () => {
-    vi.mocked(prisma.transaction.findFirst).mockResolvedValue({ id: "x1", householdId: "h1" } as never);
+    vi.mocked(prisma.transaction.findFirst).mockResolvedValue({ id: "x1", householdId: "h1" , editedFields: [], splits: [], tags: [] } as never);
     vi.mocked(prisma.transaction.update).mockResolvedValue({ id: "x1" } as never);
 
     const res = await updateTransactionAction("x1", { ...base });

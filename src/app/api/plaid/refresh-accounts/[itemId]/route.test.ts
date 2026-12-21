@@ -131,10 +131,10 @@ describe("POST /api/plaid/refresh-accounts/[itemId]", () => {
     expect(syncAccounts).toHaveBeenCalledTimes(1);
   });
 
-  it("500s when Plaid fails", async () => {
+  it("502s when Plaid fails", async () => {
     syncAccounts.mockRejectedValue(new Error("ITEM_LOGIN_REQUIRED"));
     const res = await run({});
-    expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe("ITEM_LOGIN_REQUIRED");
+    expect(res.status).toBe(502);
+    expect((await res.json()).error).toMatch(/^Couldn't refresh accounts/);
   });
 });

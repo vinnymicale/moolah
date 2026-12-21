@@ -1,36 +1,27 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  ChevronLeft, ChevronRight, Search, Plus, Download, Clock,
-  CheckSquare, Square, Trash, Trash2, X, CheckCircle2, StickyNote, BookmarkPlus, ArrowLeftRight, Pencil, Paperclip, Copy,
-} from "lucide-react";
+import { BookmarkPlus, CheckSquare, ChevronLeft, ChevronRight, Copy, Download, Paperclip, Plus, Search, Square, Trash } from "lucide-react";
+import { Amount } from "@/components/Amount";
 import { TransactionModal } from "@/components/TransactionModal";
 import { TrashDrawer } from "./TrashDrawer";
-import { DedupModal } from "../accounts/PlaidLinkButton";
-import { TxnAvatar } from "@/components/TxnAvatar";
+import { BulkActionBar } from "./BulkActionBar";
+import { DedupModal } from "./DedupModal";
+import { ACCOUNT_COLUMN, AMOUNT_COLUMN, CATEGORY_COLUMN, DATE_COLUMN, TransactionRow } from "./TransactionRow";
 import { FilterSidebar, type FilterGroup } from "./FilterSidebar";
 import { formatUSD } from "@/lib/money";
-import { monthLabel, formatMonthDayYear } from "@/lib/dates";
-import { useConfirmAction } from "@/lib/useConfirmAction";
+import { monthLabel } from "@/lib/dates";
 import { Modal } from "@/components/Modal";
-import {
-  bulkSetCategoryAction, bulkSetAccountAction, bulkSetClearedAction, bulkDeleteTransactionsAction,
-  pairTransfersAction, unpairTransferAction, bulkAddTagAction, bulkRemoveTagAction,
-  matchingTransactionIdsAction,
-} from "@/actions/transactions";
-import { createTagAction } from "@/actions/tags";
+import { matchingTransactionIdsAction } from "@/actions/transactions";
 import type { AccountDTO, CategoryDTO, TagDTO, TransactionDTO, TransactionsPageDTO } from "@/lib/queries";
 import { toggleInSet } from "@/lib/collections";
-import { usePersistentState } from "@/lib/usePersistentState";
-import { Amount } from "@/components/Amount";
 import { ManageFilters } from "./ManageFilters";
-import { endOfMonthDay, toSet, type SavedFilter, type StatusOpt, type TxnTypeOpt } from "./transactions-utils";
+import { endOfMonthDay, toSet, type StatusOpt, type TxnTypeOpt } from "./transactions-utils";
+import { useSavedFilters } from "./useSavedFilters";
+import type { SavedFilter } from "@/lib/saved-filters";
 
-const SAVED_FILTERS_KEY = "txnSavedFilters";
-const NO_FILTERS: SavedFilter[] = [];
 
 export function TransactionsList({
   txnPage,
@@ -55,6 +46,8 @@ export function TransactionsList({
   focusId = "",
   customFrom = "",
   customTo = "",
+  canExport = false,
+  savedFilters: filtersOnAccount = null,
 }: {
   txnPage: TransactionsPageDTO;
   accounts: AccountDTO[];
@@ -79,6 +72,9 @@ export function TransactionsList({
   focusId?: string;
   customFrom?: string;
   customTo?: string;
+  canExport?: boolean;
+  /** Null in the demo, which keeps them in the browser. */
+  savedFilters?: SavedFilter[] | null;
 }) {
   const router = useRouter();
   const focusRef = useRef<HTMLDivElement>(null);
@@ -137,7 +133,6 @@ export function TransactionsList({
   const [selectedAllMatching, setSelectedAllMatching] = useState(false);
   const [selectAllPending, setSelectAllPending] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
-  const [pending, start] = useTransition();
 
   const items = txnPage.items;
 
@@ -272,8 +267,7 @@ export function TransactionsList({
       : []),
   ];
 
-  // Saved filters (named filter combos), persisted in localStorage.
-  const [savedFilters, persistFilters] = usePersistentState<SavedFilter[]>(SAVED_FILTERS_KEY, NO_FILTERS);
+  const { filters: savedFilters, save: saveFilter, remove: removeFilter } = useSavedFilters(filtersOnAccount);
   const applyFilter = (f: SavedFilter) => {
     setSearch(f.search);
     router.push(urlWith({
@@ -282,33 +276,36 @@ export function TransactionsList({
       status: f.statuses.join(","),
       category: f.cats.join(","),
       account: f.accts.join(","),
-      tag: (f.tags ?? []).join(",") || null,
-      recurring: (f.recurring ?? []).join(",") || null,
+      tag: (f.tags ?? []).join(","),
+      recurring: (f.recurring ?? []).join(","),
+      amin: f.amountMin ?? "",
+      amax: f.amountMax ?? "",
     }));
   };
   const [namingFilter, setNamingFilter] = useState(false);
   const [filterName, setFilterName] = useState("");
-  const saveCurrentFilter = () => {
+  const [filterError, setFilterError] = useState<string | null>(null);
+  const saveCurrentFilter = async () => {
     const name = filterName.trim();
     if (!name) return;
+    const failed = await saveFilter({
+      name,
+      search: search.trim(),
+      types: [...typeFilter] as TxnTypeOpt[],
+      statuses: [...statusFilter] as StatusOpt[],
+      cats: [...catFilter],
+      accts: [...acctFilter],
+      tags: [...tagFilter],
+      recurring: [...recurringFilter],
+      amountMin: initialAmountMin,
+      amountMax: initialAmountMax,
+    });
+    setFilterError(failed);
+    if (failed) return;
     setNamingFilter(false);
     setFilterName("");
-    const next = [
-      ...savedFilters.filter((f) => f.name !== name),
-      {
-        name,
-        search: search.trim(),
-        types: [...typeFilter] as TxnTypeOpt[],
-        statuses: [...statusFilter] as StatusOpt[],
-        cats: [...catFilter],
-        accts: [...acctFilter],
-        tags: [...tagFilter],
-        recurring: [...recurringFilter],
-      },
-    ];
-    persistFilters(next);
   };
-  const hasActiveFilters = !!search.trim() || typeFilter.size > 0 || statusFilter.size > 0 || catFilter.size > 0 || acctFilter.size > 0 || tagFilter.size > 0 || recurringFilter.size > 0;
+  const hasActiveFilters = !!search.trim() || typeFilter.size > 0 || statusFilter.size > 0 || catFilter.size > 0 || acctFilter.size > 0 || tagFilter.size > 0 || recurringFilter.size > 0 || !!initialAmountMin || !!initialAmountMax;
   const clearAllFilters = () => {
     setSearch("");
     setAmtExact("");
@@ -398,20 +395,6 @@ export function TransactionsList({
     }
   };
 
-  const runBulk = (fn: (ids: string[]) => Promise<{ ok: boolean; error?: string }>) =>
-    start(async () => {
-      setBulkError(null);
-      const ids = [...selected];
-      if (ids.length === 0) return;
-      const res = await fn(ids);
-      if (res.ok) clearSelection();
-      else setBulkError(res.error ?? "Something went wrong.");
-    });
-
-  const { armed: deleteArmed, trigger: bulkDelete } = useConfirmAction(() =>
-    runBulk((ids) => bulkDeleteTransactionsAction(ids)),
-  );
-
   // The export route re-runs the same range + filters server-side, so the CSV
   // covers every matching row, not just the loaded page.
   const exportCsv = () => {
@@ -427,17 +410,21 @@ export function TransactionsList({
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="ml-auto flex gap-2">
           <button onClick={() => setDedupOpen(true)} className="btn-ghost h-9" title="Find and remove duplicate transactions">
-            <Copy size={15} /> <span className="hidden sm:inline">Find duplicates</span>
+            <Copy size={15} /> <span className="hidden xl:inline">Find duplicates</span>
           </button>
           <button onClick={() => setTrashOpen(true)} className="btn-ghost h-9" title="Recently deleted">
-            <Trash size={15} /> <span className="hidden sm:inline">Recently deleted</span>
+            <Trash size={15} /> <span className="hidden xl:inline">Recently deleted</span>
           </button>
-          <button onClick={exportCsv} className="btn-ghost h-9" title="Export CSV">
-            <Download size={15} /> <span className="hidden sm:inline">Export Current</span>
-          </button>
-          <button onClick={exportAttachments} className="btn-ghost h-9" title="Export attachments (.zip)">
-            <Paperclip size={15} /> <span className="hidden sm:inline">Export Attachments</span>
-          </button>
+          {canExport && (
+            <>
+              <button onClick={exportCsv} className="btn-ghost h-9" title="Export CSV">
+                <Download size={15} /> <span className="hidden xl:inline">Export Current</span>
+              </button>
+              <button onClick={exportAttachments} className="btn-ghost h-9" title="Export attachments (.zip)">
+                <Paperclip size={15} /> <span className="hidden xl:inline">Export Attachments</span>
+              </button>
+            </>
+          )}
           <button onClick={() => setAdding(true)} className="btn-primary h-9">
             <Plus size={16} /> Add
           </button>
@@ -451,7 +438,7 @@ export function TransactionsList({
         />
       )}
 
-      <div className="flex flex-col gap-4 md:flex-row md:items-start">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
         <FilterSidebar
           groups={filterGroups}
           onClearAll={clearAllFilters}
@@ -574,140 +561,30 @@ export function TransactionsList({
             </button>
           )}
           {savedFilters.length > 0 && (
-            <ManageFilters filters={savedFilters} onDelete={(name) => persistFilters(savedFilters.filter((f) => f.name !== name))} />
+            <ManageFilters filters={savedFilters} onDelete={(name) => void removeFilter(name).then(setBulkError)} />
           )}
         </div>
 
         {/* Bulk action bar (replaces the totals row while selecting) */}
         {selected.size > 0 ? (
-          <div className="sticky top-[61px] z-20 mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-brand/40 bg-[color-mix(in_srgb,var(--brand)_5%,var(--surface))] px-3 py-2 shadow-rest md:top-0">
-            <span className="text-sm font-medium">
-              {selected.size} selected{selectedAllMatching ? " (all matches)" : ""}
-            </span>
-
-            <select
-              className="input h-8 w-auto text-xs"
-              value=""
-              disabled={pending}
-              onChange={(e) => { const v = e.target.value; e.currentTarget.value = ""; runBulk((ids) => bulkSetCategoryAction(ids, v === "__none__" ? null : v)); }}
-            >
-              <option value="" disabled>Set category…</option>
-              <option value="__none__">Uncategorized</option>
-              {categories.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </select>
-
-            <select
-              className="input h-8 w-auto text-xs"
-              value=""
-              disabled={pending}
-              onChange={(e) => { const v = e.target.value; e.currentTarget.value = ""; runBulk((ids) => bulkSetAccountAction(ids, v === "__none__" ? null : v)); }}
-            >
-              <option value="" disabled>Set account…</option>
-              <option value="__none__">No account</option>
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>{a.name}</option>
-              ))}
-            </select>
-
-            <select
-              className="input h-8 w-auto text-xs"
-              defaultValue=""
-              disabled={pending}
-              onChange={(e) => {
-                const v = e.currentTarget.value;
-                e.currentTarget.value = "";
-                if (!v) return;
-                if (v === "__create__") {
-                  const name = window.prompt("New tag name");
-                  if (!name?.trim()) return;
-                  start(async () => {
-                    setBulkError(null);
-                    const created = await createTagAction({ name });
-                    if (!created.ok) return setBulkError(created.error);
-                    const res = await bulkAddTagAction([...selected], created.id);
-                    if (res.ok) clearSelection();
-                    else setBulkError(res.error ?? "Something went wrong.");
-                  });
-                  return;
-                }
-                runBulk((ids) => bulkAddTagAction(ids, v));
-              }}
-            >
-              <option value="" disabled>
-                Add tag…
-              </option>
-              <option value="__create__">＋ New tag…</option>
-              {tags.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-            {tags.length > 0 && (
-              <select
-                className="input h-8 w-auto text-xs"
-                defaultValue=""
-                disabled={pending}
-                onChange={(e) => {
-                  const v = e.currentTarget.value;
-                  e.currentTarget.value = "";
-                  if (v) runBulk((ids) => bulkRemoveTagAction(ids, v));
-                }}
-              >
-                <option value="" disabled>
-                  Remove tag…
-                </option>
-                {tags.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-            )}
-
-            <button onClick={() => runBulk((ids) => bulkSetClearedAction(ids, true))} disabled={pending} className="btn-ghost h-8 text-xs" title="Mark as cleared">
-              <CheckCircle2 size={14} /> Cleared
-            </button>
-            <button onClick={() => runBulk((ids) => bulkSetClearedAction(ids, false))} disabled={pending} className="btn-ghost h-8 text-xs" title="Mark as expected/pending">
-              <Clock size={14} /> Expected
-            </button>
-            {selected.size === 2 && (
-              <button
-                onClick={() => { const [a, b] = [...selected]; runBulk(() => pairTransfersAction(a, b)); }}
-                disabled={pending}
-                className="btn-ghost h-8 text-xs"
-                title="Link these two as the two sides of a transfer (excluded from totals)"
-              >
-                <ArrowLeftRight size={14} /> Link as transfer
-              </button>
-            )}
-            {selected.size === 1 && items.find((t) => selected.has(t.id))?.isTransfer && (
-              <button
-                onClick={() => { const [id] = [...selected]; runBulk(() => unpairTransferAction(id)); }}
-                disabled={pending}
-                className="btn-ghost h-8 text-xs"
-                title="Unlink this transfer pair"
-              >
-                <ArrowLeftRight size={14} /> Unlink transfer
-              </button>
-            )}
-            <button onClick={bulkDelete} disabled={pending} className="btn-danger h-8 text-xs" title="Moves to Recently deleted, where it can be restored">
-              <Trash2 size={14} /> {deleteArmed ? `Move ${selected.size} to trash?` : "Delete"}
-            </button>
-            <button onClick={clearSelection} className="btn-ghost ml-auto h-8 w-8 p-0!" title="Clear selection">
-              <X size={15} />
-            </button>
-          </div>
+          <BulkActionBar
+            selected={selected}
+            allMatching={selectedAllMatching}
+            items={items}
+            accounts={accounts}
+            categories={categories}
+            tags={tags}
+            onDone={clearSelection}
+            onError={setBulkError}
+          />
         ) : (
-          <div className="mb-3 flex items-center gap-4 text-sm">
+          <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
             <button onClick={toggleAll} disabled={items.length === 0} className="flex items-center gap-1.5 text-muted hover:text-text disabled:opacity-50">
               <Square size={14} /> Select
             </button>
             <span className="text-muted">{txnPage.total} transactions</span>
             <span className="text-income">+{formatUSD(txnPage.income)}</span>
-            <span className="text-expense">-{formatUSD(txnPage.expense)}</span>
+            <Amount type="EXPENSE" amount={txnPage.expense} />
             <span className="font-medium">Net {formatUSD(txnPage.income - txnPage.expense)}</span>
           </div>
         )}
@@ -733,84 +610,38 @@ export function TransactionsList({
         )}
 
         {/* List */}
-        <div className="card divide-y divide-line">
-          {items.length === 0 ? (
-            <p className="px-4 py-10 text-center text-sm text-muted">No transactions match.</p>
-          ) : (
-            items.map((t) => {
-              const cat = t.categoryId ? catById.get(t.categoryId) : undefined;
-              const acct = t.accountId ? acctById.get(t.accountId) : undefined;
-              const isSel = selected.has(t.id);
-              const isFocus = t.id === highlightId;
-              return (
-                <div
-                  key={t.id}
-                  ref={isFocus ? focusRef : undefined}
-                  className={`group flex items-center gap-2 px-2 transition-colors sm:px-3 ${
-                    isFocus ? "bg-brand/15 ring-2 ring-inset ring-brand/40" : isSel ? "bg-brand/5" : "hover:bg-surface2/60"
-                  }`}
-                >
-                  <label className="flex h-full cursor-pointer items-center px-2 py-3" onClick={(e) => e.stopPropagation()}>
-                    <input
-                      type="checkbox"
-                      checked={isSel}
-                      onClick={(e) => selectClick(t.id, e.shiftKey)}
-                      onChange={() => {}}
-                      aria-label={`Select ${t.description}`}
-                    />
-                  </label>
-                  <button
-                    onClick={() => setEditing(t)}
-                    className="flex min-w-0 flex-1 items-center gap-3 py-3 pr-2 text-left"
-                  >
-                    <TxnAvatar logoUrl={t.merchantLogoUrl} cat={cat} />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-medium">
-                        {t.description}
-                        {t.note && (
-                          <StickyNote size={12} className="ml-1.5 inline align-middle text-muted" aria-label="Has a note" />
-                        )}
-                        {t.attachments.length > 0 && (
-                          <Paperclip size={12} className="ml-1.5 inline align-middle text-muted" aria-label="Has attachments" />
-                        )}
-                        {!t.cleared && (
-                          <span className="ml-2 inline-flex items-center gap-1 align-middle text-[11px] text-warning">
-                            <Clock size={11} /> {t.plaidTransactionId ? "pending" : "expected"}
-                          </span>
-                        )}
-                        {t.isTransfer && (
-                          <span className="ml-2 inline-flex items-center gap-1 align-middle text-[11px] text-muted" title="Transfer pair - excluded from totals">
-                            <ArrowLeftRight size={11} /> transfer
-                          </span>
-                        )}
-                        {t.tags.map((tag) => (
-                          <span
-                            key={tag.id}
-                            className="ml-1 inline-flex items-center gap-1 rounded-full border border-line px-1.5 py-px align-middle text-[10px] font-normal text-muted"
-                          >
-                            <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: tag.color }} />
-                            {tag.name}
-                          </span>
-                        ))}
-                      </p>
-                      <p className="truncate text-xs text-muted">
-                        {formatMonthDayYear(t.date)}
-                        {cat ? ` · ${cat.name}` : ""}
-                        {acct ? ` · ${acct.name}` : ""}
-                        {t.note ? ` · ${t.note}` : ""}
-                      </p>
-                    </div>
-                    <Amount type={t.type} amount={t.amount} isTransfer={t.isTransfer} className="shrink-0 font-semibold" />
-                    <Pencil
-                      size={13}
-                      className="hidden shrink-0 text-muted opacity-0 transition-opacity group-hover:opacity-100 sm:block"
-                      aria-hidden="true"
-                    />
-                  </button>
-                </div>
-              );
-            })
-          )}
+        <div className="@container">
+          <div className="card divide-y divide-line">
+            {items.length > 0 && (
+              <div aria-hidden="true" className="hidden items-center gap-3 py-2 pl-23 pr-10 text-xs font-medium text-muted @4xl:flex">
+                <span className="flex-1">Description</span>
+                <span className={CATEGORY_COLUMN}>Category</span>
+                <span className={ACCOUNT_COLUMN}>Account</span>
+                <span className={DATE_COLUMN}>Date</span>
+                <span className={`${AMOUNT_COLUMN} text-right`}>Amount</span>
+              </div>
+            )}
+            {items.length === 0 ? (
+              <p className="px-4 py-10 text-center text-sm text-muted">No transactions match.</p>
+            ) : (
+              items.map((t) => {
+                const focused = t.id === highlightId;
+                return (
+                  <TransactionRow
+                    key={t.id}
+                    txn={t}
+                    category={t.categoryId ? catById.get(t.categoryId) : undefined}
+                    account={t.accountId ? acctById.get(t.accountId) : undefined}
+                    selected={selected.has(t.id)}
+                    focused={focused}
+                    rowRef={focused ? focusRef : undefined}
+                    onSelect={(shiftKey) => selectClick(t.id, shiftKey)}
+                    onOpen={() => setEditing(t)}
+                  />
+                );
+              })
+            )}
+          </div>
         </div>
 
         {/* Pagination */}
@@ -838,7 +669,7 @@ export function TransactionsList({
 
       <Modal open={namingFilter} onClose={() => setNamingFilter(false)} title="Save filter" widthClass="max-w-sm">
         <form
-          onSubmit={(e) => { e.preventDefault(); saveCurrentFilter(); }}
+          onSubmit={(e) => { e.preventDefault(); void saveCurrentFilter(); }}
           className="space-y-3"
         >
           <input
@@ -849,6 +680,7 @@ export function TransactionsList({
             aria-label="Filter name"
           />
           <p className="text-xs text-muted">Saving with an existing name replaces that filter.</p>
+          {filterError && <p role="alert" className="text-sm text-expense">{filterError}</p>}
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setNamingFilter(false)} className="btn-ghost h-9">Cancel</button>
             <button type="submit" disabled={!filterName.trim()} className="btn-primary h-9">Save</button>

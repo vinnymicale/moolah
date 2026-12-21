@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { householdForRoute } from "@/lib/household";
 import { prisma } from "@/lib/prisma";
 import { syncPlaidItem } from "@/lib/plaid-sync";
+import { recordSyncFailure } from "@/lib/plaid-sweep";
 
 /**
  * Re-pull the full transaction history for every bank the signed-in user has
@@ -35,9 +36,8 @@ export async function POST() {
       totals.balancesUpdated += r.balancesUpdated;
     } catch (e: unknown) {
       failed++;
-      const msg = e instanceof Error ? e.message : "Re-import failed";
       console.error(`Plaid reimport-all error for item ${id}:`, e);
-      await prisma.plaidItem.update({ where: { id }, data: { error: msg } }).catch(() => {});
+      await recordSyncFailure(id, householdId, e);
     }
   }
 

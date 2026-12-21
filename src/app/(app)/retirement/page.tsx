@@ -32,7 +32,7 @@ export default async function RetirementPage({
 
   if (!data.hasAccounts) {
     return (
-      <div className="mx-auto max-w-3xl">
+      <div className="page-shell">
         <PageHeader title="Retirement" subtitle="Plan for the long game." />
         <EmptyState
           title="No retirement or investment accounts yet"
@@ -48,7 +48,7 @@ export default async function RetirementPage({
   }
 
   return (
-    <div className="stagger mx-auto max-w-5xl">
+    <div className="stagger page-shell">
       <PageHeader title="Retirement" subtitle="Plan for the long game." />
 
       <VerdictHeader
@@ -85,32 +85,34 @@ export default async function RetirementPage({
         target={data.target!.target}
       />
 
-      <RequiredSavingsPanel
-        requiredSavings={data.requiredSavings!}
-        employerMatchMonthly={data.currentMonthlyEmployerMatch}
-      />
-      <ContributionLimits
-        limits={data.limits!}
-        accounts={data.accounts}
-        ytdContributions={data.ytdContributions}
-        availableTaxYears={data.availableTaxYears}
-      />
-      {data.accountAdvice && <AccountAdvice advice={data.accountAdvice} />}
-      {data.growth && <GrowthAttribution growth={data.growth} />}
-      <ContributionSchedules schedules={data.contributionSchedules} accounts={data.accounts} />
-      <ContributionLog
-        accounts={data.accounts}
-        recentContributions={data.recentContributions}
-        currentMonthlyContribution={data.currentMonthlyContribution}
-        limitsUseYtdOverride={data.limits!.usesYtdOverride}
-        taxYear={data.currentTaxYear}
-      />
-      <AssumptionsPanel
-        assumptions={data.assumptions!}
-        accounts={data.accounts}
-        employerMatch={data.employerMatch}
-        schedules={data.contributionSchedules}
-      />
+      <div className="card-columns">
+        <RequiredSavingsPanel
+          requiredSavings={data.requiredSavings!}
+          employerMatchMonthly={data.currentMonthlyEmployerMatch}
+        />
+        <ContributionLimits
+          limits={data.limits!}
+          accounts={data.accounts}
+          ytdContributions={data.ytdContributions}
+          availableTaxYears={data.availableTaxYears}
+        />
+        {data.accountAdvice && <AccountAdvice advice={data.accountAdvice} />}
+        {data.growth && <GrowthAttribution growth={data.growth} />}
+        <ContributionSchedules schedules={data.contributionSchedules} accounts={data.accounts} />
+        <ContributionLog
+          accounts={data.accounts}
+          recentContributions={data.recentContributions}
+          currentMonthlyContribution={data.currentMonthlyContribution}
+          limitsUseYtdOverride={data.limits!.usesYtdOverride}
+          taxYear={data.currentTaxYear}
+        />
+        <AssumptionsPanel
+          assumptions={data.assumptions!}
+          accounts={data.accounts}
+          employerMatch={data.employerMatch}
+          schedules={data.contributionSchedules}
+        />
+      </div>
     </div>
   );
 }

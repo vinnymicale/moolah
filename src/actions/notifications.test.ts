@@ -21,7 +21,7 @@ vi.mock("@/lib/notifications/triggers", () => ({
   TRIGGER_BY_ID: new Map([
     [
       "low-balance",
-      { paramsSchema: z.object({ threshold: z.number().positive("Threshold must be positive.") }) },
+      { id: "low-balance", group: "transactions", paramsSchema: z.object({ threshold: z.number().positive("Threshold must be positive.") }) },
     ],
   ]),
 }));
@@ -88,9 +88,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   demoMode.value = false;
   requireUserMock.mockResolvedValue({ userId: "u1" } as Awaited<ReturnType<typeof requireUser>>);
-  householdMock.mockResolvedValue({ userId: "u1", householdId: "h1" } as Awaited<
-    ReturnType<typeof requireHousehold>
-  >);
+  householdMock.mockResolvedValue({ userId: "u1", householdId: "h1", can: () => true } as never);
 });
 
 describe("demo-mode guard", () => {

@@ -208,7 +208,7 @@ describe("runBackupNowAction", () => {
   it("maps a thrown error to a failure result", async () => {
     runScheduledBackupForUser.mockRejectedValue(new Error("disk full"));
     const res = await runBackupNowAction();
-    expect(res).toEqual({ ok: false, error: "disk full" });
+    expect(res).toEqual({ ok: false, error: expect.stringMatching(/^Backup failed/) });
   });
 });
 
@@ -254,6 +254,6 @@ describe("runLocalBackupNowAction", () => {
     findUnique.mockResolvedValue(null as never);
     performBackup.mockRejectedValue(new Error("EACCES: permission denied"));
     const res = await runLocalBackupNowAction();
-    expect(res).toEqual({ ok: false, error: "EACCES: permission denied" });
+    expect(res).toEqual({ ok: false, error: expect.stringMatching(/^Backup failed/) });
   });
 });

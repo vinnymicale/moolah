@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { householdForRoute } from "@/lib/household";
+import { categoriesByName } from "@/lib/category-names";
 import { prisma } from "@/lib/prisma";
 import { plaidCategoryToName } from "@/lib/plaid-sync";
 
@@ -13,7 +14,7 @@ export async function POST() {
   const { householdId } = ctx;
 
   const categories = await prisma.category.findMany({ where: { householdId } });
-  const catByName = new Map(categories.map((c) => [c.name.toLowerCase(), c]));
+  const catByName = categoriesByName(categories);
 
   // All uncategorized transactions that have Plaid category data stored.
   const uncategorized = await prisma.transaction.findMany({
@@ -21,6 +22,7 @@ export async function POST() {
       householdId,
       deletedAt: null,
       categoryId: null,
+      splits: { none: {} },
       plaidPrimaryCategory: { not: null },
     },
     select: { id: true, plaidPrimaryCategory: true, plaidDetailedCategory: true },

@@ -13,7 +13,9 @@ import {
   ignoreDuplicateGroup,
   type DedupScan,
 } from "@/lib/dedup-transactions";
-import { requireCapability } from "@/lib/household";
+import { checkCapability, requireCapability } from "@/lib/household";
+import { isRefund } from "@/lib/refunds";
+import { assertOwned } from "@/lib/ownership";
 import { recordAudit } from "@/lib/audit";
 import { formatUSD } from "@/lib/money";
 import { flattenAsOf, versionsInclude } from "@/lib/recurring-versions";
@@ -22,6 +24,7 @@ import { run, UserError, type ActionResult } from "@/lib/action-result";
 import { isDemoMode } from "@/lib/demo-guard";
 import { normalizeSplits } from "@/lib/normalize-splits";
 import { resolveTagIds } from "@/lib/tags";
+import { changedFields, markEdited } from "@/lib/edited-fields";
 import { TxnType, Frequency } from "@/generated/prisma/enums";
 
 const recurringSchema = z.object({
@@ -40,6 +43,8 @@ const splitSchema = z.object({
 const txnSchema = z.object({
   type: z.enum(TxnType),
   amount: z.coerce.number().positive("Amount must be greater than zero"),
+  // Money back on an earlier purchase. Goes with type EXPENSE.
+  refund: z.boolean().optional().default(false),
   date: z.string().min(1),
   description: z.string().min(1, "Description is required").max(120),
   note: z.string().max(500).optional().nullable(),
@@ -57,24 +62,12 @@ const txnSchema = z.object({
 
 export type TransactionInput = z.input<typeof txnSchema>;
 
-async function assertOwnership(
-  householdId: string,
-  accountId?: string | null,
-  categoryId?: string | null,
-  type?: TxnType,
-) {
-  if (accountId) {
-    const a = await prisma.financialAccount.findFirst({ where: { id: accountId, householdId } });
-    if (!a) throw new UserError("Account not found");
-  }
-  if (categoryId) {
-    // When a type is given, require the category's kind to match (an expense
-    // can't be filed under an income category), mirroring the form's options.
-    const c = await prisma.category.findFirst({
-      where: { id: categoryId, householdId, ...(type ? { kind: type } : {}) },
-    });
-    if (!c) throw new UserError("Category not found");
-  }
+/** The amounts as stored: a refund's are negative. */
+function signedAmounts<S extends { amount: number }>(data: z.infer<typeof txnSchema>, splits: S[]) {
+  if (!data.refund) return { amount: data.amount, splits };
+  if (data.type !== "EXPENSE") throw new UserError("Only an expense can be refunded");
+  if (data.recurring) throw new UserError("A refund can't repeat");
+  return { amount: -data.amount, splits: splits.map((x) => ({ ...x, amount: -x.amount })) };
 }
 
 export async function createTransactionAction(
@@ -83,10 +76,15 @@ export async function createTransactionAction(
   if (isDemoMode()) return { ok: true };
   let createdId: string | undefined;
   const res = await run(async () => {
-    const { householdId, userId } = await requireCapability("EDIT_TRANSACTIONS");
+    const ctx = await requireCapability("EDIT_TRANSACTIONS");
+    const { householdId, userId } = ctx;
     const data = txnSchema.parse(input);
-    await assertOwnership(householdId, data.accountId, data.categoryId, data.type);
-    const splits = await normalizeSplits(householdId, data.type, data.amount, data.splits);
+    if (data.recurring) checkCapability(ctx, "MANAGE_RECURRING");
+    await assertOwned(householdId, data);
+    const { amount, splits } = signedAmounts(
+      data,
+      await normalizeSplits(householdId, data.type, data.amount, data.splits),
+    );
     const tagIds = data.tags?.length ? await resolveTagIds(householdId, data.tags) : [];
 
     await prisma.$transaction(async (tx) => {
@@ -124,7 +122,7 @@ export async function createTransactionAction(
           // When split, the parent carries no single category.
           categoryId: splits.length > 0 ? null : data.categoryId || null,
           type: data.type,
-          amount: data.amount,
+          amount,
           date: parseISODay(data.date),
           description: data.description,
           note: data.note || null,
@@ -155,12 +153,32 @@ export async function updateTransactionAction(id: string, input: TransactionInpu
   if (isDemoMode()) return { ok: true };
   return run(async () => {
     const { householdId, userId } = await requireCapability("EDIT_TRANSACTIONS");
-    const existing = await prisma.transaction.findFirst({ where: { id, householdId } });
+    const existing = await prisma.transaction.findFirst({
+      where: { id, householdId },
+      include: { splits: true, tags: { select: { id: true } } },
+    });
     if (!existing) throw new UserError("Transaction not found");
     const data = txnSchema.parse(input);
-    await assertOwnership(householdId, data.accountId, data.categoryId, data.type);
-    const splits = await normalizeSplits(householdId, data.type, data.amount, data.splits);
+    await assertOwned(householdId, data);
+    const { amount, splits } = signedAmounts(
+      data,
+      await normalizeSplits(householdId, data.type, data.amount, data.splits),
+    );
     const tagIds = data.tags != null ? await resolveTagIds(householdId, data.tags) : null;
+    const next = {
+      description: data.description,
+      date: parseISODay(data.date),
+      categoryId: splits.length > 0 ? null : data.categoryId || null,
+    };
+    const editedFields = [...existing.editedFields];
+    if (existing.plaidTransactionId) {
+      const oldTagIds = existing.tags.map((t) => t.id);
+      const changed = changedFields(
+        { ...existing, tagIds: oldTagIds },
+        { ...next, splits, tagIds: tagIds ?? oldTagIds },
+      );
+      editedFields.push(...changed.filter((f) => !editedFields.includes(f)));
+    }
 
     await prisma.$transaction(async (tx) => {
       // Replace any existing splits wholesale; the new set is authoritative.
@@ -168,12 +186,11 @@ export async function updateTransactionAction(id: string, input: TransactionInpu
       await tx.transaction.update({
         where: { id },
         data: {
+          ...next,
+          editedFields,
           accountId: data.accountId || null,
-          categoryId: splits.length > 0 ? null : data.categoryId || null,
           type: data.type,
-          amount: data.amount,
-          date: parseISODay(data.date),
-          description: data.description,
+          amount,
           note: data.note || null,
           cleared: data.cleared ?? existing.cleared,
           ...(splits.length > 0
@@ -315,6 +332,7 @@ export async function bulkSetCategoryAction(ids: string[], categoryId: string | 
     await prisma.$transaction([
       prisma.transactionSplit.deleteMany({ where: { transaction: { householdId, id: { in: list } } } }),
       prisma.transaction.updateMany({ where: { householdId, id: { in: list } }, data: { categoryId } }),
+      ...markEdited(householdId, list, "categoryId"),
     ]);
     revalidateAll();
   });
@@ -333,11 +351,12 @@ export async function bulkAddTagAction(ids: string[], tagId: string): Promise<Ac
       where: { householdId, id: { in: list }, NOT: { tags: { some: { id: tagId } } } },
       select: { id: true },
     });
-    await prisma.$transaction(
-      rows.map((t) =>
+    await prisma.$transaction([
+      ...rows.map((t) =>
         prisma.transaction.update({ where: { id: t.id }, data: { tags: { connect: { id: tagId } } } }),
       ),
-    );
+      ...markEdited(householdId, rows.map((t) => t.id), "tags"),
+    ]);
     revalidateAll();
   });
 }
@@ -353,11 +372,12 @@ export async function bulkRemoveTagAction(ids: string[], tagId: string): Promise
       where: { householdId, id: { in: list }, tags: { some: { id: tagId } } },
       select: { id: true },
     });
-    await prisma.$transaction(
-      rows.map((t) =>
+    await prisma.$transaction([
+      ...rows.map((t) =>
         prisma.transaction.update({ where: { id: t.id }, data: { tags: { disconnect: { id: tagId } } } }),
       ),
-    );
+      ...markEdited(householdId, rows.map((t) => t.id), "tags"),
+    ]);
     revalidateAll();
   });
 }
@@ -419,9 +439,10 @@ export type ConvertToRecurringInput = z.input<typeof convertSchema>;
 export async function convertToRecurringAction(id: string, input: ConvertToRecurringInput): Promise<ActionResult> {
   if (isDemoMode()) return { ok: true };
   return run(async () => {
-    const { householdId } = await requireCapability("EDIT_TRANSACTIONS");
+    const { householdId } = await requireCapability("MANAGE_RECURRING");
     const txn = await prisma.transaction.findFirst({ where: { id, householdId } });
     if (!txn) throw new UserError("Transaction not found");
+    if (isRefund(txn)) throw new UserError("A refund can't repeat");
     if (txn.recurringRuleId) throw new UserError("This transaction is already part of a recurring series.");
     const data = convertSchema.parse(input);
 
@@ -474,7 +495,7 @@ export async function materializeOccurrenceAction(ruleId: string, dateISO: strin
     const rule = flattenAsOf(found, date);
 
     const existing = await prisma.transaction.findFirst({
-      where: { householdId, recurringRuleId: ruleId, date },
+      where: { householdId, recurringRuleId: ruleId, date, deletedAt: null },
     });
     if (existing) {
       await prisma.transaction.update({ where: { id: existing.id }, data: { cleared } });
@@ -518,6 +539,7 @@ export async function pairTransfersAction(idA: string, idB: string): Promise<Act
     await prisma.$transaction([
       prisma.transaction.update({ where: { id: expense.id }, data: { isTransfer: true, transferPeerId: income.id } }),
       prisma.transaction.update({ where: { id: income.id }, data: { isTransfer: true } }),
+      ...markEdited(householdId, [expense.id, income.id], "isTransfer"),
     ]);
     revalidateAll();
   });
@@ -539,6 +561,7 @@ export async function unpairTransferAction(id: string): Promise<ActionResult> {
       ...(peer
         ? [prisma.transaction.update({ where: { id: peer.id }, data: { isTransfer: false, transferPeerId: null } })]
         : []),
+      ...markEdited(householdId, peer ? [txn.id, peer.id] : [txn.id], "isTransfer"),
     ]);
     revalidateAll();
   });

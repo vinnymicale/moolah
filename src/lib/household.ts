@@ -1,54 +1,13 @@
 import { redirect } from "next/navigation";
-import { prisma } from "@/lib/prisma";
 import { getSession, requireUser } from "@/lib/session";
 import { ForbiddenError } from "@/lib/forbidden";
-import {
-  resolveCapabilities,
-  type Capability,
-  type HouseholdRoleName,
-} from "@/lib/capabilities";
+import { getHouseholdContext, type HouseholdContext } from "@/lib/household-context";
+import type { Capability } from "@/lib/capabilities";
 
 // Re-exported so callers keep importing it from the household module, where
 // the checks that throw it live.
 export { ForbiddenError } from "@/lib/forbidden";
-
-export interface HouseholdContext {
-  /** Who is asking. Notification rows and channels belong to this user. */
-  userId: string;
-  /** The ledger to query. Everything financial is scoped to this id. */
-  householdId: string;
-  role: HouseholdRoleName;
-  /** OWNER or ADMIN. Gates settings, credentials and membership. */
-  isAdmin: boolean;
-  can(capability: Capability): boolean;
-}
-
-/**
- * Resolve the caller's household and effective capabilities. Returns null when
- * the user belongs to no household, which the caller decides how to handle -
- * a page redirects, an action throws.
- *
- * Capabilities are resolved per request rather than baked into the session
- * token, so an admin revoking access takes effect on the next page load
- * instead of whenever the JWT happens to expire.
- */
-export async function getHouseholdContext(userId: string): Promise<HouseholdContext | null> {
-  const membership = await prisma.householdMember.findUnique({
-    where: { userId },
-    select: { householdId: true, role: true, capabilities: true, deniedCapabilities: true },
-  });
-  if (!membership) return null;
-
-  const role = membership.role as HouseholdRoleName;
-  const caps = resolveCapabilities(role, membership.capabilities, membership.deniedCapabilities);
-  return {
-    userId,
-    householdId: membership.householdId,
-    role,
-    isAdmin: role === "OWNER" || role === "ADMIN",
-    can: (capability) => caps.has(capability),
-  };
-}
+export { getHouseholdContext, type HouseholdContext } from "@/lib/household-context";
 
 /**
  * The page-level entry point: a signed-in user with a household, or a redirect.
@@ -59,6 +18,7 @@ export async function requireHousehold(): Promise<HouseholdContext> {
   const { userId } = await requireUser();
   const ctx = await getHouseholdContext(userId);
   if (!ctx) redirect("/no-household");
+  if (ctx.mustChangePassword) redirect("/change-password");
   return ctx;
 }
 
@@ -126,6 +86,9 @@ export async function householdForRoute(capability?: Capability): Promise<
   const ctx = await getHouseholdContext(session.user.id);
   if (!ctx) {
     return { response: Response.json({ error: "No household" }, { status: 403 }) };
+  }
+  if (ctx.mustChangePassword) {
+    return { response: Response.json({ error: "Choose your own password first" }, { status: 403 }) };
   }
   // Membership alone only proves the caller belongs here. A route that writes or
   // hands out the whole ledger names the capability it needs, so a viewer can't

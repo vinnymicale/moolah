@@ -7,14 +7,18 @@
 
 import { getPlaidClient } from "./plaid";
 import { decryptSecret } from "./crypto";
+import { isRefund } from "@/lib/refunds";
+import { categoriesByName } from "@/lib/category-names";
 import { prisma } from "./prisma";
 import { parseISODay, isoDay } from "./dates";
 import { currentVersion, expandOccurrences, expandVersioned } from "./recurrence";
 import { versionsInclude } from "./recurring-versions";
-import { findTransferPairs, type MatchableTxn } from "./transfer-match";
-import { evaluateRules, type RuleAction, type RuleCondition, type RuleLike } from "./rules";
+import { findTransferPairs, type MatchableTxn, type TransferPair } from "./transfer-match";
+import { evaluateRules, splitByRatio, withLiveReferences, type RuleAction, type RuleCondition, type RuleLike } from "./rules";
 import { captureNetWorthSnapshot } from "./snapshots";
 import { toCents } from "./money";
+import type { Transaction as PlaidTransaction } from "plaid";
+import type { Prisma } from "@/generated/prisma/client";
 import type { TxnType } from "@/generated/prisma/enums";
 
 // ── Plaid account type → our AccountType ─────────────────────────────────────
@@ -246,6 +250,21 @@ export interface SyncOptions {
   recategorizeOnly?: boolean;
 }
 
+const KNOWN_ROW_SELECT = {
+  id: true,
+  plaidTransactionId: true,
+  type: true,
+  amount: true,
+  categoryId: true,
+  isTransfer: true,
+  recurringRuleId: true,
+  editedFields: true,
+  tags: { select: { id: true } },
+  splits: { select: { id: true, amount: true } },
+} satisfies Prisma.TransactionSelect;
+
+type KnownRow = Prisma.TransactionGetPayload<{ select: typeof KNOWN_ROW_SELECT }>;
+
 /**
  * Sync a single Plaid item. Pass `householdId` to scope the item lookup to that
  * owner - the lookup throws if the item doesn't belong to them, so callers get
@@ -274,22 +293,25 @@ export async function syncPlaidItem(
 
   // Load the user's categories once so we can resolve names → ids.
   const categories = await prisma.category.findMany({ where: { householdId: item.householdId } });
-  const catByName = new Map(categories.map((c) => [c.name.toLowerCase(), c]));
+  const catByName = categoriesByName(categories);
+
+  const liveTagIds = new Set(
+    (await prisma.tag.findMany({ where: { householdId: item.householdId }, select: { id: true } })).map((t) => t.id),
+  );
 
   // User-defined rules beat Plaid's generic category mapping. Split actions are
   // left to the explicit "apply to existing" backfill (they need a follow-up
   // write keyed on the new row id); sync applies category, rename, and transfer.
   const ruleRows = await prisma.rule.findMany({ where: { householdId: item.householdId }, orderBy: { priority: "asc" } });
-  const automationRules: RuleLike[] = ruleRows.map((r) => ({
-    id: r.id,
-    priority: r.priority,
-    enabled: r.enabled,
-    conditions: r.conditions as unknown as RuleCondition[],
-    actions: r.actions as unknown as RuleAction[],
-  }));
-
-  const liveTagIds = new Set(
-    (await prisma.tag.findMany({ where: { householdId: item.householdId }, select: { id: true } })).map((t) => t.id),
+  const automationRules = withLiveReferences(
+    ruleRows.map((r): RuleLike => ({
+      id: r.id,
+      priority: r.priority,
+      enabled: r.enabled,
+      conditions: r.conditions as unknown as RuleCondition[],
+      actions: r.actions as unknown as RuleAction[],
+    })),
+    { categoryIds: new Set(categories.map((c) => c.id)), tagIds: liveTagIds },
   );
 
   // Load recurring rules for matching. When a Plaid transaction lands on (or
@@ -307,11 +329,96 @@ export async function syncPlaidItem(
   const result: SyncResult = { added: 0, modified: 0, removed: 0, balancesUpdated: 0 };
   const newTxnIds: string[] = [];
 
+  const findKnown = async (plaidIds: string[]) =>
+    prisma.transaction.findMany({
+      where: { householdId: item.householdId, plaidTransactionId: { in: plaidIds } },
+      select: KNOWN_ROW_SELECT,
+    });
+
+  const interpret = (txn: PlaidTransaction, financialAccountId: string) => {
+    // Plaid: positive amount = money out (expense), negative = money in (income).
+    const type: TxnType = txn.amount < 0 ? "INCOME" : "EXPENSE";
+    const amount = Math.abs(txn.amount);
+    const primary = txn.personal_finance_category?.primary ?? "";
+    const detailed = txn.personal_finance_category?.detailed ?? "";
+    const catName = plaidCategoryToName(primary, detailed);
+    const rawDescription = txn.merchant_name ?? txn.name;
+    const effect = evaluateRules(
+      { description: rawDescription, amountDollars: amount, accountId: financialAccountId, type },
+      automationRules,
+    );
+    const description = effect.description ?? rawDescription;
+    // authorized_date is when the purchase was made; date is when it posted.
+    const date = parseISODay(txn.authorized_date ?? txn.date);
+    const recurringRuleId = matchRule(type, date, amount, description);
+    return {
+      // What the bank is the authority on, whatever the user has changed.
+      bank: {
+        type,
+        amount,
+        cleared: !txn.pending,
+        plaidPrimaryCategory: primary || null,
+        plaidDetailedCategory: detailed || null,
+        ...merchantBranding(txn),
+      },
+      description,
+      date,
+      recurringRuleId,
+      isTransfer: effect.markTransfer ?? false,
+      categoryId: resolveCategoryId({
+        ruleCategoryId: effect.categoryId ?? null,
+        recurringCategoryId: recurringRuleId ? matchedCategoryId(rules, recurringRuleId, date) : null,
+        plaidCategoryId: catName ? catByName.get(catName.toLowerCase())?.id ?? null : null,
+      }),
+      tagIds: effect.addTagIds ?? [],
+    };
+  };
+  type Interpreted = ReturnType<typeof interpret>;
+
+  /**
+   * Bring a row we already have up to date. The bank wins on amount and status;
+   * a category, transfer mark or recurring link is only filled in where the row
+   * has none, and nothing the user edited is touched.
+   */
+  const updateKnown = async (row: KnownRow, txn: PlaidTransaction, next: Interpreted) => {
+    const edited = new Set(row.editedFields);
+    // The bank only sees money coming in; that it's a refund is the user's call.
+    const bank =
+      isRefund(row) && next.bank.type === "INCOME"
+        ? { ...next.bank, type: "EXPENSE" as const, amount: -next.bank.amount }
+        : next.bank;
+    const newTagIds = edited.has("tags") ? [] : next.tagIds.filter((id) => !row.tags.some((t) => t.id === id));
+    await prisma.transaction.update({
+      where: { id: row.id },
+      data: {
+        ...bank,
+        plaidTransactionId: txn.transaction_id,
+        ...(edited.has("description") ? {} : { description: next.description }),
+        ...(edited.has("date") ? {} : { date: next.date }),
+        ...(edited.has("recurringRuleId") || row.recurringRuleId ? {} : { recurringRuleId: next.recurringRuleId }),
+        ...(edited.has("categoryId") || row.categoryId || row.splits.length > 0 ? {} : { categoryId: next.categoryId }),
+        ...(edited.has("isTransfer") || row.isTransfer || opts?.recategorizeOnly ? {} : { isTransfer: next.isTransfer }),
+        ...(newTagIds.length > 0 ? { tags: { connect: newTagIds.map((id) => ({ id })) } } : {}),
+      },
+    });
+    if (row.splits.length > 0 && toCents(row.amount) !== toCents(bank.amount)) {
+      const parts = row.splits.map((s) => ({ categoryId: s.id, ratio: Number(s.amount) }));
+      await prisma.$transaction(
+        splitByRatio(toCents(bank.amount), parts).map((p) =>
+          prisma.transactionSplit.update({ where: { id: p.categoryId }, data: { amount: p.amountCents / 100 } }),
+        ),
+      );
+    }
+  };
+
   // ── Paginated transaction sync ──────────────────────────────────────────────
   // recategorizeOnly: start from the beginning of history so all transactions
   // are visited, but do not advance the item's real cursor when done.
   let cursor = opts?.recategorizeOnly ? undefined : (item.cursor ?? undefined);
   let hasMore = true;
+  // Applied after the last page: the removal of a pending charge can arrive
+  // before the posted version that should take over its row.
+  const removedIds: string[] = [];
 
   while (hasMore) {
     const syncResponse = await plaidClient.transactionsSync({
@@ -322,221 +429,108 @@ export async function syncPlaidItem(
     const data = syncResponse.data;
     cursor = data.next_cursor;
     hasMore = data.has_more;
+    removedIds.push(...data.removed.map((r) => r.transaction_id));
+
+    const changes = [...data.added, ...data.modified];
+    const known = new Map<string, KnownRow>();
+    if (changes.length > 0) {
+      const wanted = changes.flatMap((t) =>
+        t.pending_transaction_id ? [t.transaction_id, t.pending_transaction_id] : [t.transaction_id],
+      );
+      for (const row of await findKnown(wanted)) known.set(row.plaidTransactionId!, row);
+    }
+
+    // When a pending charge posts, Plaid delivers the settled version under a
+    // new id that points back at the pending one. Reuse the pending row, so the
+    // note, tags, splits and receipts on it carry over.
+    const takeKnown = async (txn: PlaidTransaction): Promise<KnownRow | undefined> => {
+      const row = known.get(txn.transaction_id);
+      const pendingId = txn.pending_transaction_id;
+      const pending = pendingId ? known.get(pendingId) : undefined;
+      if (!pendingId || !pending) return row;
+      known.delete(pendingId);
+      if (!row) {
+        known.set(txn.transaction_id, pending);
+        return pending;
+      }
+      await prisma.transaction.deleteMany({
+        where: { plaidTransactionId: pendingId, householdId: item.householdId },
+      });
+      return row;
+    };
 
     // --- ADDED ---
     for (const txn of data.added) {
-      const linked = linkedByPlaidId.get(txn.account_id);
-      if (!linked?.financialAccountId) continue; // account not linked to a local account yet
+      const accountId = linkedByPlaidId.get(txn.account_id)?.financialAccountId;
+      if (!accountId) continue; // account not linked to a local account yet
+      const next = interpret(txn, accountId);
+      let row = await takeKnown(txn);
 
-      // Plaid: positive amount = money out (expense), negative = money in (income).
-      const isIncome = txn.amount < 0;
-      const amount = Math.abs(txn.amount);
-      const type: TxnType = isIncome ? "INCOME" : "EXPENSE";
-
-      const primaryCat = txn.personal_finance_category?.primary ?? "";
-      const detailCat = txn.personal_finance_category?.detailed ?? "";
-      const catName = plaidCategoryToName(primaryCat, detailCat);
-      const rawDescription = txn.merchant_name ?? txn.name;
-      const branding = merchantBranding(txn);
-
-      const effect = evaluateRules(
-        { description: rawDescription, amountDollars: amount, accountId: linked.financialAccountId, type },
-        automationRules,
-      );
-      const description = effect.description ?? rawDescription;
-      const isTransfer = effect.markTransfer ?? false;
-
-      // Use authorized_date when available - it's when the user actually made
-      // the purchase, vs. date which is the posting date for settled txns.
-      const txnDate = parseISODay(txn.authorized_date ?? txn.date);
-      const recurringRuleId = matchRule(type, txnDate, amount, description);
-      const plaidCategoryId = catName ? catByName.get(catName.toLowerCase())?.id ?? null : null;
-      const categoryId = resolveCategoryId({
-        ruleCategoryId: effect.categoryId ?? null,
-        recurringCategoryId: recurringRuleId ? matchedCategoryId(rules, recurringRuleId, txnDate) : null,
-        plaidCategoryId,
-      });
-
-      // A full re-pull (recategorizeOnly resets the cursor) can return charges
-      // we already have under a brand-new transaction_id - Plaid does not keep
-      // ids stable across a cursor reset. The upsert keys on plaidTransactionId,
-      // so a reissued id would slip through as a fresh row and duplicate the
-      // charge. Guard against that: if no row matches the id but an existing
-      // non-deleted row matches the charge by content, adopt that row (rebind
-      // its plaidTransactionId) instead of creating a duplicate.
-      if (opts?.recategorizeOnly) {
-        const byId = await prisma.transaction.findUnique({
-          where: { plaidTransactionId: txn.transaction_id },
-          select: { id: true },
-        });
-        if (!byId) {
-          const twin = await prisma.transaction.findFirst({
+      // A full re-pull can return charges we already have under a brand-new
+      // transaction_id - Plaid does not keep ids stable across a cursor reset.
+      // If an existing row matches the charge by content, adopt it rather than
+      // creating a duplicate.
+      if (!row && opts?.recategorizeOnly) {
+        row =
+          (await prisma.transaction.findFirst({
             where: {
               householdId: item.householdId,
               deletedAt: null,
-              accountId: linked.financialAccountId,
-              date: txnDate,
-              amount,
-              type,
-              description,
+              accountId,
+              date: next.date,
+              description: next.description,
+              OR: [
+                { type: next.bank.type, amount: next.bank.amount },
+                ...(next.bank.type === "INCOME" ? [{ type: "EXPENSE" as const, amount: -next.bank.amount }] : []),
+              ],
             },
-            select: { id: true },
-          });
-          if (twin) {
-            await prisma.transaction.update({
-              where: { id: twin.id },
-              data: { plaidTransactionId: txn.transaction_id },
-            });
-          }
-        }
+            select: KNOWN_ROW_SELECT,
+          })) ?? undefined;
       }
 
-      const row = await prisma.transaction.upsert({
-        where: { plaidTransactionId: txn.transaction_id },
-        update: opts?.recategorizeOnly
-          ? { amount, description, date: txnDate, type, cleared: !txn.pending, recurringRuleId, plaidPrimaryCategory: primaryCat || null, plaidDetailedCategory: detailCat || null, ...branding }
-          : { amount, description, date: txnDate, type, categoryId, isTransfer, cleared: !txn.pending, recurringRuleId, plaidPrimaryCategory: primaryCat || null, plaidDetailedCategory: detailCat || null, ...branding },
-        create: {
-          householdId: item.householdId,
-          accountId: linked.financialAccountId,
-          categoryId,
-          isTransfer,
-          type,
-          amount,
-          date: txnDate,
-          description,
-          cleared: !txn.pending,
-          plaidTransactionId: txn.transaction_id,
-          recurringRuleId,
-          plaidPrimaryCategory: primaryCat || null,
-          plaidDetailedCategory: detailCat || null,
-          ...branding,
-        },
-      });
-      if (!opts?.recategorizeOnly) newTxnIds.push(row.id);
-
-      const tagIdsToAdd = (effect.addTagIds ?? []).filter((id) => liveTagIds.has(id));
-      if (tagIdsToAdd.length > 0) {
-        const current = await prisma.transaction.findUnique({
-          where: { id: row.id },
-          select: { tags: { select: { id: true } } },
-        });
-        const have = new Set(current?.tags.map((t) => t.id) ?? []);
-        const missing = tagIdsToAdd.filter((id) => !have.has(id));
-        if (missing.length > 0) {
-          await prisma.transaction.update({
-            where: { id: row.id },
-            data: { tags: { connect: missing.map((id) => ({ id })) } },
-          });
-        }
-      }
-
-      // When a pending charge posts, Plaid delivers the settled version as a
-      // new transaction (with its own id) that points back at the pending one
-      // via pending_transaction_id. Plaid is supposed to also send the pending
-      // id in `removed`, but that event is frequently missing, so reconcile
-      // here to avoid a duplicate pending + posted pair for the same charge.
-      if (txn.pending_transaction_id) {
-        await prisma.transaction.deleteMany({
-          where: {
-            plaidTransactionId: txn.pending_transaction_id,
+      if (row) {
+        await updateKnown(row, txn, next);
+      } else {
+        const created = await prisma.transaction.upsert({
+          where: { plaidTransactionId: txn.transaction_id },
+          // Only reached when another sync inserted it a moment ago.
+          update: {},
+          create: {
+            ...next.bank,
             householdId: item.householdId,
+            accountId,
+            plaidTransactionId: txn.transaction_id,
+            description: next.description,
+            date: next.date,
+            categoryId: next.categoryId,
+            isTransfer: next.isTransfer,
+            recurringRuleId: next.recurringRuleId,
+            ...(next.tagIds.length > 0 ? { tags: { connect: next.tagIds.map((id) => ({ id })) } } : {}),
           },
+          select: KNOWN_ROW_SELECT,
         });
+        known.set(txn.transaction_id, created);
+        if (!opts?.recategorizeOnly) newTxnIds.push(created.id);
       }
-
-      // In recategorize mode, fill in the category only if the row has none.
-      if (opts?.recategorizeOnly && categoryId) {
-        await prisma.transaction.updateMany({
-          where: { plaidTransactionId: txn.transaction_id, categoryId: null },
-          data: { categoryId },
-        });
-      }
-
       result.added++;
     }
 
     // --- MODIFIED ---
     for (const txn of data.modified) {
-      const linked = linkedByPlaidId.get(txn.account_id);
-      if (!linked?.financialAccountId) continue;
-
-      const isIncome = txn.amount < 0;
-      const amount = Math.abs(txn.amount);
-      const type: TxnType = isIncome ? "INCOME" : "EXPENSE";
-      const primaryCat = txn.personal_finance_category?.primary ?? "";
-      const detailCat = txn.personal_finance_category?.detailed ?? "";
-      const catName = plaidCategoryToName(primaryCat, detailCat);
-      const modDate = parseISODay(txn.authorized_date ?? txn.date);
-      const rawModDesc = txn.merchant_name ?? txn.name;
-      const modBranding = merchantBranding(txn);
-      const modEffect = evaluateRules(
-        { description: rawModDesc, amountDollars: amount, accountId: linked.financialAccountId, type },
-        automationRules,
-      );
-      const modDesc = modEffect.description ?? rawModDesc;
-      const isTransfer = modEffect.markTransfer ?? false;
-      const modRuleId = matchRule(type, modDate, amount, modDesc);
-      const modPlaidCategoryId = catName ? catByName.get(catName.toLowerCase())?.id ?? null : null;
-      const categoryId = resolveCategoryId({
-        ruleCategoryId: modEffect.categoryId ?? null,
-        recurringCategoryId: modRuleId ? matchedCategoryId(rules, modRuleId, modDate) : null,
-        plaidCategoryId: modPlaidCategoryId,
-      });
-
-      await prisma.transaction.updateMany({
-        where: { plaidTransactionId: txn.transaction_id, householdId: item.householdId },
-        data: opts?.recategorizeOnly
-          ? { amount, description: modDesc, date: modDate, type, cleared: !txn.pending, recurringRuleId: modRuleId, plaidPrimaryCategory: primaryCat || null, plaidDetailedCategory: detailCat || null, ...modBranding }
-          : { amount, description: modDesc, date: modDate, type, categoryId, isTransfer, cleared: !txn.pending, recurringRuleId: modRuleId, plaidPrimaryCategory: primaryCat || null, plaidDetailedCategory: detailCat || null, ...modBranding },
-      });
-
-      const modTagIds = (modEffect.addTagIds ?? []).filter((id) => liveTagIds.has(id));
-      if (modTagIds.length > 0) {
-        const target = await prisma.transaction.findFirst({
-          where: { plaidTransactionId: txn.transaction_id, householdId: item.householdId },
-          select: { id: true, tags: { select: { id: true } } },
-        });
-        if (target) {
-          const missing = modTagIds.filter((id) => !target.tags.some((x) => x.id === id));
-          if (missing.length > 0) {
-            await prisma.transaction.update({
-              where: { id: target.id },
-              data: { tags: { connect: missing.map((id) => ({ id })) } },
-            });
-          }
-        }
-      }
-
-      // Same pending→posted reconciliation as in the added loop: drop the
-      // pending row this settled transaction superseded.
-      if (txn.pending_transaction_id) {
-        await prisma.transaction.deleteMany({
-          where: {
-            plaidTransactionId: txn.pending_transaction_id,
-            householdId: item.householdId,
-          },
-        });
-      }
-
-      // In recategorize mode, fill in the category only if the row has none.
-      if (opts?.recategorizeOnly && categoryId) {
-        await prisma.transaction.updateMany({
-          where: { plaidTransactionId: txn.transaction_id, householdId: item.householdId, categoryId: null },
-          data: { categoryId },
-        });
-      }
-
+      const accountId = linkedByPlaidId.get(txn.account_id)?.financialAccountId;
+      if (!accountId) continue;
+      const row = await takeKnown(txn);
+      if (row) await updateKnown(row, txn, interpret(txn, accountId));
       result.modified++;
     }
+  }
 
-    // --- REMOVED ---
-    for (const txn of data.removed) {
-      await prisma.transaction.deleteMany({
-        where: { plaidTransactionId: txn.transaction_id, householdId: item.householdId },
-      });
-      result.removed++;
-    }
+  // --- REMOVED ---
+  if (removedIds.length > 0) {
+    await prisma.transaction.deleteMany({
+      where: { plaidTransactionId: { in: removedIds }, householdId: item.householdId },
+    });
+    result.removed = removedIds.length;
   }
 
   // ── Balance refresh ─────────────────────────────────────────────────────────
@@ -645,9 +639,10 @@ export async function syncPlaidItem(
   // the real sync position is not disturbed).
   if (!opts?.recategorizeOnly) {
     await matchTransfers(item.householdId);
+    const now = new Date();
     await prisma.plaidItem.update({
       where: { id: plaidItemId },
-      data: { cursor, lastSyncedAt: new Date(), error: null, failureCount: 0 },
+      data: { cursor, lastSyncedAt: now, lastAttemptAt: now, error: null, errorCode: null, failureCount: 0 },
     });
     // Record a net-worth snapshot now that balances are up to date. Non-fatal:
     // a failed snapshot must not fail the sync.
@@ -658,17 +653,11 @@ export async function syncPlaidItem(
     }
     // Fire event-mode notification rules with this sync's outcome. Non-fatal.
     try {
-      const { runRules } = await import("@/lib/notifications/engine");
-      const owner = await prisma.household.findUnique({
-        where: { id: item.householdId },
-        select: { ownerId: true },
+      const { runHouseholdRules } = await import("@/lib/notifications/engine");
+      await runHouseholdRules(item.householdId, {
+        mode: "event",
+        event: { kind: "plaid-sync", plaidItemId, newTransactionIds: newTxnIds },
       });
-      if (owner) {
-        await runRules(owner.ownerId, item.householdId, {
-          mode: "event",
-          event: { kind: "plaid-sync", plaidItemId, newTransactionIds: newTxnIds },
-        });
-      }
     } catch (e) {
       console.error("[notifications] post-sync rules failed:", e);
     }
@@ -681,15 +670,19 @@ export async function syncPlaidItem(
  * Pair credit-card payment credits with the bank expense that funded them
  * across the last 90 days, so neither side counts as income/spending.
  */
-export async function matchTransfers(householdId: string): Promise<number> {
+export async function matchTransfers(
+  householdId: string,
+  db: Prisma.TransactionClient = prisma,
+): Promise<TransferPair[]> {
   const since = new Date(Date.now() - 90 * 86_400_000);
   const [accounts, txns] = await Promise.all([
-    prisma.financialAccount.findMany({
+    db.financialAccount.findMany({
       where: { householdId },
       select: { id: true, type: true },
     }),
-    prisma.transaction.findMany({
-      where: { householdId, deletedAt: null, date: { gte: since } },
+    db.transaction.findMany({
+      // A pair someone took apart stays apart.
+      where: { householdId, deletedAt: null, date: { gte: since }, NOT: { editedFields: { has: "isTransfer" } } },
       select: { id: true, type: true, amount: true, date: true, accountId: true, isTransfer: true, transferPeerId: true },
     }),
   ]);
@@ -707,16 +700,15 @@ export async function matchTransfers(householdId: string): Promise<number> {
 
   const pairs = findTransferPairs(matchable, (id) => ccIds.has(id));
   for (const pair of pairs) {
-    await prisma.$transaction([
-      prisma.transaction.update({
+    const writes = [
+      db.transaction.update({
         where: { id: pair.expenseId },
         data: { isTransfer: true, transferPeerId: pair.incomeId },
       }),
-      prisma.transaction.update({
-        where: { id: pair.incomeId },
-        data: { isTransfer: true },
-      }),
-    ]);
+      db.transaction.update({ where: { id: pair.incomeId }, data: { isTransfer: true } }),
+    ];
+    if (db === prisma) await prisma.$transaction(writes);
+    else for (const write of writes) await write;
   }
-  return pairs.length;
+  return pairs;
 }

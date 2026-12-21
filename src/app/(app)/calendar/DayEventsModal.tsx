@@ -97,7 +97,7 @@ export function DayEventsModal({
       {events.length > 1 && (
         <div className="mt-3 flex justify-between border-t border-line pt-3 text-sm">
           <span className="text-income">+{formatUSD(income)}</span>
-          <span className="text-expense">-{formatUSD(expense)}</span>
+          <Amount type="EXPENSE" amount={expense} />
           <span className="font-semibold">Net {formatUSD(income - expense)}</span>
         </div>
       )}

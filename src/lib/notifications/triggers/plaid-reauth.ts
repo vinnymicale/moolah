@@ -5,7 +5,7 @@ import type { TriggerDef } from "../types";
 export const plaidReauth: TriggerDef = {
   id: "plaid-reauth",
   label: "Bank connection needs re-authorization",
-  description: "A Plaid connection returned ITEM_LOGIN_REQUIRED and must be relinked.",
+  description: "A bank wants you to sign in again before it will share new data.",
   group: "connection",
   modes: ["sweep", "event"],
   severity: "critical",
@@ -14,12 +14,12 @@ export const plaidReauth: TriggerDef = {
   variables: [{ name: "institution", description: "Institution name" }],
   defaultTemplate: {
     title: "{{institution}} needs re-authorization",
-    body: "The connection to {{institution}} lost access. Relink it from the Accounts page.",
+    body: "The connection to {{institution}} lost access. Use Reconnect on the Accounts page.",
   },
   sampleVars: { institution: "Sample Bank" },
   async evaluate(ctx) {
     const items = await prisma.plaidItem.findMany({
-      where: { householdId: ctx.householdId, error: { contains: "ITEM_LOGIN_REQUIRED" } },
+      where: { householdId: ctx.householdId, errorCode: "ITEM_LOGIN_REQUIRED" },
       select: { id: true, institutionName: true },
     });
     return items.map((item) => ({

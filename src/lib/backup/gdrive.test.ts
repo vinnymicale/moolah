@@ -69,7 +69,7 @@ describe("GDriveDestination", () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ error: "bad" }, false, 400));
     const dest = new GDriveDestination(creds);
     await expect(dest.put("moolah-backup-2026-06-20_03-00-00.json", Buffer.from("{}"))).rejects.toThrow(
-      /token exchange failed/,
+      /sign-in failed \(400\)/,
     );
   });
 

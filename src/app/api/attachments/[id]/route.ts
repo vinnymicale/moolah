@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 
 // GET /api/attachments/:id - stream the file inline, scoped to the household.
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const { ctx, response } = await householdForRoute();
+  const { ctx, response } = await householdForRoute("VIEW_TRANSACTIONS");
   if (response) return response;
   const { id } = await params;
   const att = await prisma.attachment.findFirst({ where: { id, householdId: ctx.householdId } });

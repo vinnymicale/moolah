@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("@/auth", () => ({ auth: vi.fn() }));
+vi.mock("@/lib/user-tz", () => ({ userTodayISO: async () => "2026-12-20" }));
 vi.mock("@/lib/demo-guard", () => ({ isDemoMode: vi.fn() }));
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: vi.fn() }));
 vi.mock("@/lib/crypto", () => ({ decryptSecret: vi.fn((s: string) => `plain:${s}`) }));
@@ -92,7 +93,7 @@ beforeEach(() => {
     householdId: "h1",
     role: "OWNER",
     capabilities: [],
-    deniedCapabilities: [],
+    deniedCapabilities: [], user: { mustChangePassword: false },
   } as never);
   findUser.mockResolvedValue({ id: "u1", name: "Vinny" } as never);
   findHousehold.mockResolvedValue({
@@ -118,7 +119,7 @@ describe("POST /api/chat guards", () => {
       householdId: "h1",
       role: "VIEWER",
       capabilities: [],
-      deniedCapabilities: [],
+      deniedCapabilities: [], user: { mustChangePassword: false },
     } as never);
     const fetchMock = queueFetch();
     const res = await POST(post(hello));
@@ -245,7 +246,7 @@ describe("POST /api/chat tool loop", () => {
     queueFetch(okJson(toolUse("create_transaction", { amount: 4 })), okJson(endTurn("Ready to save.")));
     const res = await POST(post(hello));
     expect(await res.json()).toEqual({ reply: "Ready to save.", staged: [staged] });
-    expect(stage).toHaveBeenCalledWith("create_transaction", { amount: 4 }, "h1");
+    expect(stage).toHaveBeenCalledWith("create_transaction", { amount: 4 }, "h1", "2026-12-20");
   });
 
   it("refuses write tools in demo mode without calling stageWrite", async () => {
@@ -293,5 +294,72 @@ describe("POST /api/chat tool loop", () => {
     await POST(post(hello));
     const headers = fetchMock.mock.calls[0][1].headers;
     expect(headers["x-api-key"]).toBe("plain:enc");
+  });
+});
+
+describe("tool safety", () => {
+  /** The tool result the model was sent in its second request. */
+  const secondRequest = (fetchMock: ReturnType<typeof queueFetch>) =>
+    JSON.parse((fetchMock.mock.calls[1][1] as RequestInit).body as string);
+
+  it("rejects dates that aren't dates before querying", async () => {
+    const fetchMock = queueFetch(
+      okJson(toolUse("get_transactions", { start_date: "last month" })),
+      okJson(endTurn("ok")),
+    );
+    await POST(post(hello));
+    expect(queries.getTransactionsBetween).not.toHaveBeenCalled();
+    expect(JSON.stringify(secondRequest(fetchMock))).toContain("YYYY-MM-DD");
+  });
+
+  it("caps how many transactions go to the model, and says so", async () => {
+    vi.mocked(queries.getTransactionsBetween).mockResolvedValue(
+      Array.from({ length: 900 }, (_, i) => ({
+        date: "2026-12-01", type: "EXPENSE", amount: 1, description: `t${i}`, splits: [], cleared: true,
+      })) as never,
+    );
+    vi.mocked(queries.getCategories).mockResolvedValue([]);
+    vi.mocked(queries.getAccounts).mockResolvedValue([]);
+    const fetchMock = queueFetch(okJson(toolUse("get_transactions")), okJson(endTurn("ok")));
+    await POST(post(hello));
+    const result = JSON.parse(secondRequest(fetchMock).messages.at(-1).content[0].content);
+    expect(result.transactions.length).toBeLessThan(900);
+    expect(result.total_matching).toBe(900);
+    expect(queries.getTransactionsBetween).toHaveBeenCalledWith("h1", "2026-11-20", "2026-12-20");
+  });
+
+  it("neither offers nor runs a tool the member lacks permission for", async () => {
+    findMembership.mockResolvedValue({
+      householdId: "h1", role: "MEMBER", capabilities: [], deniedCapabilities: ["VIEW_GOALS"],
+      user: { mustChangePassword: false },
+    } as never);
+    const fetchMock = queueFetch(okJson(toolUse("get_savings_goals")), okJson(endTurn("ok")));
+    await POST(post(hello));
+    const offered = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string).tools;
+    expect(offered.map((t: { name: string }) => t.name)).not.toContain("get_savings_goals");
+    expect(queries.getSavingsGoals).not.toHaveBeenCalled();
+  });
+
+  it("tells the user when a reply was cut off", async () => {
+    queueFetch(okJson({ stop_reason: "max_tokens", content: [{ type: "text", text: "The top five are" }] }));
+    const { reply } = await (await POST(post(hello))).json();
+    expect(reply).toContain("The top five are");
+    expect(reply).toMatch(/cut short/i);
+  });
+
+  it("hands OpenAI's malformed tool arguments back to the model", async () => {
+    findHousehold.mockResolvedValue({ aiProvider: "openai", aiApiKey: "k", aiModel: null } as never);
+    const fetchMock = queueFetch(
+      okJson({
+        choices: [{
+          finish_reason: "tool_calls",
+          message: { role: "assistant", content: null, tool_calls: [{ id: "c1", function: { name: "get_transactions", arguments: '{"start' } }] },
+        }],
+      }),
+      okJson({ choices: [{ finish_reason: "stop", message: { role: "assistant", content: "done" } }] }),
+    );
+    const res = await POST(post(hello));
+    expect(res.status).toBe(200);
+    expect(secondRequest(fetchMock).messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "c1" });
   });
 });

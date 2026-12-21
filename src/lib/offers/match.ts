@@ -100,7 +100,7 @@ export async function refreshOfferRelevance(householdId: string, today = new Dat
       select: { id: true, merchantKey: true, valuePercent: true, valueAmount: true, expiresOn: true },
     }),
     prisma.transaction.findMany({
-      where: { householdId, type: "EXPENSE", isTransfer: false, date: { gte: since } },
+      where: { householdId, type: "EXPENSE", amount: { gt: 0 }, isTransfer: false, date: { gte: since } },
       select: { description: true, amount: true, date: true },
     }),
   ]);

@@ -4,7 +4,7 @@
 
 import type { NextRequest } from "next/server";
 import { Zip, ZipPassThrough } from "fflate";
-import { requireHousehold } from "@/lib/household";
+import { requirePageCapability } from "@/lib/household";
 import { prisma } from "@/lib/prisma";
 import { getAccounts, getCategories, getTransactionsBetween, type TransactionDTO } from "@/lib/queries";
 import { userTodayISO } from "@/lib/user-tz";
@@ -37,7 +37,7 @@ export async function GET(req: NextRequest): Promise<Response> {
   }
 
   const params = Object.fromEntries(req.nextUrl.searchParams) as Record<string, string>;
-  const householdId = (await requireHousehold()).householdId;
+  const householdId = (await requirePageCapability("EXPORT_DATA")).householdId;
   const todayISO = await userTodayISO();
   const { startISO, endISO, slug } = resolveTransactionsRange(params, todayISO);
   const filters = parseTransactionFilters(params);

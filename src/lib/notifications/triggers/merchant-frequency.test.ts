@@ -21,7 +21,7 @@ describe("merchant-frequency-spike", () => {
     ] as never);
     const events = await merchantFrequency.evaluate(ctx());
     expect(events).toEqual([
-      { dedupeKey: "merchant-frequency-spike:uber:2026-07-09",
+      { dedupeKey: "merchant-frequency-spike:uber:2026-07-06",
         vars: { merchant: "Uber", count: "5", total: "$74.50" } },
     ]);
   });
@@ -32,4 +32,13 @@ describe("merchant-frequency-spike", () => {
     ] as never);
     expect(await merchantFrequency.evaluate(ctx())).toEqual([]);
   });
+});
+
+it("merchant-frequency-spike speaks up once a week per merchant", async () => {
+  vi.mocked(prisma.transaction.groupBy).mockResolvedValue([
+    { description: "Uber", _count: { _all: 5 }, _sum: { amount: 74.5 } },
+  ] as never);
+  const key = async (todayISO: string) => (await merchantFrequency.evaluate(ctx({ todayISO })))[0].dedupeKey;
+  expect(await key("2026-07-12")).toBe(await key("2026-07-09"));
+  expect(await key("2026-07-13")).not.toBe(await key("2026-07-09"));
 });

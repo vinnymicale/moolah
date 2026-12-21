@@ -32,9 +32,9 @@ export default async function OffersPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div className="page-shell">
       <PageHeader
-        title="Accounts & Net Worth"
+        title="Accounts"
         subtitle="Card offers worth activating, ranked by where you actually spend."
         action={canManage ? <OfferImportModal /> : undefined}
       />

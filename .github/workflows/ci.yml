@@ -57,6 +57,9 @@ jobs:
       - name: Unit tests
         run: npm run test:coverage
 
+      - name: Database tests
+        run: npm run test:db
+
       # Exports and restores against a real migrated schema, in throwaway
       # databases of its own. Mocked unit tests can't catch a renamed column;
       # this can, and a broken backup is the one failure with no recovery. Runs

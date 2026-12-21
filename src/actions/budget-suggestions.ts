@@ -8,6 +8,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCapability } from "@/lib/household";
+import { ForbiddenError } from "@/lib/forbidden";
 import { isDemoMode } from "@/lib/demo-guard";
 import { run, UserError, type ActionResult } from "@/lib/action-result";
 import { toNumber, toCents, fromCents } from "@/lib/money";
@@ -51,6 +52,7 @@ export async function getBudgetSuggestionsAction(input: { month: string }): Prom
           categoryId: true,
           accountId: true,
           recurringRuleId: true,
+          splits: { select: { categoryId: true, amount: true } },
         },
         orderBy: { date: "asc" },
       }),
@@ -116,22 +118,24 @@ export async function getBudgetSuggestionsAction(input: { month: string }): Prom
     );
     const merchantsByCat = new Map<string, Map<string, { description: string; totalCents: number; count: number }>>();
     for (const t of txns) {
-      if (t.type !== "EXPENSE" || !t.categoryId) continue;
+      if (t.type !== "EXPENSE") continue;
       if (t.date < windowStart || t.date >= monthStart) continue;
       const monthIdx =
         (t.date.getUTCFullYear() - windowStart.getUTCFullYear()) * 12 +
         (t.date.getUTCMonth() - windowStart.getUTCMonth());
-      const totals = totalsByCat.get(t.categoryId) ?? totalsByCat.set(t.categoryId, [0, 0, 0, 0, 0, 0]).get(t.categoryId)!;
-      totals[monthIdx] += toNumber(t.amount);
-
       const descKey = t.description.trim().toUpperCase();
-      if (t.recurringRuleId || recurringDescs.has(descKey)) continue;
-      const merchants =
-        merchantsByCat.get(t.categoryId) ?? merchantsByCat.set(t.categoryId, new Map()).get(t.categoryId)!;
-      const entry = merchants.get(descKey) ?? { description: t.description, totalCents: 0, count: 0 };
-      entry.totalCents += toCents(toNumber(t.amount));
-      entry.count += 1;
-      merchants.set(descKey, entry);
+      for (const { categoryId, amount } of t.splits.length > 0 ? t.splits : [t]) {
+        if (!categoryId) continue;
+        const totals = totalsByCat.get(categoryId) ?? totalsByCat.set(categoryId, [0, 0, 0, 0, 0, 0]).get(categoryId)!;
+        totals[monthIdx] += toNumber(amount);
+
+        if (t.recurringRuleId || recurringDescs.has(descKey)) continue;
+        const merchants = merchantsByCat.get(categoryId) ?? merchantsByCat.set(categoryId, new Map()).get(categoryId)!;
+        const entry = merchants.get(descKey) ?? { description: t.description, totalCents: 0, count: 0 };
+        entry.totalCents += toCents(toNumber(amount));
+        entry.count += 1;
+        merchants.set(descKey, entry);
+      }
     }
     const variableSpend = [...totalsByCat.entries()].map(([categoryId, monthlyTotals]) => ({
       categoryId,
@@ -170,7 +174,9 @@ export async function getBudgetSuggestionsAction(input: { month: string }): Prom
 
     return { ok: true, data: { categories, uncategorizedCount: suggestions.uncategorized.length } };
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Failed to build suggestions" };
+    if (e instanceof ForbiddenError) return { ok: false, error: e.message };
+    console.error("Budget suggestions failed:", e);
+    return { ok: false, error: "Couldn't build suggestions. Please try again." };
   }
 }
 

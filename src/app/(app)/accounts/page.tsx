@@ -16,8 +16,8 @@ export default async function AccountsPage() {
     const liabilities = DEMO_ACCOUNTS.filter((a) => !a.isAsset && a.includeInNetWorth).reduce((s, a) => s + a.currentBalance, 0);
     const snapshots = buildDemoSnapshots();
     return (
-      <div className="mx-auto max-w-5xl">
-        <PageHeader title="Accounts & Net Worth" subtitle="Everything you own and owe, in one place." />
+      <div className="page-shell">
+        <PageHeader title="Accounts" subtitle="Everything you own and owe, in one place." />
         <AccountsTabs active="accounts" />
         <div className="mb-5 grid gap-4 sm:grid-cols-3">
           <StatCard label="Net Worth" value={formatUSD(assets - liabilities)} tone="brand" />
@@ -38,9 +38,9 @@ export default async function AccountsPage() {
   ]);
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div className="page-shell">
       <PageHeader
-        title="Accounts & Net Worth"
+        title="Accounts"
         subtitle="Everything you own and owe, in one place."
         action={hasPlaid && can("MANAGE_ACCOUNTS") ? <PlaidConnectButton /> : undefined}
       />

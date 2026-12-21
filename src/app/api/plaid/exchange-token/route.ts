@@ -9,6 +9,7 @@ import { getPlaidClient } from "@/lib/plaid";
 import { syncPlaidItem } from "@/lib/plaid-sync";
 import { syncPlaidAccounts } from "@/lib/plaid-accounts";
 import { encryptSecret } from "@/lib/crypto";
+import { describePlaidError } from "@/lib/plaid-errors";
 
 export async function POST(req: NextRequest) {
   const { ctx, response } = await householdForRoute("MANAGE_ACCOUNTS");
@@ -37,6 +38,14 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    const linkedElsewhere = await prisma.plaidItem.findFirst({
+      where: { itemId: item_id, householdId: { not: ctx.householdId } },
+      select: { id: true },
+    });
+    if (linkedElsewhere) {
+      return NextResponse.json({ error: "That bank connection belongs to another household." }, { status: 409 });
+    }
+
     // Upsert the PlaidItem - update mode re-links return the same item_id.
     const plaidItem = await prisma.plaidItem.upsert({
       where: { itemId: item_id },
@@ -52,6 +61,7 @@ export async function POST(req: NextRequest) {
         institutionId,
         institutionName,
         error: null,
+        errorCode: null,
       },
     });
 
@@ -68,8 +78,8 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ ok: true, institutionName, ...syncResult });
   } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : "Plaid error";
     console.error("Plaid exchange-token error:", e);
-    return NextResponse.json({ error: msg }, { status: 500 });
+    const { message } = describePlaidError(e, "Couldn't finish linking your bank. Try again later.");
+    return NextResponse.json({ error: message }, { status: 502 });
   }
 }

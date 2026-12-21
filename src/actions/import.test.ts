@@ -110,7 +110,7 @@ describe("analyzeImportAction", () => {
 
   it("prefers a user rule over the keyword guesser", async () => {
     vi.mocked(prisma.category.findMany).mockResolvedValue([
-      { id: "cat-rules", name: "Subscriptions", kind: "EXPENSE" },
+      { aliases: [], id: "cat-rules", name: "Subscriptions", kind: "EXPENSE" },
     ] as never);
     vi.mocked(prisma.rule.findMany).mockResolvedValue([
       {
@@ -169,7 +169,7 @@ describe("commitImportAction", () => {
   });
 
   it("drops category ids the user doesn't own, keeps valid ones", async () => {
-    vi.mocked(prisma.category.findMany).mockResolvedValue([{ id: "mine" }] as never);
+    vi.mocked(prisma.category.findMany).mockResolvedValue([{ aliases: [], id: "mine" }] as never);
     vi.mocked(prisma.transaction.createManyAndReturn).mockResolvedValue([{ id: "t1" }, { id: "t2" }] as never);
 
     const res = await commitImportAction({

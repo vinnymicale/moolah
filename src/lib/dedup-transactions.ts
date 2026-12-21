@@ -8,7 +8,7 @@ export type DuplicateGroup = {
   date: string;
   amount: number;
   description: string;
-  type: string;
+  type: "INCOME" | "EXPENSE";
   accountName: string | null;
 };
 

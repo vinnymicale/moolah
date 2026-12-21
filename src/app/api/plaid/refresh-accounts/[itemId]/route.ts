@@ -14,6 +14,7 @@ import { getPlaidClient } from "@/lib/plaid";
 import { syncPlaidAccounts } from "@/lib/plaid-accounts";
 import { syncPlaidItem } from "@/lib/plaid-sync";
 import { decryptSecret } from "@/lib/crypto";
+import { describePlaidError } from "@/lib/plaid-errors";
 
 const ACCOUNT_POLL_ATTEMPTS = 3;
 const ACCOUNT_POLL_INTERVAL_MS = 2000;
@@ -91,8 +92,8 @@ export async function POST(
       transactions: syncResult,
     });
   } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : "Failed to refresh accounts";
     console.error("Plaid refresh-accounts error:", e);
-    return NextResponse.json({ error: msg }, { status: 500 });
+    const { message } = describePlaidError(e, "Couldn't refresh accounts from your bank. Try again later.");
+    return NextResponse.json({ error: message }, { status: 502 });
   }
 }

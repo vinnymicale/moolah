@@ -128,7 +128,7 @@ describe("importCardOffersAction", () => {
 
   it("leaves cards absent from the export alone", async () => {
     await importCardOffersAction(payload());
-    const where = offers.findMany.mock.calls[0][0]!.where as Record<string, unknown>;
+    const where = offers.findMany.mock.calls.at(-1)![0]!.where as Record<string, unknown>;
     expect(where.cardLabel).toEqual({ in: ["FREEDOM FLEX (...1234)"] });
   });
 

@@ -62,8 +62,9 @@ function conditionMatches(cond: RuleCondition, facts: TxnFacts): boolean {
       return facts.description.toLowerCase().includes(needle);
     }
     case "amountRange": {
-      if (cond.min != null && facts.amountDollars < cond.min) return false;
-      if (cond.max != null && facts.amountDollars > cond.max) return false;
+      const amount = Math.abs(facts.amountDollars);
+      if (cond.min != null && amount < cond.min) return false;
+      if (cond.max != null && amount > cond.max) return false;
       // A range with neither bound set is meaningless; don't let it match all.
       return cond.min != null || cond.max != null;
     }
@@ -118,6 +119,26 @@ export function evaluateRules(facts: TxnFacts, rules: RuleLike[]): RuleEffect {
   // A split supersedes a single category; the parts hold the attribution.
   if (effect.splits) effect.categoryId = undefined;
   return effect;
+}
+
+/**
+ * Drop actions that point at a category or tag that no longer exists. Rules
+ * hold these ids in JSON, so the database can't clean them up on delete, and
+ * writing one to a transaction would fail.
+ */
+export function withLiveReferences(
+  rules: RuleLike[],
+  live: { categoryIds: Set<string>; tagIds: Set<string> },
+): RuleLike[] {
+  return rules.map((rule) => ({
+    ...rule,
+    actions: rule.actions.filter((a) => {
+      if (a.type === "setCategory") return live.categoryIds.has(a.categoryId);
+      if (a.type === "split") return a.parts.every((p) => live.categoryIds.has(p.categoryId));
+      if (a.type === "addTag") return live.tagIds.has(a.tagId);
+      return true;
+    }),
+  }));
 }
 
 /**

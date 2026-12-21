@@ -32,7 +32,7 @@ const findAccount = vi.mocked(prisma.financialAccount.findFirst);
 
 beforeEach(() => {
   vi.clearAllMocks();
-  categories.mockResolvedValue([{ id: "c1", name: "Groceries" }] as never);
+  categories.mockResolvedValue([{ id: "c1", name: "Groceries", kind: "EXPENSE" }] as never);
   accounts.mockResolvedValue([{ id: "a1", name: "Checking" }] as never);
   findCategory.mockResolvedValue({ id: "c1" } as never);
   findAccount.mockResolvedValue({ id: "a1" } as never);
@@ -97,6 +97,32 @@ describe("stageWrite - create_transaction", () => {
   it("produces a descriptor that survives the round trip", async () => {
     const { staged } = await stageWrite("create_transaction", args, "h1");
     expect(stagedWriteSchema.parse(JSON.parse(JSON.stringify(staged)))).toEqual(staged);
+  });
+});
+
+describe("matching names", () => {
+  const stage = async (category_name: string) => {
+    const { staged } = await stageWrite("set_budget", { category_name, limit: 100 }, "h1");
+    return staged?.fields[0].value ?? null;
+  };
+  beforeEach(() => {
+    categories.mockResolvedValue([
+      { id: "c1", name: "Gas / Fuel", kind: "EXPENSE" },
+      { id: "c2", name: "Gas", kind: "EXPENSE" },
+      { id: "c3", name: "Home Repair", kind: "EXPENSE" },
+      { id: "c4", name: "Home Goods", kind: "EXPENSE" },
+      { id: "c5", name: "Salary", kind: "INCOME" },
+    ] as never);
+  });
+
+  it("prefers the exact name over an earlier partial one", async () => {
+    expect(await stage("gas")).toBe("Gas");
+  });
+  it("doesn't pick one of several partial matches", async () => {
+    expect(await stage("home")).toBeNull();
+  });
+  it("only considers categories of the right kind", async () => {
+    expect(await stage("salary")).toBeNull();
   });
 });
 

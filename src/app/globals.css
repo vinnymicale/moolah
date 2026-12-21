@@ -111,6 +111,41 @@ h3 {
   @apply font-mono tabular-nums tracking-tight;
 }
 
+/* Page container. Fills the space beside the sidebar and only stops growing
+   where cards would get uncomfortably long on ultrawide monitors. */
+@utility page-shell {
+  @apply mx-auto w-full max-w-[140rem];
+}
+
+/* Masonry for cards of uneven height: one column until there is room for two,
+   and a third on large monitors when card-columns-3 is added. Columns keep DOM
+   order, so tab order and drag-to-arrange still follow what's on screen. */
+@utility card-columns {
+  column-gap: 1.25rem;
+  & > * {
+    break-inside: avoid;
+    margin-bottom: 1.25rem;
+  }
+  @media (width >= 80rem) {
+    column-count: 2;
+  }
+}
+@utility card-columns-3 {
+  @media (width >= 112rem) {
+    column-count: 3;
+  }
+}
+
+/* Hairlines between the cells of a multi-column list. Drawn as outlines so an
+   incomplete last row stays the card's own color. Needs overflow-hidden on the
+   card, which trims the outer edge. */
+@utility split-rows {
+  @apply grid grid-cols-1 gap-px;
+  & > * {
+    box-shadow: 0 0 0 1px var(--line);
+  }
+}
+
 /* Reusable component classes (kept small; most styling is utility-first). */
 @layer components {
   .card {

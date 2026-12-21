@@ -7,7 +7,7 @@ import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
   BarChart, Bar, PieChart, Pie, Cell, Sankey, type SankeyNodeProps,
 } from "recharts";
-import { formatUSD, formatUSDWhole } from "@/lib/money";
+import { clampPercent, formatUSD, formatUSDWhole } from "@/lib/money";
 import { ChartSkeleton } from "@/components/ChartSkeleton";
 import { capCategorySlices, budgetStatus, type Reports } from "@/lib/reports-shared";
 import { useChartTheme } from "@/lib/useChartTheme";
@@ -183,7 +183,7 @@ function CashFlowTooltip({ active, payload }: { active?: boolean; payload?: Cash
 
 function ChartCard({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="card p-4">
+    <div className="card h-full min-w-0 p-4">
       <h2 className="mb-3 text-sm font-semibold">{title}</h2>
       {children}
     </div>
@@ -230,8 +230,8 @@ export function TrendsCharts({ reports }: { reports: Reports }) {
   );
 
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
-      <div className="lg:col-span-2">
+    <div className="grid gap-4 lg:grid-cols-2 min-[100rem]:grid-cols-3">
+      <div className="min-w-0 lg:col-span-2">
         <ChartCard title="Net worth over time">
           {!mounted ? <ChartSkeleton height={260} /> : (
           <ResponsiveContainer width="100%" height={260}>
@@ -249,8 +249,8 @@ export function TrendsCharts({ reports }: { reports: Reports }) {
       </div>
 
       <ChartCard title="Income vs. expenses (6 months)">
-        {!mounted ? <ChartSkeleton height={240} /> : (
-        <ResponsiveContainer width="100%" height={240}>
+        {!mounted ? <ChartSkeleton height={260} /> : (
+        <ResponsiveContainer width="100%" height={260}>
           <BarChart data={incomeExpenseSeries} margin={{ left: 8, right: 8, top: 8 }}>
             <CartesianGrid stroke={theme.grid} vertical={false} />
             <XAxis dataKey="label" tick={{ fill: theme.axis, fontSize: 12 }} tickLine={false} axisLine={false} />
@@ -266,10 +266,10 @@ export function TrendsCharts({ reports }: { reports: Reports }) {
       <ChartCard title="Spending by category (this month)">
         {hasSpending ? (
           <div className="flex items-center gap-4">
-            {!mounted ? <div className="w-1/2"><ChartSkeleton height={220} /></div> : (
-            <ResponsiveContainer width="50%" height={220}>
+            {!mounted ? <div className="w-1/2"><ChartSkeleton height={260} /></div> : (
+            <ResponsiveContainer width="50%" height={260}>
               <PieChart>
-                <Pie data={pieData} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={48} outerRadius={88} paddingAngle={2} isAnimationActive={!reducedMotion}>
+                <Pie data={pieData} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius="44%" outerRadius="80%" paddingAngle={2} isAnimationActive={!reducedMotion}>
                   {pieData.map((s) => (
                     <Cell key={s.name} fill={s.color} stroke="transparent" />
                   ))}
@@ -278,7 +278,7 @@ export function TrendsCharts({ reports }: { reports: Reports }) {
               </PieChart>
             </ResponsiveContainer>
             )}
-            <ul className="flex-1 space-y-1.5 overflow-y-auto" style={{ maxHeight: 220 }}>
+            <ul className="flex-1 space-y-1.5 overflow-y-auto" style={{ maxHeight: 260 }}>
               {categorySpending.slice(0, 8).map((s) => (
                 <li key={s.name}>
                   <Link
@@ -300,15 +300,15 @@ export function TrendsCharts({ reports }: { reports: Reports }) {
       </ChartCard>
 
       {cashFlow && (
-        <div className="lg:col-span-2">
+        <div className="min-w-0 lg:col-span-2">
           <ChartCard title="Cash flow (this month)">
-            {!mounted ? <ChartSkeleton height={300} /> : (
-            <ResponsiveContainer width="100%" height={300}>
+            {!mounted ? <ChartSkeleton height={260} /> : (
+            <ResponsiveContainer width="100%" height={260}>
               <Sankey
                 data={cashFlow}
                 nodeWidth={12}
                 nodePadding={24}
-                margin={{ top: 12, right: 100, bottom: 12, left: 100 }}
+                margin={{ top: 12, right: 120, bottom: 12, left: 100 }}
                 node={(props) => <CashFlowNode {...props} labelColor={theme.axis} />}
                 link={{ stroke: theme.axis, strokeOpacity: 0.3 }}
               >
@@ -321,7 +321,7 @@ export function TrendsCharts({ reports }: { reports: Reports }) {
       )}
 
       {(categorySpending.length > 0 || categoryLastMonth.length > 0) && (
-        <div className="lg:col-span-2">
+        <div className="min-w-0 lg:col-span-2">
           <ChartCard title="Category spending - this month vs. last month">
             <CategoryMoMTable current={categorySpending} last={categoryLastMonth} />
           </ChartCard>
@@ -332,7 +332,7 @@ export function TrendsCharts({ reports }: { reports: Reports }) {
         {budgetVsActual.length > 0 ? (
           <div className="space-y-3 py-1">
             {budgetVsActual.map((b) => {
-              const pct = b.budget > 0 ? Math.min(100, (b.actual / b.budget) * 100) : 0;
+              const pct = b.budget > 0 ? clampPercent((b.actual / b.budget) * 100) : 0;
               const status = budgetStatus(b.actual, b.budget);
               // Color carries meaning but never alone: "over" pairs with an icon
               // and an "over by" amount, so it reads without relying on red.

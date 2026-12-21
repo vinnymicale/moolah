@@ -8,7 +8,7 @@ import { resolve } from "node:path";
 import { type BackupDestination, type StoredBackup, isBackupName } from "./destination";
 
 export function localBackupDir(): string {
-  return resolve(process.cwd(), process.env.BACKUP_LOCAL_DIR || "backups");
+  return resolve(/* turbopackIgnore: true */ process.cwd(), process.env.BACKUP_LOCAL_DIR || "backups");
 }
 
 export class LocalDestination implements BackupDestination {

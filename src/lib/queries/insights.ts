@@ -153,6 +153,8 @@ export async function getTopMerchants(
   }
 
   return Array.from(map.values())
+    // More came back than was spent.
+    .filter((m) => m.amount > 0)
     .map((m) => ({ description: m.display, amount: Math.round(m.amount * 100) / 100, count: m.count, categoryId: m.categoryId }))
     .sort((a, b) => b.amount - a.amount)
     .slice(0, limit);

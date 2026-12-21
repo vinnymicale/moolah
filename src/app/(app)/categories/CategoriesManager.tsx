@@ -1,9 +1,10 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Plus, Pencil, Trash2 } from "lucide-react";
+import { Merge, Plus, Pencil, Trash2 } from "lucide-react";
 import { useConfirmAction } from "@/lib/useConfirmAction";
 import { Modal } from "@/components/Modal";
+import { MergeCategoryModal } from "./MergeCategoryModal";
 import { CategoryIcon, CATEGORY_ICON_NAMES } from "@/components/CategoryIcon";
 import type { CategoryDTO } from "@/lib/queries";
 import {
@@ -16,6 +17,7 @@ import { COLOR_PALETTE } from "@/lib/colors";
 export function CategoriesManager({ categories }: { categories: CategoryDTO[] }) {
   const [editing, setEditing] = useState<CategoryDTO | null>(null);
   const [adding, setAdding] = useState(false);
+  const [merging, setMerging] = useState<CategoryDTO | null>(null);
 
   const income = categories.filter((c) => c.kind === "INCOME");
   const expense = categories.filter((c) => c.kind === "EXPENSE");
@@ -28,13 +30,20 @@ export function CategoriesManager({ categories }: { categories: CategoryDTO[] })
         </button>
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-2">
+      <div className="grid items-start gap-5 lg:grid-cols-2">
         <Group title="Expense categories" items={expense} onEdit={setEditing} />
         <Group title="Income categories" items={income} onEdit={setEditing} />
       </div>
 
       {(adding || editing) && (
-        <CategoryForm category={editing} onClose={() => { setAdding(false); setEditing(null); }} />
+        <CategoryForm
+          category={editing}
+          onClose={() => { setAdding(false); setEditing(null); }}
+          onMerge={() => { setMerging(editing); setEditing(null); }}
+        />
+      )}
+      {merging && (
+        <MergeCategoryModal source={merging} categories={categories} onClose={() => setMerging(null)} />
       )}
     </>
   );
@@ -47,9 +56,9 @@ function Group({ title, items, onEdit }: { title: string; items: CategoryDTO[]; 
       {items.length === 0 ? (
         <p className="px-4 py-6 text-center text-sm text-muted">None yet.</p>
       ) : (
-        <ul className="grid grid-cols-1 gap-px bg-line sm:grid-cols-2">
+        <ul className="split-rows sm:grid-cols-2 min-[112rem]:grid-cols-3">
           {items.map((c) => (
-            <li key={c.id} className="flex items-center gap-3 bg-surface px-4 py-2.5">
+            <li key={c.id} className="flex items-center gap-3 px-4 py-2.5">
               <span className="flex h-8 w-8 items-center justify-center rounded-lg" style={{ backgroundColor: `${c.color}22`, color: c.color }}>
                 <CategoryIcon name={c.icon} size={16} />
               </span>
@@ -65,7 +74,15 @@ function Group({ title, items, onEdit }: { title: string; items: CategoryDTO[]; 
   );
 }
 
-function CategoryForm({ category, onClose }: { category: CategoryDTO | null; onClose: () => void }) {
+function CategoryForm({
+  category,
+  onClose,
+  onMerge,
+}: {
+  category: CategoryDTO | null;
+  onClose: () => void;
+  onMerge: () => void;
+}) {
   const editing = !!category;
   const [name, setName] = useState(category?.name ?? "");
   const [kind, setKind] = useState<CategoryKind>(category?.kind ?? "EXPENSE");
@@ -86,8 +103,9 @@ function CategoryForm({ category, onClose }: { category: CategoryDTO | null; onC
   const remove = () =>
     start(async () => {
       if (!category) return;
-      await deleteCategoryAction(category.id);
-      onClose();
+      const res = await deleteCategoryAction(category.id);
+      if (res.ok) onClose();
+      else setError(res.error);
     });
 
   const confirmRemove = useConfirmAction(remove);
@@ -137,11 +155,16 @@ function CategoryForm({ category, onClose }: { category: CategoryDTO | null; onC
 
         {error && <p className="text-sm text-expense">{error}</p>}
 
-        <div className="flex items-center justify-between pt-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           {editing ? (
-            <button onClick={confirmRemove.trigger} disabled={pending} className="btn-danger">
-              <Trash2 size={14} /> {confirmRemove.armed ? "Click to confirm" : "Delete"}
-            </button>
+            <div className="flex gap-2">
+              <button onClick={confirmRemove.trigger} disabled={pending} className="btn-danger">
+                <Trash2 size={14} /> {confirmRemove.armed ? "Click to confirm" : "Delete"}
+              </button>
+              <button onClick={onMerge} disabled={pending} className="btn-ghost">
+                <Merge size={14} /> Merge
+              </button>
+            </div>
           ) : (
             <span />
           )}

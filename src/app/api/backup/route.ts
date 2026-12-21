@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { householdForRoute } from "@/lib/household";
+import { recordAudit } from "@/lib/audit";
 import { exportAllData, backupStamp } from "@/lib/backup";
 
 // Backup download for the whole instance. Returns a single JSON file with every
@@ -17,6 +18,13 @@ export async function GET() {
   }
 
   const payload = await exportAllData();
+  await recordAudit({
+    householdId: ctx.householdId,
+    actorId: ctx.userId,
+    action: "backup.download",
+    entityType: "Backup",
+    summary: "Full backup downloaded",
+  });
   const filename = `moolah-backup-${backupStamp(payload.exportedAt)}.json`;
 
   return new NextResponse(JSON.stringify(payload), {

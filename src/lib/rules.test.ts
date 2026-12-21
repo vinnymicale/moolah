@@ -253,3 +253,13 @@ describe("actionLabel", () => {
     );
   });
 });
+
+it("an amount condition matches a refund by the amount shown", () => {
+  const rule: RuleLike = {
+    id: "r", priority: 0, enabled: true,
+    conditions: [{ type: "amountRange", min: 10, max: 20 }],
+    actions: [{ type: "setCategory", categoryId: "c" }],
+  };
+  const facts = { description: "Shop", amountDollars: -15, accountId: null, type: "EXPENSE" as const };
+  expect(evaluateRules(facts, [rule]).categoryId).toBe("c");
+});

@@ -141,23 +141,25 @@ export function OffersList({ offers, canManage }: { offers: CardOffersDTO; canMa
   }
 
   return (
-    <div className="space-y-4">
+    <div>
       {offers.relevant.length === 0 ? (
-        <p className="text-sm text-muted">
+        <p className="mb-5 text-sm text-muted">
           Nothing scored high enough to call out. Your other offers are below.
         </p>
       ) : (
-        groupByCard(offers.relevant).map(([card, rows]) => (
-          <CardGroup key={card} card={card} offers={rows} canManage={canManage} onChange={onChange} />
-        ))
+        <div className="card-columns">
+          {groupByCard(offers.relevant).map(([card, rows]) => (
+            <CardGroup key={card} card={card} offers={rows} canManage={canManage} onChange={onChange} />
+          ))}
+        </div>
       )}
 
       {offers.other.length > 0 && (
-        <details className="card px-3 py-2">
+        <details className="card mb-5 px-3 py-2">
           <summary className="cursor-pointer text-sm text-muted">
             {offers.other.length} more offer{offers.other.length === 1 ? "" : "s"}
           </summary>
-          <div className="mt-3 space-y-4">
+          <div className="card-columns mt-3 -mb-2">
             {groupByCard(offers.other).map(([card, rows]) => (
               <CardGroup key={card} card={card} offers={rows} canManage={canManage} onChange={onChange} />
             ))}
@@ -166,11 +168,11 @@ export function OffersList({ offers, canManage }: { offers: CardOffersDTO; canMa
       )}
 
       {offers.hidden.length > 0 && (
-        <details className="card px-3 py-2">
+        <details className="card mb-5 px-3 py-2">
           <summary className="cursor-pointer text-sm text-muted">
             {offers.hidden.length} hidden
           </summary>
-          <div className="mt-3 space-y-4">
+          <div className="card-columns mt-3 -mb-2">
             {groupByCard(offers.hidden).map(([card, rows]) => (
               <CardGroup key={card} card={card} offers={rows} canManage={canManage} onChange={onChange} />
             ))}

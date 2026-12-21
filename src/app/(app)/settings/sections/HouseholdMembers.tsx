@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Crown, Plus, Settings2, Trash2 } from "lucide-react";
+import { Crown, Plus, Settings2 } from "lucide-react";
+import ConfirmDeleteButton from "@/components/ConfirmDeleteButton";
 import {
   addMemberAction,
   removeMemberAction,
@@ -108,18 +109,12 @@ export function HouseholdMembers({ members, viewerIsOwner }: { members: MemberRo
                   </button>
                 )}
                 {!m.isOwner && (
-                  <button
-                    onClick={() => {
-                      if (confirm(`Remove ${m.name}? Their account is deleted.`)) {
-                        act(() => removeMemberAction(m.id));
-                      }
-                    }}
+                  <ConfirmDeleteButton
+                    onConfirm={() => act(() => removeMemberAction(m.id))}
+                    label={`${m.name}'s account`}
+                    title="Remove from household and delete their account"
                     disabled={pending}
-                    className="btn-ghost px-2 text-expense"
-                    title="Remove"
-                  >
-                    <Trash2 size={14} />
-                  </button>
+                  />
                 )}
               </div>
             </div>

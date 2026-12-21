@@ -4,6 +4,8 @@ import { auth } from "@/auth";
 import { getHouseholdContext } from "@/lib/household";
 import { prisma } from "@/lib/prisma";
 import { compare } from "bcryptjs";
+import { recordAudit } from "@/lib/audit";
+import { backupErrorMessage } from "@/lib/backup/errors";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { importAllData, type BackupPayload } from "@/lib/backup";
 
@@ -54,6 +56,22 @@ const bodySchema = z.object({
   payload: payloadSchema,
 });
 
+/**
+ * The restore replaced the activity log along with everything else, so this is
+ * written to the restored one. The person who ran it may not exist there.
+ */
+async function logRestore(userId: string, exportedAt: string) {
+  const ctx = await getHouseholdContext(userId).catch(() => null);
+  if (!ctx) return;
+  await recordAudit({
+    householdId: ctx.householdId,
+    actorId: userId,
+    action: "backup.restore",
+    entityType: "Backup",
+    summary: `Restored the backup from ${exportedAt.slice(0, 10)}`,
+  });
+}
+
 export async function POST(req: NextRequest) {
   const session = await auth();
   const userId = session?.user?.id;
@@ -63,6 +81,9 @@ export async function POST(req: NextRequest) {
   // with the admins who already hold the household's credentials.
   const ctx = await getHouseholdContext(userId);
   if (!ctx) return NextResponse.json({ error: "No household" }, { status: 403 });
+  if (ctx.mustChangePassword) {
+    return NextResponse.json({ error: "Choose your own password first." }, { status: 403 });
+  }
   if (!ctx.isAdmin) {
     return NextResponse.json({ error: "Only a household admin can import data." }, { status: 403 });
   }
@@ -117,10 +138,12 @@ export async function POST(req: NextRequest) {
 
   try {
     const res = await importAllData(parsed.data.payload as BackupPayload, undefined, { force: true });
+    await logRestore(userId, parsed.data.payload.exportedAt);
     return NextResponse.json({ ok: true, imported: res.imported, tables: res.tables });
   } catch (e) {
+    console.error("Backup import failed:", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "Import failed." },
+      { error: backupErrorMessage(e, "Import failed. The server log has the details.") },
       { status: 500 },
     );
   }

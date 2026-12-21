@@ -45,7 +45,7 @@ export function NotificationCenter({
 
   return (
     <div className="space-y-4">
-      <div className="flex gap-1 rounded-lg border border-line bg-surface2 p-1 text-sm font-medium">
+      <div className="flex gap-1 rounded-lg border border-line bg-surface2 p-1 text-sm font-medium xl:hidden">
         {(
           [
             ["inbox", unread > 0 ? `Inbox (${unread})` : "Inbox"],
@@ -63,10 +63,14 @@ export function NotificationCenter({
           </button>
         ))}
       </div>
-      {tab === "inbox" ? (
-        <InboxList notifications={notifications} readOnly={readOnly} />
-      ) : (
-        <RulesPanel
+      <div className="grid items-start gap-5 xl:grid-cols-2">
+        <section className={`min-w-0 ${tab === "inbox" ? "" : "max-xl:hidden"}`} aria-label="Inbox">
+          <h2 className="mb-3 hidden font-semibold xl:block">Inbox{unread > 0 ? ` (${unread})` : ""}</h2>
+          <InboxList notifications={notifications} readOnly={readOnly} />
+        </section>
+        <section className={`min-w-0 ${tab === "rules" ? "" : "max-xl:hidden"}`} aria-label="Rules">
+          <h2 className="mb-3 hidden font-semibold xl:block">Rules</h2>
+          <RulesPanel
           rules={rules}
           channels={channels}
           triggers={triggers}
@@ -75,7 +79,8 @@ export function NotificationCenter({
           categories={categories}
           readOnly={readOnly}
         />
-      )}
+        </section>
+      </div>
     </div>
   );
 }

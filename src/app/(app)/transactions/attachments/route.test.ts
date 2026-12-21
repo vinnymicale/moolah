@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { unzipSync, strFromU8 } from "fflate";
 
-vi.mock("@/lib/household", () => ({ requireHousehold: vi.fn() }));
+vi.mock("@/lib/household", () => ({ requirePageCapability: vi.fn() }));
 vi.mock("@/lib/user-tz", () => ({ userTodayISO: vi.fn(async () => "2026-07-23") }));
 vi.mock("@/lib/queries", () => ({
   getAccounts: vi.fn(async () => [{ id: "acc1", name: "Checking" }]),
@@ -18,7 +18,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 import { GET } from "./route";
-import { requireHousehold } from "@/lib/household";
+import { requirePageCapability } from "@/lib/household";
 import { getTransactionsBetween } from "@/lib/queries";
 import { prisma } from "@/lib/prisma";
 
@@ -43,7 +43,7 @@ const txnWithAtt = {
 beforeEach(() => {
   vi.clearAllMocks();
   delete process.env.DEMO_MODE;
-  (requireHousehold as never as ReturnType<typeof vi.fn>).mockResolvedValue({ userId: "u1", householdId: "h1" });
+  (requirePageCapability as never as ReturnType<typeof vi.fn>).mockResolvedValue({ userId: "u1", householdId: "h1" });
   (prisma.attachment.findFirst as ReturnType<typeof vi.fn>).mockResolvedValue({ data: Buffer.from("abc") });
 });
 

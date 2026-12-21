@@ -99,7 +99,8 @@ export function RecurringManager({
           <p className="mt-1 text-sm text-muted">Add things like paychecks, rent, and subscriptions so they show on your calendar automatically.</p>
         </div>
       ) : (
-        <div className="card divide-y divide-line">
+        <div className="card overflow-hidden">
+        <div className="split-rows xl:grid-cols-2 min-[112rem]:grid-cols-3">
           {rules.map((r) => {
             const cat = r.categoryId ? catById.get(r.categoryId) : undefined;
             return (
@@ -130,6 +131,7 @@ export function RecurringManager({
             );
           })}
         </div>
+        </div>
       )}
 
       {(adding || editing || prefill) && (
@@ -159,7 +161,7 @@ function SuggestionsPanel({
         <h2 className="font-semibold">Suggested recurring</h2>
         <span className="text-xs text-muted">found in your history</span>
       </div>
-      <ul className="divide-y divide-line">
+      <ul className={`split-rows ${suggestions.length > 1 ? "xl:grid-cols-2" : ""}`}>
         {suggestions.map((s) => (
           <SuggestionRow
             key={s.key}

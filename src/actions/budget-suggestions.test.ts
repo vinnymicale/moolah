@@ -80,7 +80,7 @@ describe("getBudgetSuggestionsAction", () => {
     transaction.findMany.mockResolvedValue(
       ["2026-03-05", "2026-04-05", "2026-05-05", "2026-06-05"].map((d, i) => ({
         date: new Date(`${d}T00:00:00Z`), description: "SPOTIFY USA", amount: "11.99",
-        type: "EXPENSE", categoryId: "cat-fun", accountId: `a${i % 2}`, recurringRuleId: null,
+        type: "EXPENSE", categoryId: "cat-fun", accountId: `a${i % 2}`, recurringRuleId: null, splits: [],
       })) as never,
     );
 
@@ -114,7 +114,7 @@ describe("getBudgetSuggestionsAction", () => {
     transaction.findMany.mockResolvedValue(
       ["2026-03-05", "2026-04-05", "2026-05-05", "2026-06-05"].map((d) => ({
         date: new Date(`${d}T00:00:00Z`), description: "SPOTIFY USA", amount: "11.99",
-        type: "EXPENSE", categoryId: "cat-fun", accountId: "a1", recurringRuleId: null,
+        type: "EXPENSE", categoryId: "cat-fun", accountId: "a1", recurringRuleId: null, splits: [],
       })) as never,
     );
 
@@ -139,13 +139,13 @@ describe("getBudgetSuggestionsAction", () => {
       { date: "2026-05-21", description: "TRADER JOES", amount: "30" },
     ].map((t) => ({
       date: new Date(`${t.date}T00:00:00Z`), description: t.description, amount: t.amount,
-      type: "EXPENSE", categoryId: "cat-groc", accountId: "a1", recurringRuleId: null,
+      type: "EXPENSE", categoryId: "cat-groc", accountId: "a1", recurringRuleId: null, splits: [],
     }));
     transaction.findMany.mockResolvedValue([
       ...groceries,
       {
         date: new Date("2026-04-10T00:00:00Z"), description: "COSTCO GAS", amount: "40",
-        type: "EXPENSE", categoryId: "cat-groc", accountId: "a1", recurringRuleId: "r9",
+        type: "EXPENSE", categoryId: "cat-groc", accountId: "a1", recurringRuleId: "r9", splits: [],
       },
     ] as never);
 

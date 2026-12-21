@@ -1,12 +1,13 @@
 import { compare, hash } from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { ensureDefaultCategories, nameToEmail } from "@/lib/user-setup";
+import { ensureHousehold, nameToEmail } from "@/lib/user-setup";
 
-// Attempts per account name per window before sign-in/sign-up is refused.
-// Auth.js authorize() has no request IP, so the key is the normalized name -
-// enough to stop online password guessing against a known account.
+// Attempts per window before sign-in/sign-up is refused, counted per account
+// name and address. The higher limit counts the name alone: addresses can be
+// forged, and without it a guesser could dodge the first one forever.
 const SIGNIN_MAX_ATTEMPTS = 10;
+const SIGNIN_MAX_ATTEMPTS_ANY_IP = 60;
 const SIGNIN_WINDOW_MS = 60_000;
 
 /**
@@ -43,6 +44,7 @@ export async function authorizeLocalUser(
   rawName: string,
   password: string,
   isSignup: boolean,
+  ip = "unknown",
 ): Promise<AuthorizedUser | null> {
   const name = rawName.trim();
   if (!name) return null;
@@ -56,17 +58,21 @@ export async function authorizeLocalUser(
     process.env.AUTH_BYPASS === "true" &&
     name.toLowerCase() === (process.env.LOCAL_USER_NAME?.trim() || "local").toLowerCase();
   if (isBypassUser && !isSignup) {
-    let user = await prisma.user.findUnique({ where: { email } });
-    if (!user) {
-      user = await prisma.user.create({ data: { email, name } });
-      await ensureDefaultCategories(user.id);
-    }
+    const user =
+      (await prisma.user.findUnique({ where: { email } })) ??
+      (await prisma.user.create({ data: { email, name } }));
+    await ensureHousehold(user);
     return { id: user.id, email: user.email, name: user.name, image: user.image };
   }
 
   if (!password) return null;
 
-  if (!checkRateLimit(`signin:${email}`, SIGNIN_MAX_ATTEMPTS, SIGNIN_WINDOW_MS).allowed) {
+  // Checked in this order so one address that is already blocked can't use up
+  // the shared allowance and lock everyone else out of the account.
+  if (
+    !checkRateLimit(`signin:${email}:${ip}`, SIGNIN_MAX_ATTEMPTS, SIGNIN_WINDOW_MS).allowed ||
+    !checkRateLimit(`signin:${email}`, SIGNIN_MAX_ATTEMPTS_ANY_IP, SIGNIN_WINDOW_MS).allowed
+  ) {
     return null;
   }
 
@@ -81,12 +87,15 @@ export async function authorizeLocalUser(
     const user = existing
       ? await prisma.user.update({ where: { email }, data: { passwordHash, name } })
       : await prisma.user.create({ data: { email, name, passwordHash } });
-    await ensureDefaultCategories(user.id);
+    await ensureHousehold(user);
     return { id: user.id, email: user.email, name: user.name, image: user.image };
   }
 
   const user = await prisma.user.findUnique({ where: { email } });
   if (!user?.passwordHash) return null;
   if (!(await compare(password, user.passwordHash))) return null;
+  // Earlier versions could leave the founder with no household. Only repair that
+  // when none exists at all: otherwise membership is an admin's to give.
+  if ((await prisma.household.count()) === 0) await ensureHousehold(user);
   return { id: user.id, email: user.email, name: user.name, image: user.image };
 }

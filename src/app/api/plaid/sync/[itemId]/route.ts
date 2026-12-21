@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { householdForRoute } from "@/lib/household";
 import { prisma } from "@/lib/prisma";
 import { syncPlaidItem } from "@/lib/plaid-sync";
+import { recordSyncFailure } from "@/lib/plaid-sweep";
 import { syncPlaidAccounts } from "@/lib/plaid-accounts";
 import { getPlaidClient } from "@/lib/plaid";
 import { decryptSecret } from "@/lib/crypto";
@@ -34,28 +35,8 @@ export async function POST(
     const result = await syncPlaidItem(itemId, ctx.householdId);
     return NextResponse.json({ ok: true, ...result, accounts });
   } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : "Sync failed";
     console.error("Plaid sync error:", e);
-    // Persist the error so the UI can surface it.
-    const updated = await prisma.plaidItem.update({
-      where: { id: itemId },
-      data: { error: msg, failureCount: { increment: 1 } },
-    });
-    try {
-      const { runRules } = await import("@/lib/notifications/engine");
-      await runRules(ctx.userId, ctx.householdId, {
-        mode: "event",
-        event: {
-          kind: "plaid-sync-failed",
-          plaidItemId: itemId,
-          reauthRequired: msg.includes("ITEM_LOGIN_REQUIRED"),
-          failureCount: updated.failureCount,
-          newTransactionIds: [],
-        },
-      });
-    } catch (hookErr) {
-      console.error("[notifications] sync-failure rules failed:", hookErr);
-    }
-    return NextResponse.json({ error: msg }, { status: 500 });
+    const { message } = await recordSyncFailure(itemId, ctx.householdId, e);
+    return NextResponse.json({ error: message }, { status: 502 });
   }
 }

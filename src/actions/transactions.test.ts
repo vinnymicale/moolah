@@ -128,7 +128,7 @@ describe("existence / ownership checks", () => {
   });
 
   it("setClearedAction updates only after confirming ownership", async () => {
-    txn.findFirst.mockResolvedValue({ id: "t1" } as never);
+    txn.findFirst.mockResolvedValue({ id: "t1", editedFields: [], splits: [], tags: [] } as never);
     txn.update.mockResolvedValue({} as never);
     const result = await setClearedAction("t1", false);
     expect(result).toEqual({ ok: true });
@@ -145,7 +145,7 @@ describe("updateTransactionAction tag handling", () => {
   };
 
   beforeEach(() => {
-    txn.findFirst.mockResolvedValue({ id: "t1", cleared: true } as never);
+    txn.findFirst.mockResolvedValue({ id: "t1", cleared: true, editedFields: [], splits: [], tags: [] } as never);
     const $transaction = vi.mocked(prisma.$transaction);
     $transaction.mockImplementation(async (cb: unknown) => {
       if (typeof cb === "function") {

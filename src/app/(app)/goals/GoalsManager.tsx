@@ -42,7 +42,7 @@ export function GoalsManager({ goals }: { goals: SavingsGoalDTO[] }) {
           description="Create a goal like an emergency fund, a vacation, or a down payment, and track your progress toward it."
         />
       ) : (
-        <div className="stagger grid gap-4 sm:grid-cols-2">
+        <div className="stagger grid gap-4 sm:grid-cols-2 xl:grid-cols-3 min-[112rem]:grid-cols-4">
           {goals.map((g) => (
             <GoalCard key={g.id} goal={g} onEdit={() => setEditing(g)} onContribute={() => setContributing(g)} />
           ))}

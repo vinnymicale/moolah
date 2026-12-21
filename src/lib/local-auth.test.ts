@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { hash } from "bcryptjs";
 import { authorizeLocalUser } from "./local-auth";
 import { prisma } from "@/lib/prisma";
-import { ensureDefaultCategories } from "@/lib/user-setup";
+import { ensureHousehold } from "@/lib/user-setup";
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -12,19 +12,20 @@ vi.mock("@/lib/prisma", () => ({
       create: vi.fn(),
       update: vi.fn(),
     },
+    household: { count: vi.fn(async () => 1) },
   },
 }));
 
 vi.mock("@/lib/user-setup", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/user-setup")>();
-  return { ...actual, ensureDefaultCategories: vi.fn() };
+  return { ...actual, ensureHousehold: vi.fn() };
 });
 
 const findFirst = vi.mocked(prisma.user.findFirst);
 const findUnique = vi.mocked(prisma.user.findUnique);
 const create = vi.mocked(prisma.user.create);
 const update = vi.mocked(prisma.user.update);
-const seedCategories = vi.mocked(ensureDefaultCategories);
+const setupHousehold = vi.mocked(ensureHousehold);
 
 const vinny = {
   id: "u1",
@@ -40,6 +41,7 @@ function userRow(passwordHash: string | null) {
     emailVerified: null,
     createdAt: new Date(),
     mustChangePassword: false,
+    sessionVersion: 0,
   };
 }
 
@@ -95,7 +97,7 @@ describe("authorizeLocalUser - sign in", () => {
 });
 
 describe("authorizeLocalUser - sign up", () => {
-  it("creates a new user with a hashed password and seeds categories", async () => {
+  it("creates a new user with a hashed password and sets up their household", async () => {
     findUnique.mockResolvedValue(null);
     create.mockResolvedValue(userRow("$2b$..."));
     const result = await authorizeLocalUser("Vinny", "secret123", true);
@@ -105,7 +107,7 @@ describe("authorizeLocalUser - sign up", () => {
     expect(data.name).toBe("Vinny");
     expect(data.passwordHash).toMatch(/^\$2[aby]\$/);
     expect(data.passwordHash).not.toBe("secret123");
-    expect(seedCategories).toHaveBeenCalledWith("u1");
+    expect(setupHousehold).toHaveBeenCalledWith(expect.objectContaining({ id: "u1" }));
   });
 
   it("does not overwrite an existing account that has a password", async () => {
@@ -154,7 +156,7 @@ describe("authorizeLocalUser - bypass mode", () => {
     findUnique.mockResolvedValue(null);
     create.mockResolvedValue(userRow(null));
     expect(await authorizeLocalUser("Vinny", "", false)).toEqual(vinny);
-    expect(seedCategories).toHaveBeenCalledWith("u1");
+    expect(setupHousehold).toHaveBeenCalledWith(expect.objectContaining({ id: "u1" }));
   });
 
   it("does not let other names skip the password when bypass is on", async () => {

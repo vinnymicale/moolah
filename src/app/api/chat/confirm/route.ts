@@ -3,7 +3,7 @@ import { z } from "zod";
 import { householdForRoute } from "@/lib/household";
 import { isDemoMode } from "@/lib/demo-guard";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { commitWrite, stagedWriteSchema } from "@/lib/chat-writes";
+import { commitWrite, stagedWriteSchema, WRITE_CAPABILITY } from "@/lib/chat-writes";
 
 // POST /api/chat/confirm - commit a write the assistant staged.
 //
@@ -14,9 +14,7 @@ import { commitWrite, stagedWriteSchema } from "@/lib/chat-writes";
 // USE_CHAT as well: committing a write you were never allowed to stage would
 // route around the assistant gate.
 export async function POST(request: Request) {
-  const chat = await householdForRoute("USE_CHAT");
-  if (chat.response) return chat.response;
-  const { ctx, response } = await householdForRoute("EDIT_TRANSACTIONS");
+  const { ctx, response } = await householdForRoute("USE_CHAT");
   if (response) return response;
 
   if (isDemoMode()) {
@@ -36,6 +34,10 @@ export async function POST(request: Request) {
     staged = z.object({ staged: stagedWriteSchema }).parse(await request.json()).staged;
   } catch {
     return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+  }
+
+  if (!ctx.can(WRITE_CAPABILITY[staged.tool])) {
+    return NextResponse.json({ error: "You don't have permission to make that change." }, { status: 403 });
   }
 
   try {

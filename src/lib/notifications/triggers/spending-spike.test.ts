@@ -21,7 +21,7 @@ describe("spending-spike", () => {
       .mockResolvedValueOnce({ _sum: { amount: 400 } } as never); // avg/week = 100
     const events = await spendingSpike.evaluate(ctx());
     expect(events).toEqual([
-      { dedupeKey: "spending-spike:2026-07-09",
+      { dedupeKey: "spending-spike:2026-07-06",
         vars: { this_week: "$300.00", average: "$100.00", percent: "200" } },
     ]);
   });
@@ -39,4 +39,17 @@ describe("spending-spike", () => {
       .mockResolvedValueOnce({ _sum: { amount: null } } as never);
     expect(await spendingSpike.evaluate(ctx())).toEqual([]);
   });
+});
+
+it("spending-spike speaks up once a week, not every day it stays true", async () => {
+  const keys = [];
+  // Thursday, Sunday, then the next Monday.
+  for (const todayISO of ["2026-07-09", "2026-07-12", "2026-07-13"]) {
+    vi.mocked(prisma.transaction.aggregate)
+      .mockResolvedValueOnce({ _sum: { amount: 300 } } as never)
+      .mockResolvedValueOnce({ _sum: { amount: 400 } } as never);
+    keys.push((await spendingSpike.evaluate(ctx({ todayISO })))[0].dedupeKey);
+  }
+  expect(keys[1]).toBe(keys[0]);
+  expect(keys[2]).not.toBe(keys[0]);
 });

@@ -17,6 +17,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getAccounts, getCategories } from "@/lib/queries";
 import { formatUSD } from "@/lib/money";
+import type { Capability } from "@/lib/capabilities";
 
 const isoDaySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Expected YYYY-MM-DD");
 
@@ -51,6 +52,13 @@ export const setBudgetArgs = z.object({
 
 export const WRITE_TOOLS = ["create_transaction", "create_recurring_rule", "set_budget"] as const;
 export type WriteTool = (typeof WRITE_TOOLS)[number];
+
+/** What making the same change by hand would take. */
+export const WRITE_CAPABILITY: Record<WriteTool, Capability> = {
+  create_transaction: "EDIT_TRANSACTIONS",
+  create_recurring_rule: "MANAGE_RECURRING",
+  set_budget: "MANAGE_BUDGETS",
+};
 
 export function isWriteTool(name: string): name is WriteTool {
   return (WRITE_TOOLS as readonly string[]).includes(name);
@@ -123,14 +131,21 @@ function stagedId(): string {
   return `w${Date.now().toString(36)}${counter.toString(36)}`;
 }
 
+/** The item by that name, or the only one containing it. Never a guess between several. */
 function matchByName<T extends { id: string; name: string }>(
   items: T[],
   needle: string | undefined,
 ): T | null {
-  if (!needle) return null;
-  const lower = needle.toLowerCase();
-  return items.find((i) => i.name.toLowerCase().includes(lower)) ?? null;
+  const lower = needle?.trim().toLowerCase();
+  if (!lower) return null;
+  const exact = items.find((i) => i.name.toLowerCase() === lower);
+  if (exact) return exact;
+  const partial = items.filter((i) => i.name.toLowerCase().includes(lower));
+  return partial.length === 1 ? partial[0] : null;
 }
+
+const ofKind = <T extends { kind: string }>(categories: T[], kind: string) =>
+  categories.filter((c) => c.kind === kind);
 
 function frequencyLabel(frequency: string, interval: number): string {
   const base = frequency.toLowerCase();
@@ -145,12 +160,13 @@ export async function stageWrite(
   name: WriteTool,
   args: Record<string, unknown>,
   householdId: string,
+  today: string = new Date().toISOString().slice(0, 10),
 ): Promise<StageOutcome> {
   switch (name) {
     case "create_transaction": {
       const input = createTransactionArgs.parse(args);
       const [categories, accounts] = await Promise.all([getCategories(householdId), getAccounts(householdId)]);
-      const category = matchByName(categories, input.category_name);
+      const category = matchByName(ofKind(categories, input.type), input.category_name);
       const account = matchByName(accounts, input.account_name);
 
       const staged: StagedWrite = {
@@ -180,7 +196,7 @@ export async function stageWrite(
     case "create_recurring_rule": {
       const input = createRecurringArgs.parse(args);
       const [categories, accounts] = await Promise.all([getCategories(householdId), getAccounts(householdId)]);
-      const category = matchByName(categories, input.category_name);
+      const category = matchByName(ofKind(categories, input.type), input.category_name);
       const account = matchByName(accounts, input.account_name);
       const interval = input.interval || 1;
 
@@ -213,7 +229,7 @@ export async function stageWrite(
     case "set_budget": {
       const input = setBudgetArgs.parse(args);
       const categories = await getCategories(householdId);
-      const category = matchByName(categories, input.category_name);
+      const category = matchByName(ofKind(categories, "EXPENSE"), input.category_name);
       if (!category) {
         // Nothing to confirm - the model picked a category the user doesn't
         // have, so send it back to try again rather than showing a broken card.
@@ -221,15 +237,12 @@ export async function stageWrite(
           staged: null,
           toolResult: JSON.stringify({
             success: false,
-            error: `No category found matching "${input.category_name}"`,
+            error: `No single spending category matches "${input.category_name}". They are: ${ofKind(categories, "EXPENSE").map((c) => c.name).join(", ")}`,
           }),
         };
       }
 
-      const now = new Date();
-      const month =
-        input.month ||
-        `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+      const month = input.month || today.slice(0, 7);
 
       const staged: StagedWrite = {
         id: stagedId(),
@@ -263,9 +276,9 @@ function stagedResult(staged: StagedWrite): string {
  * browser, so it is caller-supplied input regardless of how it was produced.
  */
 export async function commitWrite(staged: StagedWrite, householdId: string): Promise<string> {
-  const ownsCategory = async (id: string | null) => {
+  const ownsCategory = async (id: string | null, kind: "INCOME" | "EXPENSE") => {
     if (!id) return true;
-    return Boolean(await prisma.category.findFirst({ where: { id, householdId }, select: { id: true } }));
+    return Boolean(await prisma.category.findFirst({ where: { id, householdId, kind }, select: { id: true } }));
   };
   const ownsAccount = async (id: string | null) => {
     if (!id) return true;
@@ -275,7 +288,7 @@ export async function commitWrite(staged: StagedWrite, householdId: string): Pro
   switch (staged.tool) {
     case "create_transaction": {
       const p = staged.payload;
-      if (!(await ownsCategory(p.categoryId)) || !(await ownsAccount(p.accountId))) {
+      if (!(await ownsCategory(p.categoryId, p.type)) || !(await ownsAccount(p.accountId))) {
         throw new Error("Unknown category or account.");
       }
       await prisma.transaction.create({
@@ -296,7 +309,7 @@ export async function commitWrite(staged: StagedWrite, householdId: string): Pro
 
     case "create_recurring_rule": {
       const p = staged.payload;
-      if (!(await ownsCategory(p.categoryId)) || !(await ownsAccount(p.accountId))) {
+      if (!(await ownsCategory(p.categoryId, p.type)) || !(await ownsAccount(p.accountId))) {
         throw new Error("Unknown category or account.");
       }
       const startDate = new Date(`${p.startDate}T00:00:00.000Z`);
@@ -324,7 +337,7 @@ export async function commitWrite(staged: StagedWrite, householdId: string): Pro
 
     case "set_budget": {
       const p = staged.payload;
-      if (!(await ownsCategory(p.categoryId))) {
+      if (!(await ownsCategory(p.categoryId, "EXPENSE"))) {
         throw new Error("Unknown category.");
       }
       const monthDate = new Date(`${p.month}-01T00:00:00.000Z`);

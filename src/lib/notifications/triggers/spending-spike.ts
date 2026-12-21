@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { formatUSD, toNumber } from "@/lib/money";
-import { addUTCDays, parseISODay } from "@/lib/dates";
+import { addUTCDays, isoDay, parseISODay, startOfUTCWeek } from "@/lib/dates";
 import type { TriggerDef } from "../types";
 
 async function expenseSum(householdId: string, start: Date, end: Date): Promise<number> {
@@ -47,7 +47,7 @@ export const spendingSpike: TriggerDef = {
     if (over < percent) return [];
     return [
       {
-        dedupeKey: `spending-spike:${ctx.todayISO}`,
+        dedupeKey: `spending-spike:${isoDay(startOfUTCWeek(today))}`,
         vars: { this_week: formatUSD(thisWeek), average: formatUSD(average), percent: String(Math.round(over)) },
       },
     ];

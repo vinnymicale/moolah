@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { X, Send, Bot, Loader2, TriangleAlert, RotateCcw, Check, Ban } from "lucide-react";
-import type { ChatMessage } from "@/app/api/chat/route";
+import type { ChatMessage } from "@/lib/chat/providers";
 import type { StagedWrite } from "@/lib/chat-writes";
 
 // A staged write and what has happened to it. Staged writes live only here: if

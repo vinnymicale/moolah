@@ -153,92 +153,96 @@ export function AmortizationPanel({ loans }: { loans: AccountDTO[] }) {
             </p>
           )}
 
-          <div className="card p-4">
-            <h3 className="mb-3 text-sm font-semibold">Where each year&apos;s payments go</h3>
-            {!mounted ? <ChartSkeleton height={220} /> : (
-              <ResponsiveContainer width="100%" height={220}>
-                <AreaChart data={chartData} margin={{ left: 8, right: 8, top: 8 }} stackOffset="none">
-                  <CartesianGrid stroke={theme.grid} vertical={false} />
-                  <XAxis
-                    dataKey="year"
-                    tick={{ fill: theme.axis, fontSize: 12 }}
-                    tickLine={false}
-                    axisLine={false}
-                    tickFormatter={(y) => `${y}y`}
-                  />
-                  <YAxis
-                    tick={{ fill: theme.axis, fontSize: 12 }}
-                    tickLine={false}
-                    axisLine={false}
-                    width={60}
-                    tickFormatter={(v) => formatUSDWhole(v)}
-                  />
-                  <Tooltip
-                    contentStyle={{ background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 8, fontSize: 12 }}
-                    labelFormatter={(y) => `Year ${y}`}
-                    formatter={(v, name) => [formatUSD(Number(v)), name === "principal" ? "Principal" : "Interest"]}
-                  />
-                  <Legend
-                    wrapperStyle={{ fontSize: 12 }}
-                    formatter={(name) => (name === "principal" ? "Principal" : "Interest")}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="principal"
-                    stackId="1"
-                    stroke={theme.brand}
-                    fill={theme.brand}
-                    fillOpacity={0.25}
-                    isAnimationActive={!reducedMotion}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="interest"
-                    stackId="1"
-                    stroke={theme.expense}
-                    fill={theme.expense}
-                    fillOpacity={0.25}
-                    isAnimationActive={!reducedMotion}
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            )}
-          </div>
+          <div className="grid items-start gap-4 min-[112rem]:grid-cols-2">
+            <div className="card p-4">
+              <h3 className="mb-3 text-sm font-semibold">Where each year&apos;s payments go</h3>
+              {!mounted ? <ChartSkeleton height={300} /> : (
+                <ResponsiveContainer width="100%" height={300}>
+                  <AreaChart data={chartData} margin={{ left: 8, right: 8, top: 8 }} stackOffset="none">
+                    <CartesianGrid stroke={theme.grid} vertical={false} />
+                    <XAxis
+                      dataKey="year"
+                      tick={{ fill: theme.axis, fontSize: 12 }}
+                      tickLine={false}
+                      axisLine={false}
+                      tickFormatter={(y) => `${y}y`}
+                    />
+                    <YAxis
+                      tick={{ fill: theme.axis, fontSize: 12 }}
+                      tickLine={false}
+                      axisLine={false}
+                      width={60}
+                      tickFormatter={(v) => formatUSDWhole(v)}
+                    />
+                    <Tooltip
+                      contentStyle={{ background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 8, fontSize: 12 }}
+                      labelFormatter={(y) => `Year ${y}`}
+                      formatter={(v, name) => [formatUSD(Number(v)), name === "principal" ? "Principal" : "Interest"]}
+                    />
+                    <Legend
+                      wrapperStyle={{ fontSize: 12 }}
+                      formatter={(name) => (name === "principal" ? "Principal" : "Interest")}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="principal"
+                      stackId="1"
+                      stroke={theme.brand}
+                      fill={theme.brand}
+                      fillOpacity={0.25}
+                      isAnimationActive={!reducedMotion}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="interest"
+                      stackId="1"
+                      stroke={theme.expense}
+                      fill={theme.expense}
+                      fillOpacity={0.25}
+                      isAnimationActive={!reducedMotion}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              )}
+            </div>
 
-          <div className="card overflow-hidden">
-            <button
-              onClick={() => setShowTable((s) => !s)}
-              className="flex w-full items-center justify-between px-4 py-3 text-sm font-semibold hover:bg-surface2"
-            >
-              <span className="flex items-center gap-2">
+            <div className="card overflow-hidden">
+              <button
+                onClick={() => setShowTable((s) => !s)}
+                className="flex w-full items-center justify-between px-4 py-3 text-sm font-semibold hover:bg-surface2 min-[112rem]:hidden"
+              >
+                <span className="flex items-center gap-2">
+                  <Table2 size={15} className="text-brand" /> Yearly schedule
+                </span>
+                <ChevronDown size={15} className={`text-muted transition-transform ${showTable ? "rotate-180" : ""}`} />
+              </button>
+              {/* Beside the chart there's room to leave the schedule open. */}
+              <h3 className="hidden items-center gap-2 px-4 py-3 text-sm font-semibold min-[112rem]:flex">
                 <Table2 size={15} className="text-brand" /> Yearly schedule
-              </span>
-              <ChevronDown size={15} className={`text-muted transition-transform ${showTable ? "rotate-180" : ""}`} />
-            </button>
-            {showTable && (
-              <div className="overflow-x-auto border-t border-line">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="text-xs uppercase tracking-wide text-muted">
-                      <th className="px-4 py-2 text-left font-medium">Year</th>
-                      <th className="px-4 py-2 text-right font-medium">Principal</th>
-                      <th className="px-4 py-2 text-right font-medium">Interest</th>
-                      <th className="px-4 py-2 text-right font-medium">Balance</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {years.map((y) => (
-                      <tr key={y.year} className="border-t border-line">
-                        <td className="px-4 py-2">{y.year}</td>
-                        <td className="px-4 py-2 text-right money">{formatUSD(y.principal)}</td>
-                        <td className="px-4 py-2 text-right money text-expense">{formatUSD(y.interest)}</td>
-                        <td className="px-4 py-2 text-right money">{formatUSD(y.balance)}</td>
+              </h3>
+                <div className={`max-h-80 overflow-auto border-t border-line ${showTable ? "" : "hidden min-[112rem]:block"}`}>
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="text-xs uppercase tracking-wide text-muted">
+                        <th className="px-4 py-2 text-left font-medium">Year</th>
+                        <th className="px-4 py-2 text-right font-medium">Principal</th>
+                        <th className="px-4 py-2 text-right font-medium">Interest</th>
+                        <th className="px-4 py-2 text-right font-medium">Balance</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                    </thead>
+                    <tbody>
+                      {years.map((y) => (
+                        <tr key={y.year} className="border-t border-line">
+                          <td className="px-4 py-2">{y.year}</td>
+                          <td className="px-4 py-2 text-right money">{formatUSD(y.principal)}</td>
+                          <td className="px-4 py-2 text-right money text-expense">{formatUSD(y.interest)}</td>
+                          <td className="px-4 py-2 text-right money">{formatUSD(y.balance)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+            </div>
           </div>
         </>
       )}

@@ -35,6 +35,11 @@ export interface ParseResult {
   format: string;
   /** True when the file held more rows than MAX_ROWS and parsing stopped early. */
   truncated: boolean;
+  /**
+   * What a positive amount was taken to mean, or null when the file's columns
+   * already say which way the money moved. Worth letting the user flip.
+   */
+  positiveMeans: ImportType | null;
 }
 
 /**
@@ -178,6 +183,7 @@ interface ColumnMap {
   credit: number;
   amount: number;
   type: number;
+  category: number;
   format: string;
 }
 
@@ -207,17 +213,17 @@ function detectColumns(headers: string[]): ColumnMap | null {
     return null;
   }
 
-  return { date, description, debit, credit, amount, type, format };
+  return { date, description, debit, credit, amount, type, category: findCol(h, "category"), format };
 }
 
 // ---------------------------------------------------------------------------
 // Main entry point
 // ---------------------------------------------------------------------------
 
-export function parseBankCsv(text: string): ParseResult {
+export function parseBankCsv(text: string, opts: { positiveMeans?: ImportType } = {}): ParseResult {
   const grid = splitCsv(text);
   if (grid.length === 0) {
-    return { rows: [], skipped: [], format: "Empty file", truncated: false };
+    return { rows: [], skipped: [], format: "Empty file", truncated: false, positiveMeans: null };
   }
 
   const headers = grid[0];
@@ -228,6 +234,7 @@ export function parseBankCsv(text: string): ParseResult {
       skipped: [{ line: headers.join(","), reason: "Couldn't find a date and amount column in the header." }],
       format: "Unrecognised",
       truncated: false,
+      positiveMeans: null,
     };
   }
 
@@ -235,6 +242,8 @@ export function parseBankCsv(text: string): ParseResult {
   const skipped: SkippedRow[] = [];
 
   let truncated = false;
+  const positiveMeans = opts.positiveMeans ?? guessPositiveMeans(grid.slice(1), cols);
+  let usedSign = false;
 
   for (let i = 1; i < grid.length; i++) {
     if (rows.length >= MAX_ROWS) {
@@ -250,7 +259,7 @@ export function parseBankCsv(text: string): ParseResult {
       continue;
     }
 
-    const resolved = resolveAmount(cells, cols);
+    const resolved = resolveAmount(cells, cols, positiveMeans);
     if (!resolved) {
       skipped.push({ line, reason: "No usable amount." });
       continue;
@@ -258,38 +267,70 @@ export function parseBankCsv(text: string): ParseResult {
 
     const description = (cols.description >= 0 ? cells[cols.description] : "")?.trim() || "Imported transaction";
 
+    usedSign ||= resolved.fromSign;
     rows.push({ date, description, amount: resolved.amount, type: resolved.type });
   }
 
-  return { rows, skipped, format: cols.format, truncated };
+  return { rows, skipped, format: cols.format, truncated, positiveMeans: usedSign ? positiveMeans : null };
 }
 
-function resolveAmount(cells: string[], cols: ColumnMap): { amount: number; type: ImportType } | null {
+/**
+ * Bank exports list money in as positive; Discover and Amex list purchases that
+ * way instead. Payments give a card file away: the card thanks you for them, or
+ * labels them, and they carry the opposite sign from everything else.
+ */
+function guessPositiveMeans(rows: string[][], cols: ColumnMap): ImportType {
+  let positive = 0;
+  let negative = 0;
+  let negativePayments = 0;
+  for (const cells of rows) {
+    const n = cols.amount >= 0 ? parseAmountCell(cells[cols.amount]) : null;
+    if (n == null || directionFromType(cells[cols.type], cols)) continue;
+    if (n > 0) positive++;
+    else {
+      negative++;
+      const label = [cols.description, cols.category, cols.type].map((c) => cells[c] ?? "");
+      if (/thank you/i.test(label[0]) || label.slice(1).some((v) => /^\s*payments?\b/i.test(v))) negativePayments++;
+    }
+  }
+  if (negative === 0) return positive > 1 ? "EXPENSE" : "INCOME";
+  return negativePayments > 0 ? "EXPENSE" : "INCOME";
+}
+
+function resolveAmount(
+  cells: string[],
+  cols: ColumnMap,
+  positiveMeans: ImportType,
+): { amount: number; type: ImportType; fromSign: boolean } | null {
   // Debit/credit pair.
   if (cols.debit >= 0 || cols.credit >= 0) {
     const debit = cols.debit >= 0 ? parseAmountCell(cells[cols.debit]) : null;
     const credit = cols.credit >= 0 ? parseAmountCell(cells[cols.credit]) : null;
-    if (credit && credit > 0) return { amount: Math.abs(credit), type: "INCOME" };
-    if (debit && debit > 0) return { amount: Math.abs(debit), type: "EXPENSE" };
+    if (credit && credit > 0) return { amount: Math.abs(credit), type: "INCOME", fromSign: false };
+    if (debit && debit > 0) return { amount: Math.abs(debit), type: "EXPENSE", fromSign: false };
     // Fall through to a signed amount column if one also exists.
   }
 
   if (cols.amount >= 0) {
     const n = parseAmountCell(cells[cols.amount]);
     if (n == null) return null;
-    const type = directionFromType(cells[cols.type], cols) ?? (n < 0 ? "EXPENSE" : "INCOME");
-    return { amount: Math.abs(n), type };
+    const stated = directionFromType(cells[cols.type], cols);
+    const negativeMeans = positiveMeans === "INCOME" ? "EXPENSE" : "INCOME";
+    return { amount: Math.abs(n), type: stated ?? (n < 0 ? negativeMeans : positiveMeans), fromSign: !stated };
   }
 
   return null;
 }
 
-/** Read an explicit Debit/Credit (or Deposit/Withdrawal) indicator column. */
+/**
+ * Read an explicit Debit/Credit (or Deposit/Withdrawal) indicator column.
+ * "Payment" isn't one: money out on a bank account, money in on a card.
+ */
 function directionFromType(raw: string | undefined, cols: ColumnMap): ImportType | null {
   if (cols.type < 0 || raw == null) return null;
   const v = raw.trim().toLowerCase();
-  if (/credit|deposit|cr\b|income/.test(v)) return "INCOME";
-  if (/debit|withdraw|payment|dr\b|expense/.test(v)) return "EXPENSE";
+  if (/credit|deposit|cr\b|income|refund/.test(v)) return "INCOME";
+  if (/debit|withdraw|dr\b|expense/.test(v)) return "EXPENSE";
   return null;
 }
 

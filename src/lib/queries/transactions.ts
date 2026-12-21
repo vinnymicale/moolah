@@ -29,6 +29,8 @@ export interface TransactionDTO {
    * summing - see {@link isEffectiveTransfer}.
    */
   effectiveTransfer: boolean;
+  /** Checked off against a bank statement. */
+  reconciled?: boolean;
   recurringRuleId: string | null;
   plaidTransactionId: string | null;
   merchantLogoUrl: string | null;
@@ -76,6 +78,14 @@ export const EMPTY_TRANSACTION_FILTERS: TransactionFilters = {
 
 export const TRANSACTIONS_PAGE_SIZE = 100;
 
+/** The split parts a category filter covers. */
+function splitCategoryWhere(categoryIds: string[]): Prisma.TransactionSplitWhereInput {
+  const ids = categoryIds.filter((v) => v !== UNCATEGORIZED_ID);
+  return {
+    OR: [{ categoryId: { in: ids } }, ...(categoryIds.includes(UNCATEGORIZED_ID) ? [{ categoryId: null }] : [])],
+  };
+}
+
 function transactionWhere(
   householdId: string,
   startISO: string,
@@ -90,7 +100,9 @@ function transactionWhere(
     const ids = filters.categoryIds.filter((v) => v !== UNCATEGORIZED_ID);
     const or: Prisma.TransactionWhereInput[] = [];
     if (ids.length > 0) or.push({ categoryId: { in: ids } });
-    if (filters.categoryIds.includes(UNCATEGORIZED_ID)) or.push({ categoryId: null });
+    // A split transaction has no category of its own; its parts do.
+    if (filters.categoryIds.includes(UNCATEGORIZED_ID)) or.push({ categoryId: null, splits: { none: {} } });
+    or.push({ splits: { some: splitCategoryWhere(filters.categoryIds) } });
     and.push({ OR: or });
   }
   if (filters.accountIds.length > 0) {
@@ -112,11 +124,14 @@ function transactionWhere(
   }
   if (filters.amount) {
     const { min, max } = filters.amount;
-    // Amounts are stored non-negative, with direction carried by `type`.
-    const amount: Prisma.DecimalFilter = {};
-    if (min !== null) amount.gte = min;
-    if (max !== null) amount.lte = max;
-    and.push({ amount });
+    // Refunds are stored negative but shown, and searched for, as positive.
+    const from = min ?? 0;
+    and.push({
+      OR: [
+        { amount: { gte: from, ...(max !== null ? { lte: max } : {}) } },
+        { amount: { lte: -from, ...(max !== null ? { gte: -max } : {}) } },
+      ],
+    });
   }
   if (filters.search) {
     const q = filters.search;
@@ -125,6 +140,7 @@ function transactionWhere(
         { description: { contains: q, mode: "insensitive" } },
         { note: { contains: q, mode: "insensitive" } },
         { category: { is: { name: { contains: q, mode: "insensitive" } } } },
+        { splits: { some: { category: { is: { name: { contains: q, mode: "insensitive" } } } } } },
       ],
     });
   }
@@ -164,6 +180,7 @@ function toTransactionDTO(t: TransactionRow): TransactionDTO {
       isTransfer: t.isTransfer,
       accountType: t.account?.type ?? null,
     }),
+    reconciled: t.reconciliationId !== null,
     recurringRuleId: t.recurringRuleId,
     plaidTransactionId: t.plaidTransactionId,
     merchantLogoUrl: t.merchantLogoUrl,
@@ -240,16 +257,29 @@ export async function getTransactionsPage(
   const notCreditCardIncome: Prisma.TransactionWhereInput = {
     OR: [{ accountId: null }, { account: { type: { not: "CREDIT_CARD" } } }],
   };
-  const [total, incomeAgg, expenseAgg] = await Promise.all([
+  // Under a category filter, a split transaction counts for its matching parts
+  // rather than its full amount.
+  const byCategory = filters.categoryIds.length > 0;
+  const sum = async (kind: Prisma.TransactionWhereInput): Promise<number> => {
+    const matching: Prisma.TransactionWhereInput = { AND: [where, { isTransfer: false }, kind] };
+    const [whole, parts] = await Promise.all([
+      prisma.transaction.aggregate({
+        _sum: { amount: true },
+        where: byCategory ? { AND: [matching, { splits: { none: {} } }] } : matching,
+      }),
+      byCategory
+        ? prisma.transactionSplit.aggregate({
+            _sum: { amount: true },
+            where: { AND: [splitCategoryWhere(filters.categoryIds), { transaction: matching }] },
+          })
+        : null,
+    ]);
+    return toNumber(whole._sum.amount ?? 0) + toNumber(parts?._sum.amount ?? 0);
+  };
+  const [total, income, expense] = await Promise.all([
     prisma.transaction.count({ where }),
-    prisma.transaction.aggregate({
-      _sum: { amount: true },
-      where: { AND: [where, { type: "INCOME", isTransfer: false }, notCreditCardIncome] },
-    }),
-    prisma.transaction.aggregate({
-      _sum: { amount: true },
-      where: { AND: [where, { type: "EXPENSE", isTransfer: false }] },
-    }),
+    sum({ AND: [{ type: "INCOME" }, notCreditCardIncome] }),
+    sum({ type: "EXPENSE" }),
   ]);
   const pageCount = Math.max(1, Math.ceil(total / TRANSACTIONS_PAGE_SIZE));
   const safePage = Math.min(Math.max(1, page), pageCount);
@@ -270,8 +300,8 @@ export async function getTransactionsPage(
     total,
     page: safePage,
     pageCount,
-    income: toNumber(incomeAgg._sum.amount ?? 0),
-    expense: toNumber(expenseAgg._sum.amount ?? 0),
+    income,
+    expense,
   };
 }
 

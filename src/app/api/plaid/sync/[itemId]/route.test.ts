@@ -14,6 +14,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 vi.mock("@/lib/plaid", () => ({ getPlaidClient: vi.fn() }));
 vi.mock("@/lib/plaid-accounts", () => ({ syncPlaidAccounts: vi.fn() }));
+vi.mock("@/lib/notifications/engine", () => ({ runHouseholdRules: vi.fn() }));
 vi.mock("@/lib/plaid-sync", () => ({ syncPlaidItem: vi.fn() }));
 vi.mock("@/lib/crypto", () => ({ decryptSecret: vi.fn((v: string) => `dec:${v}`) }));
 
@@ -91,7 +92,7 @@ describe("POST /api/plaid/sync/[itemId]", () => {
 
     const res = await POST(req, { params });
 
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(502);
     expect(prisma.plaidItem.update).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: "item_1" } }),
     );

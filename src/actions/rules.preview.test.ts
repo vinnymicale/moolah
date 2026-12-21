@@ -14,6 +14,7 @@ vi.mock("@/lib/demo-guard", () => ({ isDemoMode: () => demoMode.value }));
 vi.mock("@/lib/rules", () => ({
   evaluateRules: vi.fn(() => ({})),
   splitByRatio: vi.fn(() => []),
+  withLiveReferences: (rules: unknown) => rules,
 }));
 vi.mock("@/lib/plaid-sync", () => ({ matchTransfers: vi.fn(async () => 0) }));
 
@@ -26,7 +27,7 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
-import { previewRulesAction } from "./rules";
+import { previewRulesAction } from "./rule-runs";
 import { prisma } from "@/lib/prisma";
 import { requireCapability } from "@/lib/household";
 import { evaluateRules } from "@/lib/rules";
@@ -50,6 +51,7 @@ function row(over: Record<string, unknown> = {}) {
     isTransfer: false,
     category: null,
     tags: [],
+    splits: [],
     ...over,
   };
 }

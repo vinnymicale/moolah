@@ -1,6 +1,6 @@
 // Placeholder shown in a chart's reserved height until recharts has mounted and
 // measured, so charts fade in instead of popping in and the layout never shifts.
-export function ChartSkeleton({ height }: { height: number }) {
+export function ChartSkeleton({ height }: { height: number | string }) {
   return (
     <div
       className="flex w-full items-end gap-2 overflow-hidden rounded-lg motion-safe:animate-pulse"
