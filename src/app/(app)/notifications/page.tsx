@@ -1,4 +1,5 @@
-import { requireUser } from "@/lib/session";
+import { requireHousehold } from "@/lib/household";
+import { triggerAllowed } from "@/lib/notifications/access";
 import { PageHeader } from "@/components/ui-bits";
 import { getAccounts, getCategories } from "@/lib/queries";
 import {
@@ -20,7 +21,7 @@ const DEMO_MODE = process.env.DEMO_MODE === "true";
 
 export const metadata = { title: "Notifications" };
 
-const triggers: TriggerMeta[] = TRIGGERS.map((t) => ({
+const toMeta = (t: (typeof TRIGGERS)[number]): TriggerMeta => ({
   id: t.id,
   label: t.label,
   description: t.description,
@@ -28,18 +29,18 @@ const triggers: TriggerMeta[] = TRIGGERS.map((t) => ({
   paramFields: t.paramFields,
   variables: t.variables,
   defaultTemplate: t.defaultTemplate,
-}));
+});
 
 export default async function NotificationsPage() {
   if (DEMO_MODE) {
     return (
-      <div className="stagger mx-auto max-w-3xl space-y-5">
+      <div className="stagger page-shell space-y-5">
         <PageHeader title="Notifications" subtitle="Inbox, rules, and Discord delivery." />
         <NotificationCenter
           notifications={DEMO_NOTIFICATIONS}
           rules={DEMO_NOTIFICATION_RULES}
           channels={DEMO_NOTIFICATION_CHANNELS}
-          triggers={triggers}
+          triggers={TRIGGERS.map(toMeta)}
           groups={TRIGGER_GROUPS}
           accounts={DEMO_ACCOUNTS.map((a) => ({ id: a.id, name: a.name }))}
           categories={DEMO_CATEGORIES.map((c) => ({ id: c.id, name: c.name }))}
@@ -49,23 +50,23 @@ export default async function NotificationsPage() {
     );
   }
 
-  const { userId } = await requireUser();
+  const { userId, householdId, can } = await requireHousehold();
   const [notifications, rules, channels, accounts, categories] = await Promise.all([
     getNotifications(userId),
     getNotificationRules(userId),
     getNotificationChannels(userId),
-    getAccounts(userId),
-    getCategories(userId),
+    can("VIEW_ACCOUNTS") || can("VIEW_TRANSACTIONS") ? getAccounts(householdId) : [],
+    getCategories(householdId),
   ]);
 
   return (
-    <div className="stagger mx-auto max-w-3xl space-y-5">
+    <div className="stagger page-shell space-y-5">
       <PageHeader title="Notifications" subtitle="Inbox, rules, and Discord delivery." />
       <NotificationCenter
         notifications={notifications}
         rules={rules}
         channels={channels}
-        triggers={triggers}
+        triggers={TRIGGERS.filter((t) => triggerAllowed(t, can)).map(toMeta)}
         groups={TRIGGER_GROUPS}
         accounts={accounts.map((a) => ({ id: a.id, name: a.name }))}
         categories={categories.map((c) => ({ id: c.id, name: c.name }))}

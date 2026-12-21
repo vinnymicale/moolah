@@ -1,9 +1,9 @@
+import { cache } from "react";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 
-export async function getSession() {
-  return auth();
-}
+/** Read once per request: every read checks the session against the database. */
+export const getSession = cache(async () => auth());
 
 export interface UserContext {
   userId: string;
@@ -18,7 +18,7 @@ export interface UserContext {
  * creates the local user and signs in - no login screen shown.
  */
 export async function requireUser(): Promise<UserContext> {
-  const session = await auth();
+  const session = await getSession();
   const bypass = process.env.AUTH_BYPASS === "true";
   if (!session?.user?.id) redirect(bypass ? "/api/auth/auto-signin" : "/signin");
   return {

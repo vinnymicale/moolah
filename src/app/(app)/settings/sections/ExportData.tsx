@@ -11,13 +11,15 @@ export function ExportData({ accounts, categories }: { accounts: AccountDTO[]; c
   const [category, setCategory] = useState("");
 
   const download = () => {
-    const params = new URLSearchParams();
-    if (from) params.set("from", from);
-    if (to) params.set("to", to);
+    const params = new URLSearchParams({ range: "all" });
+    // Leaving one end open still means "everything before" or "everything after".
+    if (from || to) {
+      params.set("from", from || "1970-01-01");
+      params.set("to", to || "2999-12-31");
+    }
     if (account) params.set("account", account);
     if (category) params.set("category", category);
-    const qs = params.toString();
-    window.location.href = `/api/export/transactions${qs ? `?${qs}` : ""}`;
+    window.location.href = `/transactions/export?${params}`;
   };
 
   return (

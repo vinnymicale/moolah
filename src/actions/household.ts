@@ -53,10 +53,13 @@ export async function addMemberAction(input: AddMemberInput): Promise<ActionResu
     // replace it before they can use the app.
     const passwordHash = await hash(data.password, 12);
     const created = await prisma.user.create({
-      data: { name: data.name, email, passwordHash, mustChangePassword: true },
-    });
-    await prisma.householdMember.create({
-      data: { householdId, userId: created.id, role: data.role },
+      data: {
+        name: data.name,
+        email,
+        passwordHash,
+        mustChangePassword: true,
+        membership: { create: { householdId, role: data.role } },
+      },
     });
 
     await recordAudit({
@@ -80,10 +83,12 @@ export async function removeMemberAction(memberId: string): Promise<ActionResult
       throw new UserError("Transfer ownership before removing the owner.");
     }
 
-    await prisma.householdMember.delete({ where: { id: member.id } });
     // A member belongs to exactly one household, so removing them from it
     // leaves an account that can sign in and see nothing. Delete it too.
-    await prisma.user.delete({ where: { id: member.userId } });
+    await prisma.$transaction([
+      prisma.householdMember.delete({ where: { id: member.id } }),
+      prisma.user.delete({ where: { id: member.userId } }),
+    ]);
 
     await recordAudit({
       householdId,

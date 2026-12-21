@@ -9,7 +9,9 @@ import { parseISODay } from "@/lib/dates";
 import { run, UserError, type ActionResult } from "@/lib/action-result";
 import { isDemoMode } from "@/lib/demo-guard";
 import { AccountType } from "@/generated/prisma/enums";
-import { moneyInput } from "@/lib/money";
+import { moneyInput, toCents } from "@/lib/money";
+import { recordBalance } from "@/lib/snapshots";
+import { userTodayISO } from "@/lib/user-tz";
 
 const LIABILITY_TYPES: AccountType[] = ["CREDIT_CARD", "LOAN", "OTHER_LIABILITY"];
 
@@ -81,6 +83,7 @@ export async function createAccountAction(input: AccountInput): Promise<ActionRe
         ...debtFields(data.type, data),
       },
     });
+    await recordBalance(created.id, data.currentBalance, await userTodayISO());
     await recordAudit({
       householdId,
       actorId: userId,
@@ -98,7 +101,7 @@ export async function updateAccountAction(id: string, input: AccountInput): Prom
   if (isDemoMode()) return { ok: true };
   return run(async () => {
     const { householdId } = await requireCapability("MANAGE_ACCOUNTS");
-    await ownedAccount(id, householdId);
+    const existing = await ownedAccount(id, householdId);
     const data = accountSchema.parse(input);
     await prisma.financialAccount.update({
       where: { id },
@@ -114,6 +117,9 @@ export async function updateAccountAction(id: string, input: AccountInput): Prom
         ...debtFields(data.type, data),
       },
     });
+    if (toCents(existing.currentBalance) !== toCents(data.currentBalance)) {
+      await recordBalance(id, data.currentBalance, await userTodayISO());
+    }
     revalidatePath("/accounts");
     revalidatePath("/");
   });
@@ -159,6 +165,8 @@ export async function archiveAccountAction(id: string, archived = true): Promise
   return run(async () => {
     const { householdId, userId } = await requireCapability("MANAGE_ACCOUNTS");
     const account = await ownedAccount(id, householdId);
+    // The history line shows an archived account up to its last snapshot.
+    if (archived) await recordBalance(id, Number(account.currentBalance), await userTodayISO());
     await prisma.financialAccount.update({ where: { id }, data: { archived } });
     await recordAudit({
       householdId,

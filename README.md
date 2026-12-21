@@ -48,7 +48,7 @@ Planned improvements, roughly in priority order:
 - **Receipt & document attachments** - upload a photo or PDF of a receipt and attach it to a
   transaction, so refunds, warranties, and expense reports have proof on hand without digging
   through email or a shoebox. Images are downscaled client-side and everything rides along in
-  encrypted backups.
+  backups.
 - **Transaction tags** - free-form labels (e.g. "vacation 2026", "reimbursable", "tax-deductible")
   that cut across categories, with tag-based filtering/totals in search and rule-based auto-tagging.
 - **UI redesign** - grouped Track / Plan / Insights nav with drag-reorder, a mobile bottom tab
@@ -204,13 +204,23 @@ Have a request? Open an issue on GitHub.
 
 [![Categories and automation rules](docs/screenshots/categories.png)](docs/screenshots/categories.png)
 
+### Keeping it accurate
+- **Refunds** - mark money back as a refund and it comes off what you spent in that category,
+  instead of showing up as income.
+- **Statement reconciliation** - check an account against a bank statement under
+  **Accounts > Reconcile**. Tick off each line until the difference is zero. If a transaction on
+  a finished statement is edited later, the page tells you how far off it now is.
+- **Merge categories** - fold one category into another along with its transactions, budgets, and
+  rules. Bank imports that used the old name go to the new one.
+
 ### Finding & exporting
 - **Command bar (⌘K)** - a command palette that searches your entire transaction history (by name,
   note, or amount) and doubles as a launcher: jump to any page or fire a quick action (new
   transaction, import CSV, open chat), all with keyboard navigation. Dashboard stat cards are
   drill-through links too - net worth, income/spent, and savings rate each open their detail page.
 - **Powerful filtering** - multi-select filters (type, status, categories, accounts), custom date
-  ranges, and named **saved filters** on the Transactions page.
+  ranges, and named **saved filters** on the Transactions page. Saved filters belong to your
+  login, so they follow you to other browsers and devices.
 - **Data export** - download your full transaction history as CSV, filtered by date, account, or
   category, from Settings.
 - **Full backup & restore** - download a single JSON snapshot of everything (every table, including

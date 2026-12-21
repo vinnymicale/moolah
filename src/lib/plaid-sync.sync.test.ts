@@ -2,8 +2,8 @@
 // helpers are covered in plaid-sync.test.ts). The Plaid client and prisma are
 // stubbed; rules, recurrence, and transfer-match run for real, so these
 // exercise the actual wiring: sign/type mapping, category resolution,
-// automation-rule precedence, pending->posted reconciliation, cursor
-// handling, balance/liability refresh, and the recategorize-only mode.
+// automation-rule precedence, cursor handling and balance/liability refresh.
+// How existing rows are updated is covered in plaid-sync.db.test.ts.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -18,13 +18,12 @@ vi.mock("./snapshots", () => ({ captureNetWorthSnapshot: vi.fn() }));
 
 const runRulesMock = vi.fn();
 vi.mock("@/lib/notifications/engine", () => ({
-  runRules: (...args: unknown[]) => runRulesMock(...args),
+  runHouseholdRules: (...args: unknown[]) => runRulesMock(...args),
 }));
 
 vi.mock("./prisma", () => ({
   prisma: {
     plaidItem: { findUniqueOrThrow: vi.fn(), update: vi.fn() },
-    household: { findUnique: vi.fn(async () => ({ ownerId: "u1" })) },
     plaidLinkedAccount: { update: vi.fn() },
     financialAccount: { findMany: vi.fn(), update: vi.fn() },
     category: { findMany: vi.fn() },
@@ -99,8 +98,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   item.findUniqueOrThrow.mockResolvedValue(baseItem as never);
   category.findMany.mockResolvedValue([
-    { id: "cat-groceries", name: "Groceries" },
-    { id: "cat-dining", name: "Dining Out" },
+    { aliases: [], id: "cat-groceries", name: "Groceries" },
+    { aliases: [], id: "cat-dining", name: "Dining Out" },
   ] as never);
   automationRule.findMany.mockResolvedValue([] as never);
   tag.findMany.mockResolvedValue([] as never);
@@ -216,39 +215,6 @@ describe("syncPlaidItem - added transactions", () => {
     });
   });
 
-  it("deletes the superseded pending row when a settled version arrives", async () => {
-    plaidClient.transactionsSync.mockResolvedValue(
-      syncPage({ added: [plaidTxn({ pending_transaction_id: "pend-1" })] }),
-    );
-
-    await syncPlaidItem("item1", "h1");
-
-    expect(txn.deleteMany).toHaveBeenCalledWith({
-      where: { plaidTransactionId: "pend-1", householdId: "h1" },
-    });
-  });
-
-  it("connects tags added by a matching automation rule to a live tag", async () => {
-    automationRule.findMany.mockResolvedValue([
-      {
-        id: "ar1",
-        priority: 1,
-        enabled: true,
-        conditions: [{ type: "descriptionContains", value: "wegmans" }],
-        actions: [{ type: "addTag", tagId: "tag-groceries" }],
-      },
-    ] as never);
-    tag.findMany.mockResolvedValue([{ id: "tag-groceries" }] as never);
-    plaidClient.transactionsSync.mockResolvedValue(syncPage({ added: [plaidTxn()] }));
-
-    await syncPlaidItem("item1", "h1");
-
-    expect(txn.update).toHaveBeenCalledWith({
-      where: { id: "t-new" },
-      data: { tags: { connect: [{ id: "tag-groceries" }] } },
-    });
-  });
-
   it("does not connect a tag the rule references once it has been deleted", async () => {
     automationRule.findMany.mockResolvedValue([
       {
@@ -265,57 +231,6 @@ describe("syncPlaidItem - added transactions", () => {
     await syncPlaidItem("item1", "h1");
 
     expect(txn.update).not.toHaveBeenCalled();
-  });
-});
-
-describe("syncPlaidItem - modified and removed", () => {
-  it("updates a modified transaction scoped to the user", async () => {
-    plaidClient.transactionsSync.mockResolvedValue(
-      syncPage({ modified: [plaidTxn({ amount: 55 })] }),
-    );
-
-    const result = await syncPlaidItem("item1", "h1");
-
-    expect(result.modified).toBe(1);
-    expect(txn.updateMany).toHaveBeenCalledWith({
-      where: { plaidTransactionId: "ptx1", householdId: "h1" },
-      data: expect.objectContaining({ amount: 55, type: "EXPENSE", categoryId: "cat-groceries" }),
-    });
-  });
-
-  it("deletes removed transactions scoped to the user", async () => {
-    plaidClient.transactionsSync.mockResolvedValue(
-      syncPage({ removed: [{ transaction_id: "ptx-gone" }] }),
-    );
-
-    const result = await syncPlaidItem("item1", "h1");
-
-    expect(result.removed).toBe(1);
-    expect(txn.deleteMany).toHaveBeenCalledWith({
-      where: { plaidTransactionId: "ptx-gone", householdId: "h1" },
-    });
-  });
-
-  it("connects tags added by a matching automation rule on a modified transaction", async () => {
-    automationRule.findMany.mockResolvedValue([
-      {
-        id: "ar1",
-        priority: 1,
-        enabled: true,
-        conditions: [{ type: "descriptionContains", value: "wegmans" }],
-        actions: [{ type: "addTag", tagId: "tag-groceries" }],
-      },
-    ] as never);
-    tag.findMany.mockResolvedValue([{ id: "tag-groceries" }] as never);
-    txn.findFirst.mockResolvedValue({ id: "t-mod", tags: [] } as never);
-    plaidClient.transactionsSync.mockResolvedValue(syncPage({ modified: [plaidTxn()] }));
-
-    await syncPlaidItem("item1", "h1");
-
-    expect(txn.update).toHaveBeenCalledWith({
-      where: { id: "t-mod" },
-      data: { tags: { connect: [{ id: "tag-groceries" }] } },
-    });
   });
 });
 
@@ -341,7 +256,7 @@ describe("syncPlaidItem - pagination and cursor", () => {
 
     await syncPlaidItem("item1", "h1");
 
-    expect(runRulesMock).toHaveBeenCalledWith("u1", "h1", {
+    expect(runRulesMock).toHaveBeenCalledWith("h1", {
       mode: "event",
       event: { kind: "plaid-sync", plaidItemId: "item1", newTransactionIds: ["t-new"] },
     });
@@ -450,34 +365,6 @@ describe("syncPlaidItem - recategorizeOnly", () => {
     expect(item.update).not.toHaveBeenCalled();
     expect(runRulesMock).not.toHaveBeenCalled();
   });
-
-  it("adopts an existing twin row instead of duplicating after a cursor reset", async () => {
-    plaidClient.transactionsSync.mockResolvedValue(syncPage({ added: [plaidTxn()] }));
-    txn.findFirst.mockResolvedValue({ id: "twin1" } as never);
-
-    await syncPlaidItem("item1", "h1", { recategorizeOnly: true });
-
-    expect(txn.update).toHaveBeenCalledWith({
-      where: { id: "twin1" },
-      data: { plaidTransactionId: "ptx1" },
-    });
-  });
-
-  it("does not overwrite user-set categories, only fills empty ones", async () => {
-    plaidClient.transactionsSync.mockResolvedValue(syncPage({ added: [plaidTxn()] }));
-
-    await syncPlaidItem("item1", "h1", { recategorizeOnly: true });
-
-    // The upsert's update branch must not touch categoryId or isTransfer...
-    const upsertUpdate = txn.upsert.mock.calls[0][0].update;
-    expect(upsertUpdate.categoryId).toBeUndefined();
-    expect(upsertUpdate.isTransfer).toBeUndefined();
-    // ...the fill-in goes through a guarded updateMany instead.
-    expect(txn.updateMany).toHaveBeenCalledWith({
-      where: { plaidTransactionId: "ptx1", categoryId: null },
-      data: { categoryId: "cat-groceries" },
-    });
-  });
 });
 
 describe("matchTransfers", () => {
@@ -493,9 +380,9 @@ describe("matchTransfers", () => {
       { id: "tx-inc", type: "INCOME", amount: 250, date: new Date(`${today}T00:00:00Z`), accountId: "fa-cc", isTransfer: false, transferPeerId: null },
     ] as never);
 
-    const count = await matchTransfers("h1");
+    const pairs = await matchTransfers("h1");
 
-    expect(count).toBe(1);
+    expect(pairs).toEqual([{ expenseId: "tx-exp", incomeId: "tx-inc" }]);
     expect(txn.update).toHaveBeenCalledWith({
       where: { id: "tx-exp" },
       data: { isTransfer: true, transferPeerId: "tx-inc" },
@@ -517,9 +404,9 @@ describe("matchTransfers", () => {
       { id: "tx-inc", type: "INCOME", amount: 99, date: new Date(`${today}T00:00:00Z`), accountId: "fa-cc", isTransfer: false, transferPeerId: null },
     ] as never);
 
-    const count = await matchTransfers("h1");
+    const pairs = await matchTransfers("h1");
 
-    expect(count).toBe(0);
+    expect(pairs).toEqual([]);
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 });

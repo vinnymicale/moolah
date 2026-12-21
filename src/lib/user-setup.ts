@@ -7,14 +7,25 @@ export function nameToEmail(name: string): string {
 }
 
 /**
- * Seed the default category set for a user who has none yet. Called when a
- * user record is first created (sign-up or auto-signin), and safe to call
- * again - it does nothing once the user has any categories.
+ * Give a user a household of their own, with the starter categories, unless
+ * they already belong to one. Every row of financial data hangs off a
+ * household, so an account without one can sign in but not use the app.
  */
-export async function ensureDefaultCategories(householdId: string) {
-  const existing = await prisma.category.count({ where: { householdId } });
-  if (existing > 0) return;
-  await prisma.category.createMany({
-    data: DEFAULT_CATEGORIES.map((c) => ({ ...c, householdId, isSystem: true })),
+export async function ensureHousehold(user: { id: string; name: string | null }): Promise<string> {
+  const existing = await prisma.householdMember.findUnique({
+    where: { userId: user.id },
+    select: { householdId: true },
   });
+  if (existing) return existing.householdId;
+
+  const household = await prisma.household.create({
+    data: {
+      name: user.name ? `${user.name}'s household` : "My household",
+      ownerId: user.id,
+      members: { create: { userId: user.id, role: "OWNER" } },
+      categories: { create: DEFAULT_CATEGORIES.map((c) => ({ ...c, isSystem: true })) },
+    },
+    select: { id: true },
+  });
+  return household.id;
 }

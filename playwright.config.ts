@@ -4,8 +4,8 @@ import { defineConfig, devices } from "@playwright/test";
 // from a seeded database (run `npm run db:seed` first) and blocks all writes,
 // so tests are repeatable without touching real data.
 //
-// The household suite is the exception: permissions only mean anything with
-// real sign-in and writes allowed, so it gets a second server on its own port.
+// The household and ledger-tools suites are the exception: they need real
+// sign-in and writes allowed, so they get a second server on its own port.
 // AUTH_URL has to match that port or the sign-in callback lands nowhere.
 const HOUSEHOLD_URL = "http://localhost:3101";
 
@@ -23,12 +23,12 @@ export default defineConfig({
     {
       name: "chromium",
       use: { ...devices["Desktop Chrome"] },
-      testIgnore: /households\.spec\.ts/,
+      testIgnore: /(households|ledger-tools)\.spec\.ts/,
     },
     {
       name: "households",
       use: { ...devices["Desktop Chrome"], baseURL: HOUSEHOLD_URL },
-      testMatch: /households\.spec\.ts/,
+      testMatch: /(households|ledger-tools)\.spec\.ts/,
     },
   ],
   webServer: [

@@ -62,7 +62,7 @@ export function StatCard({
       {hint && <p className="mt-1 text-xs text-muted">{hint}</p>}
     </>
   );
-  const cls = `card ${sm ? "px-3 py-2" : "p-4"}`;
+  const cls = `card relative ${sm ? "px-3 py-2" : "p-4"}`;
   if (href) {
     return (
       <Link href={href} className={`${cls} card-hover block hover:border-brand/40`}>
@@ -76,10 +76,12 @@ export function StatCard({
 /**
  * A small info icon that reveals explanatory text on hover or keyboard focus.
  * Pure CSS (group-hover/focus) so it needs no state or positioning library.
+ * It hangs below the nearest positioned ancestor (the card) so it can't run off
+ * the side of the page; on phones it sits above the tab bar instead.
  */
 export function InfoTip({ text }: { text: React.ReactNode }) {
   return (
-    <span className="group relative inline-flex">
+    <span className="group inline-flex">
       <button
         type="button"
         className="inline-flex text-muted/70 hover:text-text focus:text-text focus:outline-none"
@@ -89,7 +91,7 @@ export function InfoTip({ text }: { text: React.ReactNode }) {
       </button>
       <span
         role="tooltip"
-        className="pointer-events-none absolute top-full left-1/2 z-40 mt-1.5 w-56 -translate-x-1/2 rounded-lg border border-line bg-surface p-2.5 text-xs font-normal normal-case tracking-normal text-text opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+        className="pointer-events-none fixed inset-x-4 bottom-24 z-40 rounded-lg border border-line bg-surface p-2.5 text-xs font-normal normal-case tracking-normal text-text opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 sm:absolute sm:inset-x-0 sm:top-full sm:bottom-auto sm:mt-1.5"
       >
         {text}
       </span>

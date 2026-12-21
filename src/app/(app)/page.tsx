@@ -10,7 +10,7 @@ import {
 
 const DEMO_MODE = process.env.DEMO_MODE === "true";
 import { addUTCMonths, endOfUTCMonth, formatWeekdayMonthDay, isoDay, parseISODay, startOfUTCMonth } from "@/lib/dates";
-import { formatUSD } from "@/lib/money";
+import { clampPercent, formatUSD } from "@/lib/money";
 import { categoryColor } from "@/lib/colors";
 import { budgetStatus } from "@/lib/reports";
 import { CategoryIcon } from "@/components/CategoryIcon";
@@ -162,7 +162,7 @@ export default async function DashboardPage() {
               </div>
               <ul className="space-y-2.5">
                 {budgeted.slice(0, 4).map((b) => {
-                  const pct = b.limit > 0 ? Math.min(100, (b.actual / b.limit) * 100) : 0;
+                  const pct = b.limit > 0 ? clampPercent((b.actual / b.limit) * 100) : 0;
                   const status = budgetStatus(b.actual, b.limit);
                   const fill = status === "over" ? "var(--expense)" : status === "near" ? "var(--warning)" : b.color;
                   return (
@@ -324,7 +324,7 @@ export default async function DashboardPage() {
   ];
 
   return (
-    <div className="mx-auto max-w-6xl">
+    <div className="page-shell">
       <PageHeader title="Dashboard" subtitle="Your finances at a glance." />
 
       {showOnboarding && <OnboardingChecklist steps={onboarding} />}

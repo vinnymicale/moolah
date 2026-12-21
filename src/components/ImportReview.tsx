@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, CheckCircle2, FileWarning, Loader2 } from "lucide-react";
 import { Modal } from "./Modal";
-import { parseBankCsv, MAX_ROWS, type ParseResult } from "@/lib/csv-import";
+import { parseBankCsv, MAX_ROWS, type ImportType, type ParseResult } from "@/lib/csv-import";
 import { analyzeImportAction, commitImportAction, type AnalyzedRow } from "@/actions/import";
 import type { AccountDTO, CategoryDTO } from "@/lib/queries";
 
@@ -42,6 +42,7 @@ export function ImportReview({ open, onClose, csvText, filename, accounts, categ
   const [rows, setRows] = useState<EditableRow[]>([]);
   const [accountId, setAccountId] = useState("");
   const [importedCount, setImportedCount] = useState(0);
+  const [positiveMeans, setPositiveMeans] = useState<ImportType | undefined>();
   const [pending, start] = useTransition();
 
   // Analyze whenever a new CSV is supplied. All state updates live inside the
@@ -55,7 +56,7 @@ export function ImportReview({ open, onClose, csvText, filename, accounts, categ
       setError(null);
       setAccountId(accounts.find((a) => a.includeInCash)?.id ?? accounts[0]?.id ?? "");
 
-      const result = parseBankCsv(csvText);
+      const result = parseBankCsv(csvText, { positiveMeans });
       if (cancelled) return;
       setParsed(result);
 
@@ -78,7 +79,7 @@ export function ImportReview({ open, onClose, csvText, filename, accounts, categ
     return () => {
       cancelled = true;
     };
-  }, [open, csvText, accounts]);
+  }, [open, csvText, accounts, positiveMeans]);
 
   const includedCount = rows.filter((r) => r.include).length;
   const dupCount = rows.filter((r) => r.duplicate).length;
@@ -181,6 +182,20 @@ export function ImportReview({ open, onClose, csvText, filename, accounts, categ
                 </p>
               )}
             </div>
+            {parsed?.positiveMeans && (
+              <div className="min-w-48">
+                <label className="label" htmlFor="import-sign">Positive amounts are</label>
+                <select
+                  id="import-sign"
+                  className="input"
+                  value={parsed.positiveMeans}
+                  onChange={(e) => setPositiveMeans(e.target.value as ImportType)}
+                >
+                  <option value="INCOME">Money in</option>
+                  <option value="EXPENSE">Money out</option>
+                </select>
+              </div>
+            )}
             <div className="min-w-48">
               <label className="label">Add to account</label>
               <select className="input" value={accountId} onChange={(e) => setAccountId(e.target.value)}>

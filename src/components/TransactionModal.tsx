@@ -17,13 +17,18 @@ import {
   convertToRecurringAction,
 } from "@/actions/transactions";
 import { linkTransactionToRuleAction } from "@/actions/recurring";
+import { isRefund } from "@/lib/refunds";
 import { validateSplits } from "@/lib/splits";
 import { useConfirmAction } from "@/lib/useConfirmAction";
 import { useToast } from "./Toast";
 import { localTodayISO } from "@/lib/dates";
 import type { Frequency } from "@/generated/prisma/enums";
 
-type TxType = "INCOME" | "EXPENSE";
+type TxType = "INCOME" | "EXPENSE" | "REFUND";
+
+const TYPE_LABELS: Record<TxType, string> = { EXPENSE: "Expense", INCOME: "Income", REFUND: "Refund" };
+/** A refund goes in the category of what was bought. */
+const kindOf = (t: TxType): "INCOME" | "EXPENSE" => (t === "INCOME" ? "INCOME" : "EXPENSE");
 
 export interface TransactionModalProps {
   open: boolean;
@@ -60,12 +65,12 @@ export function TransactionModal(props: TransactionModalProps) {
   // Category splits, seeded from the existing transaction when it was split.
   const initialSplits: SplitRow[] = (transaction?.splits ?? []).map((s) => ({
     categoryId: s.categoryId ?? "",
-    amount: String(s.amount),
+    amount: String(Math.abs(s.amount)),
   }));
 
   const [form, setForm] = useState({
-    type: (transaction?.type ?? "EXPENSE") as TxType,
-    amount: transaction ? String(transaction.amount) : "",
+    type: (transaction && isRefund(transaction) ? "REFUND" : transaction?.type ?? "EXPENSE") as TxType,
+    amount: transaction ? String(Math.abs(transaction.amount)) : "",
     date: transaction?.date ?? defaultDate ?? localTodayISO(),
     description: transaction?.description ?? "",
     categoryId: transaction?.categoryId ?? "",
@@ -93,7 +98,7 @@ export function TransactionModal(props: TransactionModalProps) {
   const router = useRouter();
   const { toast } = useToast();
 
-  const catOptions = categories.filter((c) => c.kind === form.type);
+  const catOptions = categories.filter((c) => c.kind === kindOf(form.type));
 
   const buildSplits = () =>
     split
@@ -105,7 +110,8 @@ export function TransactionModal(props: TransactionModalProps) {
   // Shape the form into the action payload. The recurring field is passed in so
   // create/duplicate/edit can each set it without restating the rest.
   const payload = (recurring: { frequency: Frequency; interval: string; endDate: string | null } | null) => ({
-    type: form.type,
+    type: kindOf(form.type),
+    refund: form.type === "REFUND",
     amount: form.amount,
     date: form.date,
     description: form.description,
@@ -217,15 +223,21 @@ export function TransactionModal(props: TransactionModalProps) {
     <Modal open={open} onClose={onClose} title={editing ? "Edit transaction" : "Add transaction"}>
       <div className="space-y-4">
         {/* Type toggle */}
-        <div className="grid grid-cols-2 gap-2 rounded-lg bg-surface2 p-1">
-          {(["EXPENSE", "INCOME"] as TxType[]).map((t) => (
+        <div className="grid grid-cols-3 gap-2 rounded-lg bg-surface2 p-1">
+          {(["EXPENSE", "INCOME", "REFUND"] as TxType[]).map((t) => (
             <button
               key={t}
               onClick={() => {
-                setForm((f) => ({ ...f, type: t, categoryId: "" }));
+                const sameKind = kindOf(t) === kindOf(form.type);
+                setForm((f) => ({
+                  ...f,
+                  type: t,
+                  categoryId: sameKind ? f.categoryId : "",
+                  recurring: t === "REFUND" ? false : f.recurring,
+                }));
                 // Categories are kind-specific, so clear them; keep the amounts
                 // since the split allocation is still valid against the total.
-                setSplits((rows) => rows.map((r) => ({ ...r, categoryId: "" })));
+                if (!sameKind) setSplits((rows) => rows.map((r) => ({ ...r, categoryId: "" })));
                 // Rules are type-specific too, so a staged link no longer applies.
                 setPendingLink(null);
               }}
@@ -236,10 +248,21 @@ export function TransactionModal(props: TransactionModalProps) {
                   : "text-muted"
                 }`}
             >
-              {t === "EXPENSE" ? "Expense" : "Income"}
+              {TYPE_LABELS[t]}
             </button>
           ))}
         </div>
+        {form.type === "REFUND" && (
+          <p className="text-xs text-muted">
+            Lowers what you spent in the category you pick, instead of counting as income.
+          </p>
+        )}
+        {transaction?.reconciled && (
+          <p className="text-xs text-muted">
+            Matched to a bank statement. If you change the amount, account or type, or delete it, that
+            statement will no longer add up.
+          </p>
+        )}
 
         <div className="grid grid-cols-2 gap-3">
           <div>
@@ -268,7 +291,7 @@ export function TransactionModal(props: TransactionModalProps) {
             className="input"
             value={form.description}
             onChange={(e) => set("description", e.target.value)}
-            placeholder={form.type === "EXPENSE" ? "e.g. Groceries at Costco" : "e.g. Paycheck"}
+            placeholder={form.type === "INCOME" ? "e.g. Paycheck" : "e.g. Groceries at Costco"}
           />
           {merchantSite && (
             <a
@@ -357,10 +380,10 @@ export function TransactionModal(props: TransactionModalProps) {
 
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={form.cleared} onChange={(e) => set("cleared", e.target.checked)} />
-          <span>Already {form.type === "INCOME" ? "received" : "paid"} (uncheck if it&apos;s expected/upcoming)</span>
+          <span>Already {form.type === "EXPENSE" ? "paid" : "received"} (uncheck if it&apos;s expected/upcoming)</span>
         </label>
 
-        <RecurringLinkSection
+        {form.type !== "REFUND" && <RecurringLinkSection
           key={`recurring-${transaction?.id ?? "new"}`}
           transactionId={transaction?.id ?? null}
           linkedRuleId={transaction?.recurringRuleId ?? null}
@@ -398,11 +421,11 @@ export function TransactionModal(props: TransactionModalProps) {
               </div>
             </div>
           )}
-        </RecurringLinkSection>
+        </RecurringLinkSection>}
 
         {error && <p className="text-sm text-expense">{error}</p>}
 
-        <div className="flex items-center justify-between pt-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           {editing ? (
             <div className="flex gap-2">
               <button onClick={confirmRemove.trigger} disabled={pending} className="btn-danger">

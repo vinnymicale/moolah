@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCapability } from "@/lib/household";
+import { assertOwned } from "@/lib/ownership";
 import { parseISODay } from "@/lib/dates";
 import { moneyInput } from "@/lib/money";
 import { matchTiersSchema } from "@/lib/retirement-types";
@@ -147,6 +148,7 @@ export async function createContributionAction(input: ContributionInput): Promis
     const { householdId } = await requireCapability("MANAGE_RETIREMENT");
     const data = contributionSchema.parse(input);
     await assertOwnsAccount(householdId, data.financialAccountId);
+    await assertOwned(householdId, { transactionId: data.transactionId });
     const date = parseISODay(data.date);
 
     // Store the designation only when it actually differs from the deposit

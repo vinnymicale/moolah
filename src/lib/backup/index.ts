@@ -8,7 +8,10 @@
 // picked up automatically. Shared by the CLI scripts (db:backup / db:restore)
 // and the in-app "Download backup" button.
 
-import { Client } from "pg";
+import { Client, types as pgTypes } from "pg";
+import { pgPoolConfig } from "@/lib/pg-ssl";
+import { BackupError } from "./errors";
+import { detectDumpZone, wallClockISO } from "./legacy-dates";
 
 // Prisma's migration bookkeeping table - not part of the app's data.
 const EXCLUDE = new Set(["_prisma_migrations"]);
@@ -22,6 +25,11 @@ export interface BackupPayload {
   app: "moolah";
   version: 1;
   exportedAt: string; // ISO timestamp
+  /**
+   * "utc" when timestamps were dumped exactly as stored. Absent on older files,
+   * which shifted every timestamp by the exporting server's UTC offset.
+   */
+  timestamps?: "utc";
   tables: BackupTable[];
 }
 
@@ -63,6 +71,18 @@ function requireUrl(url?: string): string {
   return u;
 }
 
+// Our timestamp columns carry no zone and hold UTC, but pg parses them as the
+// server's local time. Read them as the UTC values they are.
+const TIMESTAMP_OID = 1114;
+const DATE_OID = 1082;
+const utcTypes: Pick<typeof pgTypes, "getTypeParser"> = {
+  getTypeParser: ((oid: number, format?: "text" | "binary") => {
+    if (oid === TIMESTAMP_OID) return (v: string) => new Date(`${v.replace(" ", "T")}Z`).toISOString();
+    if (oid === DATE_OID) return (v: string) => v;
+    return pgTypes.getTypeParser(oid, format as "text");
+  }) as typeof pgTypes.getTypeParser,
+};
+
 /** A filename-safe timestamp derived from a backup's exportedAt, e.g. 2026-06-04_18-30-00. */
 export function backupStamp(iso: string): string {
   return iso.replace(/[:.]/g, "-").replace("T", "_").slice(0, 19);
@@ -70,9 +90,12 @@ export function backupStamp(iso: string): string {
 
 /** Dump every row of every public table to a JSON-serialisable payload. */
 export async function exportAllData(databaseUrl?: string): Promise<BackupPayload> {
-  const client = new Client({ connectionString: requireUrl(databaseUrl) });
+  const client = new Client({ ...pgPoolConfig(requireUrl(databaseUrl)), types: utcTypes });
   await client.connect();
   try {
+    // One snapshot for the whole dump, so a sync running alongside can't leave
+    // rows pointing at parents that were read before they existed.
+    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const { rows: tables } = await client.query<{ tablename: string }>(
       "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
     );
@@ -82,7 +105,14 @@ export async function exportAllData(databaseUrl?: string): Promise<BackupPayload
       const { rows } = await client.query(`SELECT * FROM "${tablename}"`);
       out.push({ table: tablename, rows: rows.map(encodeBackupRow) });
     }
-    return { app: "moolah", version: 1, exportedAt: new Date().toISOString(), tables: out };
+    await client.query("COMMIT");
+    return {
+      app: "moolah",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      timestamps: "utc",
+      tables: out,
+    };
   } finally {
     await client.end();
   }
@@ -139,7 +169,7 @@ export async function importAllData(
   opts: { force?: boolean } = {},
 ): Promise<ImportResult> {
   const tables = Array.isArray(payload) ? payload : payload.tables;
-  const client = new Client({ connectionString: requireUrl(databaseUrl) });
+  const client = new Client(pgPoolConfig(requireUrl(databaseUrl)));
   await client.connect();
   try {
     // A backup from an older schema can carry tables since dropped from the app.
@@ -161,8 +191,12 @@ export async function importAllData(
     // schema first - an uploaded file is untrusted input. Anything not a real
     // public column of a real public table is rejected, so the strings that
     // reach the SQL below come from this allowlist, not from the payload.
-    const { rows: schemaCols } = await client.query<{ table_name: string; column_name: string }>(
-      "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'",
+    const { rows: schemaCols } = await client.query<{
+      table_name: string;
+      column_name: string;
+      data_type: string;
+    }>(
+      "SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_schema = 'public'",
     );
     // Map each known identifier to its already-quoted, schema-derived literal.
     // ident() looks the payload's name up here and returns the *stored* string,
@@ -170,28 +204,42 @@ export async function importAllData(
     // from the uploaded file - no untrusted value is ever interpolated.
     const tableLiteral = new Map<string, string>();
     const colLiteral = new Map<string, Map<string, string>>();
-    for (const { table_name, column_name } of schemaCols) {
+    const colType = new Map<string, string>();
+    for (const { table_name, column_name, data_type } of schemaCols) {
+      colType.set(`${table_name}.${column_name}`, data_type);
       tableLiteral.set(table_name, `"${table_name}"`);
       if (!colLiteral.has(table_name)) colLiteral.set(table_name, new Map());
       colLiteral.get(table_name)!.set(column_name, `"${column_name}"`);
     }
     const tableIdentOf = (table: string): string => {
       const lit = tableLiteral.get(table);
-      if (lit === undefined) throw new Error(`Backup references unknown table "${table}"`);
+      if (lit === undefined) throw new BackupError(`Backup references unknown table "${table}"`);
       return lit;
     };
     const colIdentOf = (table: string, col: string): string => {
       const lit = colLiteral.get(table)?.get(col);
       if (lit === undefined) {
-        throw new Error(`Backup references unknown column "${col}" on table "${table}"`);
+        throw new BackupError(`Backup references unknown column "${col}" on table "${table}"`);
       }
       return lit;
+    };
+
+    const isUtcDump = !Array.isArray(payload) && payload.timestamps === "utc";
+    const dumpZone = isUtcDump ? "UTC" : detectDumpZone(tables);
+    const toParam = (table: string, col: string, raw: unknown): unknown => {
+      const type = colType.get(`${table}.${col}`);
+      // pg would send a JS array as a Postgres array, which isn't valid JSON.
+      if (type === "json" || type === "jsonb") return raw === null ? null : JSON.stringify(raw);
+      if (type === "timestamp without time zone" && typeof raw === "string") {
+        return wallClockISO(raw, dumpZone);
+      }
+      return decodeBackupValue(raw);
     };
 
     const { rows } = await client.query<{ n: number }>('SELECT COUNT(*)::int AS n FROM "User"');
     const hasData = rows[0].n > 0;
     if (hasData && !opts.force) {
-      throw new Error(
+      throw new BackupError(
         "Database already has data. Restore into a fresh/empty database, or pass --force to overwrite it.",
       );
     }
@@ -246,7 +294,7 @@ export async function importAllData(
         if (cols.length === 0) continue;
         const placeholders = cols.map((_, i) => `$${i + 1}`).join(",");
         const colList = cols.map((c) => colIdentOf(table, c)).join(",");
-        const values = cols.map((c) => decodeBackupValue(row[c]));
+        const values = cols.map((c) => toParam(table, c, row[c]));
         await client.query(
           `INSERT INTO ${tableIdent} (${colList}) VALUES (${placeholders}) ON CONFLICT DO NOTHING`,
           values,

@@ -4,12 +4,13 @@ import { checkEnv } from "@/lib/env";
 
 // Liveness/readiness probe for uptime monitors and load balancers. Verifies the
 // process is up, the env is sane, and the database is reachable. Unauthenticated
-// by design - it exposes no data beyond up/down and the names of any
-// misconfigured settings, and must be cheap to call frequently.
+// by design, so it says only up or down: which settings are wrong goes to the
+// server log. Must be cheap to call frequently.
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   const env = checkEnv();
+  if (!env.ok) console.error("[health] configuration problems:", env.errors);
 
   let db: "up" | "down" = "down";
   try {
@@ -21,7 +22,7 @@ export async function GET() {
 
   const ok = env.ok && db === "up";
   return NextResponse.json(
-    { status: ok ? "ok" : "error", db, config: env.ok ? "ok" : env.errors },
+    { status: ok ? "ok" : "error", db, config: env.ok ? "ok" : "error" },
     { status: ok ? 200 : 503 },
   );
 }

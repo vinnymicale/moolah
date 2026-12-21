@@ -97,3 +97,23 @@ describe("describeFrequency", () => {
     expect(describeFrequency("YEARLY", 1)).toBe("Every year");
   });
 });
+
+describe("a due day earlier in the month than the start date", () => {
+  const rule = { frequency: "MONTHLY" as const, startDate: "2026-01-31", dayOfMonth: 5 };
+
+  it("is found in a window that ends mid-month", () => {
+    const days = expandOccurrences(rule, new Date("2026-02-01T00:00:00Z"), new Date("2026-02-15T00:00:00Z"));
+    expect(days.map((d) => d.toISOString().slice(0, 10))).toEqual(["2026-02-05"]);
+  });
+
+  it("never lands before the start date", () => {
+    const days = expandOccurrences(rule, new Date("2026-01-01T00:00:00Z"), new Date("2026-02-28T00:00:00Z"));
+    expect(days.map((d) => d.toISOString().slice(0, 10))).toEqual(["2026-02-05"]);
+  });
+
+  it("holds for yearly rules too", () => {
+    const yearly = { frequency: "YEARLY" as const, startDate: "2025-03-20", dayOfMonth: 2 };
+    const days = expandOccurrences(yearly, new Date("2026-03-01T00:00:00Z"), new Date("2026-03-10T00:00:00Z"));
+    expect(days.map((d) => d.toISOString().slice(0, 10))).toEqual(["2026-03-02"]);
+  });
+});

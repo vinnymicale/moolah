@@ -35,7 +35,7 @@ export const newMerchant: TriggerDef = {
         householdId: ctx.householdId,
         deletedAt: null,
         isTransfer: false,
-        type: "EXPENSE",
+        type: "EXPENSE", amount: { gt: 0 },
         ...(accountId ? { accountId } : {}),
       },
       select: { id: true, description: true, amount: true, account: { select: { name: true } } },

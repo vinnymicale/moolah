@@ -102,6 +102,16 @@ export interface UpcomingItem {
  */
 export const MATCH_WINDOW_MS = 4 * 86_400_000;
 
+/** Timestamps of the real transactions linked to each recurring rule. */
+function materialisedDates(rows: { recurringRuleId: string | null; date: Date }[]): Map<string, number[]> {
+  const byRule = new Map<string, number[]>();
+  for (const { recurringRuleId, date } of rows) {
+    if (!recurringRuleId) continue;
+    byRule.set(recurringRuleId, [...(byRule.get(recurringRuleId) ?? []), date.getTime()]);
+  }
+  return byRule;
+}
+
 /** True if any of `materialisedTs` falls within the match window of `occ`. */
 export function occurrenceIsMatched(occ: Date, materialisedTs: number[] | undefined): boolean {
   if (!materialisedTs) return false;
@@ -215,11 +225,17 @@ export async function getUpcoming(
     where: { householdId, archived: false },
     include: versionsInclude,
   });
-  const materialised = new Set(
-    (await prisma.transaction.findMany({
-      where: { householdId, deletedAt: null, recurringRuleId: { not: null }, date: { gte: start, lte: end } },
+  // Reach past both ends, so a bill paid a few days early still counts as paid.
+  const materialised = materialisedDates(
+    await prisma.transaction.findMany({
+      where: {
+        householdId,
+        deletedAt: null,
+        recurringRuleId: { not: null },
+        date: { gte: new Date(start.getTime() - MATCH_WINDOW_MS), lte: new Date(end.getTime() + MATCH_WINDOW_MS) },
+      },
       select: { recurringRuleId: true, date: true },
-    })).map((t) => `${t.recurringRuleId}|${isoDay(t.date)}`),
+    }),
   );
   for (const rule of rules) {
     // The account and type are per-version, so the transfer check has to happen
@@ -231,7 +247,7 @@ export async function getUpcoming(
         continue;
       }
       const iso = isoDay(date);
-      if (materialised.has(`${rule.id}|${iso}`)) continue;
+      if (occurrenceIsMatched(date, materialised.get(rule.id))) continue;
       items.push({
         date: iso,
         description: rule.description,
@@ -301,14 +317,7 @@ export async function getCalendarMonth(
   // Track materialised dates per rule with a 4-day proximity window so that
   // a virtual occurrence on (e.g.) the 7th is suppressed when the real payment
   // landed on the 8th - common with bank processing delays.
-  const materialisedByRule = new Map<string, number[]>();
-  for (const t of txnRows) {
-    if (t.recurringRuleId) {
-      const arr = materialisedByRule.get(t.recurringRuleId) ?? [];
-      arr.push(t.date.getTime());
-      materialisedByRule.set(t.recurringRuleId, arr);
-    }
-  }
+  const materialisedByRule = materialisedDates(txnRows);
   // Project recurring rules across the range.
   const rules = await prisma.recurringRule.findMany({
     where: { householdId, archived: false },

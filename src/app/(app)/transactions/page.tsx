@@ -1,6 +1,7 @@
 import { requirePageCapability } from "@/lib/household";
 import { getAccounts, getCategories, getRecurringRules, getTags, getTransactionsPage, type TransactionsPageDTO } from "@/lib/queries";
 import { addUTCMonths, isoDay, parseISODay } from "@/lib/dates";
+import { getSavedFilters } from "@/lib/queries/saved-filters";
 import { PageHeader } from "@/components/ui-bits";
 import { TransactionsList } from "./TransactionsList";
 import { resolveTransactionsRange } from "./resolve-range";
@@ -29,7 +30,8 @@ export default async function TransactionsPage({
   }>;
 }) {
   const params = await searchParams;
-  const householdId = DEMO_MODE ? "" : (await requirePageCapability("VIEW_TRANSACTIONS")).householdId;
+  const ctx = DEMO_MODE ? null : await requirePageCapability("VIEW_TRANSACTIONS");
+  const householdId = ctx?.householdId ?? "";
   const todayISO = await userTodayISO();
   const { range, monthISO, startISO, endISO, rangeLabel } = resolveTransactionsRange(params, todayISO);
   const monthFirst = parseISODay(monthISO);
@@ -63,7 +65,7 @@ export default async function TransactionsPage({
   }
 
   return (
-    <div className="stagger mx-auto max-w-6xl">
+    <div className="stagger page-shell">
       <PageHeader title="Transactions" subtitle="Search, filter and export your activity." />
       <TransactionsList
         txnPage={txnPage}
@@ -87,6 +89,8 @@ export default async function TransactionsPage({
         initialAmountMax={params.amax ?? ""}
         focusId={params.focus ?? ""}
         customFrom={range === "custom" ? startISO : ""}
+        savedFilters={ctx ? await getSavedFilters(ctx.userId) : null}
+        canExport={ctx ? ctx.can("EXPORT_DATA") : true}
         customTo={range === "custom" ? endISO : ""}
       />
     </div>

@@ -180,10 +180,11 @@ export function NetWorthChart({
       </div>
 
       {hasHistory ? (
-        !mounted ? (
-          <ChartSkeleton height={320} />
+        <div className="h-80 min-[112rem]:h-[28rem]">
+        {!mounted ? (
+          <ChartSkeleton height="100%" />
         ) : (
-        <ResponsiveContainer width="100%" height={320}>
+        <ResponsiveContainer width="100%" height="100%">
           <ComposedChart data={data} margin={{ left: 8, right: 8, top: 8 }}>
             <CartesianGrid stroke={theme.grid} vertical={false} />
             <XAxis dataKey="date" tick={{ fill: theme.axis, fontSize: 12 }} tickLine={false} axisLine={false}
@@ -214,7 +215,8 @@ export function NetWorthChart({
               strokeWidth={2} strokeDasharray="5 4" dot={false} connectNulls isAnimationActive={!reducedMotion} />
           </ComposedChart>
         </ResponsiveContainer>
-        )
+        )}
+        </div>
       ) : (
         <p className="py-16 text-center text-sm text-muted">
           No history yet. Snapshots are recorded each time your accounts sync - check back after your

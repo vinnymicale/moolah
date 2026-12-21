@@ -10,17 +10,20 @@ vi.mock("@/lib/household", () => ({ requireCapability: vi.fn() }));
 const demoMode = { value: false };
 vi.mock("@/lib/demo-guard", () => ({ isDemoMode: () => demoMode.value }));
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+vi.mock("@/lib/prisma", () => {
+  const client = {
     category: {
       findFirst: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
       delete: vi.fn(),
     },
+    rule: { findMany: vi.fn(async () => []) },
     auditLog: { create: vi.fn() },
-  },
-}));
+    $transaction: (fn: (tx: unknown) => Promise<unknown>) => fn(client),
+  };
+  return { prisma: client };
+});
 
 import {
   createCategoryAction,
@@ -75,6 +78,7 @@ describe("createCategoryAction", () => {
   });
 
   it("keeps a supplied parentId", async () => {
+    category.findFirst.mockResolvedValue({ id: "p1" } as never);
     await createCategoryAction({ name: "Groceries", kind: "EXPENSE", parentId: "p1" });
     expect(category.create.mock.calls[0][0].data.parentId).toBe("p1");
   });

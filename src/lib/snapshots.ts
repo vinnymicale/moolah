@@ -46,6 +46,16 @@ export async function captureNetWorthSnapshot(
   return { captured };
 }
 
+/** Record one account's balance for today, after an edit made by hand. */
+export async function recordBalance(accountId: string, balance: number, todayISO: string): Promise<void> {
+  const date = parseISODay(todayISO);
+  await prisma.accountSnapshot.upsert({
+    where: { accountId_date: { accountId, date } },
+    create: { accountId, date, balance },
+    update: { balance },
+  });
+}
+
 /**
  * Build the net-worth line for a user over the last `days` calendar days.
  *
@@ -53,7 +63,9 @@ export async function captureNetWorthSnapshot(
  * for each day we carry forward the most recent balance seen for each account
  * up to and including that day. An account contributes to assets or liabilities
  * by its current isAsset flag, and only if includeInNetWorth is set. Days
- * before an account's first snapshot simply omit it (it didn't exist yet).
+ * before an account's first snapshot simply omit it (it didn't exist yet), and
+ * an archived account stops counting after its last snapshot, which archiving
+ * writes.
  */
 export async function getNetWorthHistory(
   householdId: string,
@@ -64,11 +76,12 @@ export async function getNetWorthHistory(
   const start = addUTCDays(today, -(days - 1));
 
   const accounts = await prisma.financialAccount.findMany({
-    where: { householdId, includeInNetWorth: true, archived: false },
-    select: { id: true, isAsset: true },
+    where: { householdId, includeInNetWorth: true },
+    select: { id: true, isAsset: true, archived: true },
   });
   if (accounts.length === 0) return [];
   const isAssetOf = new Map(accounts.map((a) => [a.id, a.isAsset]));
+  const archived = new Set(accounts.filter((a) => a.archived).map((a) => a.id));
   const accountIds = accounts.map((a) => a.id);
 
   // All snapshots up to today, ascending, so the carry-forward walk is in order.
@@ -77,6 +90,8 @@ export async function getNetWorthHistory(
     orderBy: { date: "asc" },
     select: { accountId: true, date: true, balance: true },
   });
+
+  const lastSeen = new Map(snaps.map((s) => [s.accountId, isoDay(s.date)]));
 
   // Seed each account's running balance from the last snapshot strictly before
   // the window so day one already reflects pre-window history.
@@ -103,6 +118,7 @@ export async function getNetWorthHistory(
     let assets = 0;
     let liabilities = 0;
     for (const [accountId, balance] of running) {
+      if (archived.has(accountId) && dISO > lastSeen.get(accountId)!) continue;
       if (isAssetOf.get(accountId)) assets += balance;
       else liabilities += balance;
     }

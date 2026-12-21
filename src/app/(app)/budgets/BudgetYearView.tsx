@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ChevronLeft, ChevronRight, CalendarDays } from "lucide-react";
 import { StatCard } from "@/components/ui-bits";
-import { formatUSD } from "@/lib/money";
+import { clampPercent, formatUSD } from "@/lib/money";
 import type { BudgetMonthSummaryDTO } from "@/lib/queries";
 
 export function BudgetYearView({
@@ -48,9 +48,9 @@ export function BudgetYearView({
       {/* Per-month table */}
       <div className="card overflow-hidden">
         <div className="border-b border-line px-4 py-3 font-semibold">Month by month</div>
-        <ul className="divide-y divide-line">
+        <ul className="split-rows xl:grid-cols-2 min-[112rem]:grid-cols-3">
           {months.map((m) => {
-            const pct = m.budget > 0 ? Math.min(100, (m.actual / m.budget) * 100) : 0;
+            const pct = m.budget > 0 ? clampPercent((m.actual / m.budget) * 100) : 0;
             const over = m.budget > 0 && m.actual > m.budget;
             return (
               <li key={m.monthISO}>

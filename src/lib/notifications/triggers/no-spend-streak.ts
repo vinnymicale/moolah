@@ -27,7 +27,7 @@ export const noSpendStreak: TriggerDef = {
     const windowStart = addUTCDays(today, -days);
     const recent = await prisma.transaction.findFirst({
       where: {
-        householdId: ctx.householdId, deletedAt: null, isTransfer: false, type: "EXPENSE",
+        householdId: ctx.householdId, deletedAt: null, isTransfer: false, type: "EXPENSE", amount: { gt: 0 },
         date: { gte: windowStart },
       },
       select: { id: true },

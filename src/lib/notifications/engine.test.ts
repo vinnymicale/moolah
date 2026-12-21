@@ -7,6 +7,9 @@ const evaluate = vi.fn();
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    householdMember: {
+      findUnique: vi.fn(async () => ({ householdId: "h1", role: "OWNER", capabilities: [], deniedCapabilities: [], user: { mustChangePassword: false } })),
+    },
     notificationRule: { findMany: vi.fn() },
     notification: { create: vi.fn(), update: vi.fn() },
   },
@@ -18,6 +21,7 @@ vi.mock("./triggers", () => ({
       id === "fake-trigger"
         ? {
             id: "fake-trigger",
+            group: "digest",
             modes: ["sweep"],
             severity: "info",
             paramsSchema: { parse: (v: unknown) => v ?? {} },

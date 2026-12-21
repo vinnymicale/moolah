@@ -8,6 +8,9 @@ import { run, UserError, type ActionResult } from "@/lib/action-result";
 import { isDemoMode } from "@/lib/demo-guard";
 import { isValidDiscordWebhookUrl } from "@/lib/notifications/discord";
 import { TRIGGER_BY_ID } from "@/lib/notifications/triggers";
+import { triggerAllowed } from "@/lib/notifications/access";
+
+const NO_ACCESS = "Your account can't see the data this alert is about.";
 
 export async function saveChannelAction(input: {
   id?: string;
@@ -61,11 +64,12 @@ export async function saveRuleAction(input: {
 }): Promise<ActionResult> {
   if (isDemoMode()) return { ok: true };
   return run(async () => {
-    const { userId } = await requireUser();
+    const { userId, can } = await requireHousehold();
     const name = input.name.trim();
     if (!name) throw new UserError("Rule name is required.");
     const def = TRIGGER_BY_ID.get(input.trigger);
     if (!def) throw new UserError("Unknown trigger.");
+    if (!triggerAllowed(def, can)) throw new UserError(NO_ACCESS);
 
     let rawParams: unknown;
     try {
@@ -130,9 +134,11 @@ export async function deleteRuleAction(id: string): Promise<ActionResult> {
 export async function testRuleAction(id: string): Promise<ActionResult> {
   if (isDemoMode()) return { ok: true };
   return run(async () => {
-    const { userId, householdId } = await requireHousehold();
+    const { userId, householdId, can } = await requireHousehold();
     const existing = await prisma.notificationRule.findFirst({ where: { id, userId } });
     if (!existing) throw new UserError("Rule not found.");
+    const def = TRIGGER_BY_ID.get(existing.trigger);
+    if (def && !triggerAllowed(def, can)) throw new UserError(NO_ACCESS);
     const { runRules } = await import("@/lib/notifications/engine");
     const summary = await runRules(userId, householdId, { mode: "sweep", ruleId: id, test: true });
     if (summary.failed > 0) {

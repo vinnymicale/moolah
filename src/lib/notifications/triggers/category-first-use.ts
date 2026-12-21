@@ -33,7 +33,7 @@ export const categoryFirstUse: TriggerDef = {
     const txns = await prisma.transaction.findMany({
       where: {
         id: { in: ctx.event.newTransactionIds },
-        householdId: ctx.householdId, deletedAt: null, isTransfer: false, type: "EXPENSE",
+        householdId: ctx.householdId, deletedAt: null, isTransfer: false, type: "EXPENSE", amount: { gt: 0 },
         ...(accountId ? { accountId } : {}),
       },
       select: { id: true, description: true, amount: true, categoryId: true, category: { select: { name: true } } },

@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Pencil, Trash2 } from "lucide-react";
+import { Pencil } from "lucide-react";
+import ConfirmDeleteButton from "@/components/ConfirmDeleteButton";
 import { CapBar, Dot } from "@/components/ui-bits";
 import { categoryLabel } from "@/lib/card-rewards/categories";
 import { findCatalogCard } from "@/lib/card-rewards/catalog";
@@ -36,7 +37,6 @@ export function CardRewardsPanel({ card, progress, today, canManage }: Props) {
   const unit = (rate: number) => formatRate(rate, profile.currency);
 
   const remove = async () => {
-    if (!confirm(`Remove the rewards setup for ${card.name}?`)) return;
     setBusy(true);
     setError(null);
     const r = await deleteRewardProfileAction(profile.id);
@@ -73,9 +73,12 @@ export function CardRewardsPanel({ card, progress, today, canManage }: Props) {
             <button type="button" className="btn-ghost" onClick={() => setEditing(true)} disabled={busy}>
               <Pencil size={14} aria-hidden /> Edit
             </button>
-            <button type="button" className="btn-ghost" onClick={remove} disabled={busy} aria-label={`Remove rewards for ${card.name}`}>
-              <Trash2 size={14} aria-hidden />
-            </button>
+            <ConfirmDeleteButton
+              onConfirm={() => void remove()}
+              label={`rewards for ${card.name}`}
+              title="Remove rewards setup"
+              disabled={busy}
+            />
           </div>
         )}
       </div>

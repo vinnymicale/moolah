@@ -32,8 +32,8 @@ function RewardsView({
   const withProfile = cards.filter((c): c is RewardCardDTO & { profile: RewardProfileDTO } => c.profile !== null);
 
   return (
-    <div className="mx-auto max-w-5xl">
-      <PageHeader title="Accounts & Net Worth" subtitle="Which card to swipe, category by category." />
+    <div className="page-shell">
+      <PageHeader title="Accounts" subtitle="Which card to swipe, category by category." />
       <AccountsTabs active="rewards" />
 
       {cards.length === 0 ? (
@@ -43,31 +43,33 @@ function RewardsView({
           cta={{ href: "/accounts", label: "Go to accounts" }}
         />
       ) : (
-        <>
+        <div className={withProfile.length > 0 ? "items-start gap-5 min-[112rem]:grid min-[112rem]:grid-cols-2" : ""}>
           {withProfile.length > 0 && (
             <BestCardTable profiles={toRankInputs(withProfile)} progress={progress} today={today} />
           )}
-          <h2 className="mb-3 font-display text-lg font-semibold">Your cards</h2>
-          <div className="space-y-4">
-            {cards.map((card) =>
-              card.profile ? (
-                <CardRewardsPanel
-                  key={card.accountId}
-                  card={card as RewardCardDTO & { profile: RewardProfileDTO }}
-                  progress={progress}
-                  today={today}
-                  canManage={canManage}
-                />
-              ) : canManage ? (
-                <SetupRewards key={card.accountId} card={card} />
-              ) : (
-                <section key={card.accountId} className="card p-4 text-sm text-muted">
-                  {card.name}: no rewards set up yet.
-                </section>
-              ),
-            )}
+          <div>
+            <h2 className="mb-3 font-display text-lg font-semibold">Your cards</h2>
+            <div className="grid items-start gap-4 xl:grid-cols-2 min-[112rem]:grid-cols-1">
+              {cards.map((card) =>
+                card.profile ? (
+                  <CardRewardsPanel
+                    key={card.accountId}
+                    card={card as RewardCardDTO & { profile: RewardProfileDTO }}
+                    progress={progress}
+                    today={today}
+                    canManage={canManage}
+                  />
+                ) : canManage ? (
+                  <SetupRewards key={card.accountId} card={card} />
+                ) : (
+                  <section key={card.accountId} className="card p-4 text-sm text-muted">
+                    {card.name}: no rewards set up yet.
+                  </section>
+                ),
+              )}
+            </div>
           </div>
-        </>
+        </div>
       )}
     </div>
   );

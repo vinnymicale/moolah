@@ -3,6 +3,7 @@ import { householdForRoute } from "@/lib/household";
 import { prisma } from "@/lib/prisma";
 import { getPlaidClient, PLAID_PRODUCTS, PLAID_COUNTRY_CODES } from "@/lib/plaid";
 import { decryptSecret } from "@/lib/crypto";
+import { describePlaidError } from "@/lib/plaid-errors";
 
 export async function POST(req: NextRequest) {
   const { ctx, response } = await householdForRoute("MANAGE_ACCOUNTS");
@@ -48,7 +49,8 @@ export async function POST(req: NextRequest) {
     const response = await plaidClient.linkTokenCreate(linkTokenParams);
     return NextResponse.json({ link_token: response.data.link_token });
   } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : "Plaid error";
-    return NextResponse.json({ error: msg }, { status: 500 });
+    console.error("Plaid link-token error:", e);
+    const { message } = describePlaidError(e, "Couldn't start the bank connection. Check your Plaid keys in Settings.");
+    return NextResponse.json({ error: message }, { status: 502 });
   }
 }

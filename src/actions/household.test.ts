@@ -29,7 +29,8 @@ vi.mock("@/lib/prisma", () => {
       delete: vi.fn(),
     },
     auditLog: { create: vi.fn() },
-    $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(client)),
+    $transaction: vi.fn(async (work: Promise<unknown>[] | ((tx: unknown) => Promise<unknown>)) =>
+      Array.isArray(work) ? Promise.all(work) : work(client)),
   };
   return { prisma: client };
 });
@@ -59,6 +60,7 @@ function ctx(over: { userId: string; role: "OWNER" | "ADMIN" }) {
   return {
     householdId: "h1",
     isAdmin: true,
+    mustChangePassword: false,
     can: () => true,
     ...over,
   } as Awaited<ReturnType<typeof requireAdmin>>;
@@ -117,10 +119,13 @@ describe("addMemberAction", () => {
     expect(result).toEqual({ ok: true });
     expect(hash).toHaveBeenCalledWith("temp-pass-12", 12);
     expect(user.create).toHaveBeenCalledWith({
-      data: { name: "Sam", email: "sam@moolah.local", passwordHash: "hashed", mustChangePassword: true },
-    });
-    expect(member.create).toHaveBeenCalledWith({
-      data: { householdId: "h1", userId: "u2", role: "MEMBER" },
+      data: {
+        name: "Sam",
+        email: "sam@moolah.local",
+        passwordHash: "hashed",
+        mustChangePassword: true,
+        membership: { create: { householdId: "h1", role: "MEMBER" } },
+      },
     });
   });
 

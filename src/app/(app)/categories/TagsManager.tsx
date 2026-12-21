@@ -29,22 +29,22 @@ export function TagsManager({ tags }: { tags: TagDTO[] }) {
   const [pending, start] = useTransition();
 
   return (
-    <div className="rounded-xl border border-line bg-surface p-4">
-      <div className="mb-2 flex items-center justify-between">
+    <div className="card overflow-hidden">
+      <div className="flex items-center justify-between border-b border-line px-4 py-3">
         <h2 className="text-sm font-semibold">Tags</h2>
         <button className="btn-primary inline-flex items-center gap-1 text-xs" onClick={() => setAdding(true)}>
           <Plus size={14} /> New tag
         </button>
       </div>
 
-      {error && <p className="mb-2 text-sm text-expense">{error}</p>}
+      {error && <p className="px-4 pt-3 text-sm text-expense">{error}</p>}
 
       {tags.length === 0 ? (
         <p className="py-6 text-center text-sm text-muted">
           No tags yet. Create one here or type a new tag on any transaction.
         </p>
       ) : (
-        <ul className="divide-y divide-line">
+        <ul className="split-rows lg:grid-cols-2 min-[112rem]:grid-cols-3">
           {tags.map((t) => (
             <TagRow
               key={t.id}
@@ -99,7 +99,7 @@ function TagRow({
   const confirmDelete = useConfirmAction(onDelete);
 
   return (
-    <li className="flex items-center gap-3 py-2.5">
+    <li className="flex items-center gap-3 px-4 py-2.5">
       <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: tag.color }} />
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium">{tag.name}</p>

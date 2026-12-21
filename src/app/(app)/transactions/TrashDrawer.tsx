@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { RotateCcw, Trash2 } from "lucide-react";
+import { Amount } from "@/components/Amount";
 import { Modal } from "@/components/Modal";
 import { useToast } from "@/components/Toast";
 import { useConfirmAction } from "@/lib/useConfirmAction";
@@ -11,7 +12,6 @@ import {
   permanentDeleteTransactionAction,
 } from "@/actions/transactions";
 import type { AccountDTO, CategoryDTO, DeletedTransactionDTO } from "@/lib/queries";
-import { formatUSD } from "@/lib/money";
 import { formatMonthDayYear } from "@/lib/dates";
 
 export function TrashDrawer({
@@ -125,10 +125,7 @@ function TrashRow({
         <p className="truncate text-sm font-medium">{row.description || "(no description)"}</p>
         <p className="truncate text-xs text-muted">{meta}</p>
       </div>
-      <span className={`shrink-0 text-sm money ${row.type === "INCOME" ? "text-income" : "text-expense"}`}>
-        {row.type === "INCOME" ? "+" : "−"}
-        {formatUSD(row.amount)}
-      </span>
+      <Amount type={row.type} amount={row.amount} className="shrink-0 text-sm" />
       <button
         onClick={onRestore}
         disabled={pending}

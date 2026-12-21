@@ -4,8 +4,8 @@
  * The unit suite mocks pg and asserts on SQL text, which means a renamed column
  * can't fail it - that's exactly how a broken export shipped once. This runs the
  * real exporter and importer over two throwaway databases built from the actual
- * migrations, then asserts every user, every role, and every capability override
- * survived the trip.
+ * migrations, then asserts that users, roles, capability overrides, rules, and
+ * dates survived the trip.
  *
  * Needs DATABASE_URL pointing at a Postgres the current role may CREATE DATABASE
  * on. Creates and drops its own databases; never touches the one in the URL.
@@ -13,6 +13,8 @@
  * Usage:  npx tsx scripts/verify-backup-roundtrip.ts
  */
 import "dotenv/config";
+// A server in UTC hides timezone bugs in the dump, so run as if it weren't.
+process.env.TZ = process.env.BACKUP_CHECK_TZ ?? "America/New_York";
 import { execFileSync } from "node:child_process";
 import { Client } from "pg";
 import { exportAllData, importAllData } from "../src/lib/backup";
@@ -68,6 +70,30 @@ VALUES
   ('hm_adm','hh_1','u_adm','ADMIN',  '{}', '{}'),
   ('hm_mem','hh_1','u_mem','MEMBER', '{MANAGE_RULES}', '{VIEW_RETIREMENT}'),
   ('hm_vwr','hh_1','u_vwr','VIEWER', '{}', '{VIEW_DEBT}');
+
+INSERT INTO "Category" (id, "householdId", name, kind, aliases)
+VALUES ('cat_1','hh_1','Groceries','EXPENSE','{Supermarket,"Food, other"}');
+
+INSERT INTO "Rule" (id, "householdId", priority, conditions, actions, "updatedAt")
+VALUES ('rule_1','hh_1',0,
+  '[{"type":"descriptionContains","value":"shop"}]',
+  '[{"type":"setCategory","categoryId":"cat_1"}]', '2026-01-15 12:30:00');
+
+INSERT INTO "Budget" (id, "householdId", "categoryId", month, "limit")
+VALUES ('bud_1','hh_1','cat_1','2026-07-01 00:00:00',400);
+
+INSERT INTO "Transaction" (id, "householdId", type, amount, date, description, "updatedAt")
+VALUES
+  ('txn_w','hh_1','EXPENSE',12.34,'2026-01-15 00:00:00','Winter shop', now()),
+  ('txn_s','hh_1','EXPENSE',56.78,'2026-07-15 00:00:00','Summer shop', now()),
+  ('txn_r','hh_1','EXPENSE',-20.00,'2026-07-16 00:00:00','Refund', now());
+
+INSERT INTO "FinancialAccount" (id, "householdId", name, type, "updatedAt")
+VALUES ('acc_1','hh_1','Checking','CHECKING', now());
+INSERT INTO "Reconciliation" (id, "householdId", "accountId", "startDate", "statementDate", "openingBalance", "closingBalance")
+VALUES ('rec_1','hh_1','acc_1','2026-07-01 00:00:00','2026-07-31 00:00:00',100,43.22);
+UPDATE "Transaction" SET "accountId" = 'acc_1', "reconciliationId" = 'rec_1' WHERE id = 'txn_s';
+INSERT INTO "SavedFilter" (id, "userId", name, filter) VALUES ('sf_1','u_mem','Rides','{"search":"uber","cats":["cat_1"]}');
 `;
 
 // What must come back byte-identical after the round-trip.
@@ -86,6 +112,20 @@ const CHECKS: { label: string; sql: string }[] = [
     sql: `SELECT "userId", role, capabilities, "deniedCapabilities"
           FROM "HouseholdMember" ORDER BY "userId"`,
   },
+  {
+    label: "rules",
+    sql: `SELECT id, conditions, actions, jsonb_typeof(conditions) AS shape, "updatedAt"::text FROM "Rule"`,
+  },
+  // Cast to text so the check compares what is stored, not what pg parses.
+  { label: "budgets", sql: `SELECT id, month::text, "limit" FROM "Budget"` },
+  { label: "transactions", sql: `SELECT id, amount, date::text, "reconciliationId" FROM "Transaction" ORDER BY id` },
+  { label: "categories", sql: `SELECT id, name, aliases FROM "Category"` },
+  {
+    label: "reconciliations",
+    sql: `SELECT id, "accountId", "startDate"::text, "statementDate"::text, "openingBalance", "closingBalance"
+          FROM "Reconciliation"`,
+  },
+  { label: "saved filters", sql: `SELECT id, "userId", name, filter FROM "SavedFilter"` },
 ];
 
 async function snapshot(db: string): Promise<Record<string, string>> {
@@ -158,7 +198,7 @@ async function main() {
   });
 
   if (failed) throw new Error("backup round-trip lost data");
-  console.log("\nBackup round-trip preserved every user, role, and override.");
+  console.log("\nBackup round-trip preserved everything checked.");
 }
 
 main().catch((e) => {

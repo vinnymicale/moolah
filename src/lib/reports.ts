@@ -195,6 +195,8 @@ export function aggregateReports({ todayISO, accounts, snapshots, categories, tx
         color: id === "uncategorized" ? "#94a3b8" : catById.get(id)?.color ?? "#94a3b8",
         value: round(value),
       }))
+      // A category refunded more than it cost has no slice to draw.
+      .filter((s) => s.value > 0)
       .sort((a, b) => b.value - a.value);
 
   const categorySpending = sliceFrom(catTotals);

@@ -18,7 +18,7 @@ export default async function DebtPage() {
   );
 
   return (
-    <div className="stagger mx-auto max-w-4xl">
+    <div className="stagger page-shell">
       <PageHeader title="Debt payoff" subtitle="Plan your route to zero with avalanche or snowball." />
       {debts.length === 0 ? (
         <EmptyState

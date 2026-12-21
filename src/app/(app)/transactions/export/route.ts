@@ -1,20 +1,21 @@
-// CSV export for the transactions list. Takes the same query params as the
-// /transactions page (range + filters) and streams every matching row, not
-// just the page the client happens to have loaded.
+// CSV export, used by the transactions list and by Settings. Takes the same query
+// params as the /transactions page (range + filters) and returns every matching
+// row, not just the page the client happens to have loaded.
 
 import type { NextRequest } from "next/server";
 import { requirePageCapability } from "@/lib/household";
 import { getAccounts, getCategories, getTransactionsBetween, type TransactionDTO } from "@/lib/queries";
+import { isRefund } from "@/lib/refunds";
 import { userTodayISO } from "@/lib/user-tz";
 import { resolveTransactionsRange } from "../resolve-range";
-import { csvField, filterTransactionDTOs, parseTransactionFilters } from "../transactions-utils";
+import { categoryLabel, csvField, filterTransactionDTOs, parseTransactionFilters } from "../transactions-utils";
 import { DEMO_ACCOUNTS, DEMO_CATEGORIES, DEMO_TRANSACTIONS } from "@/lib/demo-data";
 
 const DEMO_MODE = process.env.DEMO_MODE === "true";
 
 export async function GET(req: NextRequest) {
   const params = Object.fromEntries(req.nextUrl.searchParams) as Record<string, string>;
-  const householdId = DEMO_MODE ? "" : (await requirePageCapability("VIEW_TRANSACTIONS")).householdId;
+  const householdId = DEMO_MODE ? "" : (await requirePageCapability("EXPORT_DATA")).householdId;
   const todayISO = await userTodayISO();
   const { startISO, endISO, slug } = resolveTransactionsRange(params, todayISO);
   const filters = parseTransactionFilters(params);
@@ -36,10 +37,10 @@ export async function GET(req: NextRequest) {
   const header = ["Date", "Type", "Amount", "Description", "Category", "Account", "Cleared", "Note", "Tags"];
   const rows = transactions.map((t) => [
     t.date,
-    t.type,
-    String(t.amount),
+    isRefund(t) ? "REFUND" : t.type,
+    String(Math.abs(t.amount)),
     csvField(t.description),
-    csvField(t.categoryId ? catById.get(t.categoryId) ?? "" : ""),
+    csvField(categoryLabel(t, catById)),
     csvField(t.accountId ? acctById.get(t.accountId) ?? "" : ""),
     t.cleared ? "yes" : "no",
     csvField(t.note ?? ""),

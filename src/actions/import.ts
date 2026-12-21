@@ -10,10 +10,13 @@ import { toCents } from "@/lib/money";
 import { expandVersioned } from "@/lib/recurrence";
 import { versionsInclude } from "@/lib/recurring-versions";
 import { guessCategoryName, type ImportType } from "@/lib/csv-import";
-import { evaluateRules, type RuleAction, type RuleCondition, type RuleLike } from "@/lib/rules";
+import { evaluateRules, withLiveReferences, type RuleAction, type RuleCondition, type RuleLike } from "@/lib/rules";
 import { matchTransfers } from "@/lib/plaid-sync";
 import { run, UserError, type ActionResult } from "@/lib/action-result";
+import { ForbiddenError } from "@/lib/forbidden";
 import { isDemoMode } from "@/lib/demo-guard";
+import { categoriesByName } from "@/lib/category-names";
+import { isRefund } from "@/lib/refunds";
 import { TxnType } from "@/generated/prisma/enums";
 
 const parsedRowSchema = z.object({
@@ -69,7 +72,9 @@ export async function analyzeImportAction(
     });
     const existingCounts = new Map<string, number>();
     for (const t of existing) {
-      const k = key(t.type, isoDay(t.date), toCents(t.amount));
+      // The bank's file lists a refund as plain money in.
+      const type = isRefund(t) ? "INCOME" : t.type;
+      const k = key(type, isoDay(t.date), Math.abs(toCents(t.amount)));
       existingCounts.set(k, (existingCounts.get(k) ?? 0) + 1);
     }
 
@@ -89,20 +94,24 @@ export async function analyzeImportAction(
     // Category lookup by (name, kind).
     const categories = await prisma.category.findMany({
       where: { householdId },
-      select: { id: true, name: true, kind: true },
+      select: { id: true, name: true, kind: true, aliases: true },
     });
-    const catByName = new Map(categories.map((c) => [`${c.kind}|${c.name.toLowerCase()}`, c.id]));
+    const byKind = { INCOME: categoriesByName(categories, "INCOME"), EXPENSE: categoriesByName(categories, "EXPENSE") };
 
     // User-defined rules beat the built-in keyword guesser. The import account
     // isn't chosen until commit, so account-scoped conditions can't fire here.
     const ruleRows = await prisma.rule.findMany({ where: { householdId }, orderBy: { priority: "asc" } });
-    const rules: RuleLike[] = ruleRows.map((rl) => ({
-      id: rl.id,
-      priority: rl.priority,
-      enabled: rl.enabled,
-      conditions: rl.conditions as unknown as RuleCondition[],
-      actions: rl.actions as unknown as RuleAction[],
-    }));
+    const tags = await prisma.tag.findMany({ where: { householdId }, select: { id: true } });
+    const rules: RuleLike[] = withLiveReferences(
+      ruleRows.map((rl) => ({
+        id: rl.id,
+        priority: rl.priority,
+        enabled: rl.enabled,
+        conditions: rl.conditions as unknown as RuleCondition[],
+        actions: rl.actions as unknown as RuleAction[],
+      })),
+      { categoryIds: new Set(categories.map((c) => c.id)), tagIds: new Set(tags.map((t) => t.id)) },
+    );
 
     const analyzed: AnalyzedRow[] = rows.map((r) => {
       const cents = toCents(r.amount);
@@ -127,7 +136,7 @@ export async function analyzeImportAction(
       const guessedName = guessCategoryName(r.description, r.type);
       const suggestedCategoryId =
         effect.categoryId ??
-        (guessedName ? catByName.get(`${r.type}|${guessedName.toLowerCase()}`) ?? null : null);
+        (guessedName ? byKind[r.type].get(guessedName.toLowerCase())?.id ?? null : null);
       const suggestedDescription =
         effect.description && effect.description !== r.description ? effect.description : null;
       const suggestedTagIds = effect.addTagIds ?? [];
@@ -138,7 +147,9 @@ export async function analyzeImportAction(
     return { ok: true, rows: analyzed };
   } catch (e) {
     if (e instanceof z.ZodError) return { ok: false, error: e.issues[0]?.message ?? "Invalid rows." };
-    return { ok: false, error: e instanceof Error ? e.message : "Could not analyze the file." };
+    if (e instanceof ForbiddenError) return { ok: false, error: e.message };
+    console.error("Import analysis failed:", e);
+    return { ok: false, error: "Could not analyze the file." };
   }
 }
 
@@ -224,8 +235,8 @@ export async function commitImportAction(input: CommitImportInput): Promise<Acti
 
     // Fire event-mode notification rules with the imported ids. Non-fatal.
     try {
-      const { runRules } = await import("@/lib/notifications/engine");
-      await runRules(userId, householdId, {
+      const { runHouseholdRules } = await import("@/lib/notifications/engine");
+      await runHouseholdRules(householdId, {
         mode: "event",
         event: { kind: "csv-import", newTransactionIds: created.map((t) => t.id) },
       });

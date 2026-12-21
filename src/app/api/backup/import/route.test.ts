@@ -137,6 +137,6 @@ describe("POST /api/backup/import", () => {
     importMock.mockRejectedValue(new Error("boom"));
     const res = await POST(post(validBody));
     expect(res.status).toBe(500);
-    await expect(res.json()).resolves.toEqual({ error: "boom" });
+    await expect(res.json()).resolves.toEqual({ error: expect.stringMatching(/^Import failed/) });
   });
 });

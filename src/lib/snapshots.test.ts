@@ -112,14 +112,14 @@ describe("getNetWorthHistory", () => {
     expect(res).toEqual([{ date: "2026-06-14", assets: 1000, liabilities: 400, net: 600 }]);
   });
 
-  it("only queries snapshots for includeInNetWorth, non-archived accounts", async () => {
+  it("only queries snapshots for includeInNetWorth accounts", async () => {
     acctFind.mockResolvedValue([{ id: "a1", isAsset: true }] as never);
     snapFind.mockResolvedValue([] as never);
 
     await getNetWorthHistory("h1", 1, "2026-06-14");
 
     expect(acctFind.mock.calls[0][0]).toMatchObject({
-      where: { householdId: "h1", includeInNetWorth: true, archived: false },
+      where: { householdId: "h1", includeInNetWorth: true },
     });
   });
 });

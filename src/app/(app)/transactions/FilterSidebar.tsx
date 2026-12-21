@@ -62,8 +62,8 @@ export function FilterSidebar({
   const totalSelected = groups.reduce((sum, g) => sum + g.selected.size, 0);
 
   return (
-    <aside className="w-full shrink-0 md:w-56">
-      <div className="card md:sticky md:top-4">
+    <aside className="w-full shrink-0 lg:w-56 min-[112rem]:w-72">
+      <div className="card lg:sticky lg:top-4">
         <div className="flex items-center gap-2 border-b border-line px-3 py-2">
           <SlidersHorizontal size={14} className="shrink-0 text-muted" />
           <span className="flex-1 text-sm font-medium">Filters</span>
@@ -80,7 +80,7 @@ export function FilterSidebar({
           <button
             type="button"
             onClick={() => setOpenOnMobile((o) => !o)}
-            className="btn-ghost h-7 w-7 p-0! md:hidden"
+            className="btn-ghost h-7 w-7 p-0! lg:hidden"
             aria-expanded={openOnMobile}
             aria-label={openOnMobile ? "Hide filters" : "Show filters"}
           >
@@ -88,7 +88,7 @@ export function FilterSidebar({
           </button>
         </div>
 
-        <div className={`${openOnMobile ? "block" : "hidden"} max-h-[70vh] overflow-y-auto p-1 md:block md:max-h-[calc(100vh-8rem)]`}>
+        <div className={`${openOnMobile ? "block" : "hidden"} max-h-[70vh] overflow-y-auto p-1 lg:block lg:max-h-[calc(100vh-8rem)]`}>
           {dateRange && (
             <div className="border-b border-line px-2 pb-2 pt-1">
               <p className="pb-1.5 text-xs font-medium text-muted">Date range</p>

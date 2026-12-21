@@ -1,8 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { signIn } from "@/auth";
-import { prisma } from "@/lib/prisma";
 import { isLocalHost } from "@/lib/setup-config";
-import { ensureDefaultCategories, nameToEmail } from "@/lib/user-setup";
 
 export const dynamic = "force-dynamic";
 
@@ -19,17 +17,6 @@ export async function GET(req: NextRequest) {
   }
 
   const name = localUserName();
-  const email = nameToEmail(name);
-
-  let user = await prisma.user.findUnique({ where: { email }, select: { id: true } });
-  if (!user) {
-    user = await prisma.user.create({
-      data: { email, name },
-      select: { id: true },
-    });
-  }
-  await ensureDefaultCategories(user.id);
-
   // Only allow same-origin relative paths as the post-login redirect target, so
   // a crafted ?callbackUrl can't bounce the user to an external site. A value
   // like "//evil.com" or "/\evil.com" is treated as external and rejected.

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Trash2 } from "lucide-react";
-import type { SavedFilter } from "./transactions-utils";
+import type { SavedFilter } from "@/lib/saved-filters";
 
 /** Small popover to delete saved filters. */
 export function ManageFilters({ filters, onDelete }: { filters: SavedFilter[]; onDelete: (name: string) => void }) {

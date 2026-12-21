@@ -6,6 +6,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/auth", () => ({ signIn: vi.fn() }));
+vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: () => ({ allowed: true }) }));
 vi.mock("@/lib/session", () => ({ requireUser: vi.fn() }));
 
 const demoMode = { value: false };
@@ -44,7 +46,7 @@ describe("changePasswordAction", () => {
     expect(hash).toHaveBeenCalledWith("brandnewpass", 12);
     expect(user.update).toHaveBeenCalledWith({
       where: { id: "u1" },
-      data: { passwordHash: "new-hash", mustChangePassword: false },
+      data: { passwordHash: "new-hash", mustChangePassword: false, sessionVersion: { increment: 1 } },
     });
   });
 

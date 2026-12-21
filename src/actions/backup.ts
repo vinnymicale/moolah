@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { isDemoMode } from "@/lib/demo-guard";
 import { encryptSecret } from "@/lib/crypto";
 import { runScheduledBackupForUser, performBackup } from "@/lib/backup/run";
+import { backupErrorMessage } from "@/lib/backup/errors";
 import { LocalDestination } from "@/lib/backup/local";
 import { cronFor, isValidSchedule, type BackupSchedule } from "@/lib/backup/schedule";
 
@@ -27,6 +28,7 @@ async function requireAdmin() {
   const { userId } = await requireUser();
   const ctx = await getHouseholdContext(userId);
   if (!ctx) return { ok: false as const, error: "You don't belong to a household." };
+  if (ctx.mustChangePassword) return { ok: false as const, error: "Choose your own password first." };
   if (!ctx.isAdmin) return { ok: false as const, error: "Only a household admin can do that." };
   return { householdId: ctx.householdId };
 }
@@ -118,7 +120,8 @@ export async function runBackupNowAction() {
     return { ok: true as const, name: result.name, pruned: result.pruned.length };
   } catch (e) {
     revalidatePath("/settings");
-    return { ok: false as const, error: e instanceof Error ? e.message : "Backup failed." };
+    console.error("Backup failed:", e);
+    return { ok: false as const, error: backupErrorMessage(e) };
   }
 }
 
@@ -139,6 +142,7 @@ export async function runLocalBackupNowAction() {
     const result = await performBackup(new LocalDestination(), config?.keepCount ?? 7);
     return { ok: true as const, name: result.name, pruned: result.pruned.length };
   } catch (e) {
-    return { ok: false as const, error: e instanceof Error ? e.message : "Backup failed." };
+    console.error("Backup failed:", e);
+    return { ok: false as const, error: backupErrorMessage(e) };
   }
 }

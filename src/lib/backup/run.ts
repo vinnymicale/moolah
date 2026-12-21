@@ -6,6 +6,7 @@
 import { prisma } from "@/lib/prisma";
 import { exportAllData, backupStamp } from "./index";
 import { namesToPrune, type BackupDestination } from "./destination";
+import { BackupError, backupErrorMessage } from "./errors";
 import { destinationFor } from "./factory";
 
 export interface BackupRunResult {
@@ -51,7 +52,7 @@ export async function performBackup(
  */
 export async function runScheduledBackupForUser(householdId: string): Promise<BackupRunResult> {
   const config = await prisma.backupConfig.findUnique({ where: { householdId } });
-  if (!config) throw new Error("No backup configuration for this user.");
+  if (!config) throw new BackupError("Save your backup settings first.");
 
   await prisma.backupConfig.update({
     where: { householdId },
@@ -72,7 +73,7 @@ export async function runScheduledBackupForUser(householdId: string): Promise<Ba
     });
     return result;
   } catch (e) {
-    const message = e instanceof Error ? e.message : "Backup failed.";
+    const message = backupErrorMessage(e);
     await prisma.backupConfig.update({
       where: { householdId },
       data: { lastRunAt: new Date(), lastStatus: "error", lastError: message },

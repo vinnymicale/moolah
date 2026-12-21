@@ -9,6 +9,7 @@ import {
   addUTCMonths,
   addUTCYears,
   daysInMonth,
+  startOfUTCMonth,
   toUTCDay,
   withinRange,
 } from "./dates";
@@ -93,20 +94,20 @@ export function expandOccurrences(
     }
     case "MONTHLY": {
       const dom = rule.dayOfMonth ?? start.getUTCDate();
-      let cursor = start;
+      let cursor = startOfUTCMonth(start);
       for (let i = 0; i < MAX_OCCURRENCES && cursor.getTime() <= hardEnd.getTime(); i++) {
         const occ = onDayOfMonth(cursor, dom);
-        push(occ);
+        if (occ.getTime() >= start.getTime()) push(occ);
         cursor = addUTCMonths(cursor, interval);
       }
       break;
     }
     case "YEARLY": {
       const dom = rule.dayOfMonth ?? start.getUTCDate();
-      let cursor = start;
+      let cursor = startOfUTCMonth(start);
       for (let i = 0; i < MAX_OCCURRENCES && cursor.getTime() <= hardEnd.getTime(); i++) {
         const occ = onDayOfMonth(cursor, dom);
-        push(occ);
+        if (occ.getTime() >= start.getTime()) push(occ);
         cursor = addUTCYears(cursor, interval);
       }
       break;

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { toNumber, toCents, fromCents, sumMoney, addMoney, formatUSD, formatUSDWhole, formatSigned, moneyInput } from "./money";
+import { toNumber, toCents, fromCents, sumMoney, addMoney, formatUSD, formatUSDWhole, formatSigned, moneyInput, clampPercent } from "./money";
 
 describe("toNumber", () => {
   it("passes numbers through", () => {
@@ -99,4 +99,8 @@ describe("formatting", () => {
     expect(formatSigned(-50)).toBe("-$50.00");
     expect(formatSigned(0)).toBe("$0.00");
   });
+});
+
+it("keeps a progress bar between empty and full", () => {
+  expect([-20, 40, 130].map(clampPercent)).toEqual([0, 40, 100]);
 });

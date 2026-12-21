@@ -75,28 +75,30 @@ export function ProjectionChart({
   return (
     <div className="card mb-5 p-4">
       <h2 className="mb-3 text-sm font-semibold">Projected balance</h2>
-      {!mounted ? (
-        <ChartSkeleton height={320} />
-      ) : (
-        <ResponsiveContainer width="100%" height={320}>
-          <ComposedChart data={data} margin={{ left: 8, right: 8, top: 8 }}>
-            <CartesianGrid stroke={theme.grid} vertical={false} />
-            <XAxis dataKey="date" tick={{ fill: theme.axis, fontSize: 12 }} tickLine={false} axisLine={false}
-              tickFormatter={shortDate} minTickGap={40} />
-            <YAxis tick={{ fill: theme.axis, fontSize: 12 }} tickLine={false} axisLine={false} width={70}
-              tickFormatter={(v) => formatUSDWhole(v)} />
-            <Tooltip content={<ProjectionTooltip />} />
-            <Legend wrapperStyle={{ fontSize: 12 }} />
-            <ReferenceLine y={target} stroke={theme.axis} strokeDasharray="3 3"
-              label={{ value: "Target", position: "insideTopLeft", fill: theme.axis, fontSize: 11 }} />
-            <Line type="monotone" dataKey="balance" name="Projected" stroke={theme.brand}
-              strokeWidth={2.5} dot={false} activeDot={{ r: 5 }} isAnimationActive={!reducedMotion} />
-            <Line type="monotone" dataKey="coast" name="Coast FIRE" stroke={theme.brand}
-              strokeOpacity={COAST_OPACITY} strokeWidth={1.5} strokeDasharray="5 4" dot={false}
-              isAnimationActive={!reducedMotion} />
-          </ComposedChart>
-        </ResponsiveContainer>
-      )}
+      <div className="h-80 min-[112rem]:h-[28rem]">
+        {!mounted ? (
+          <ChartSkeleton height="100%" />
+        ) : (
+          <ResponsiveContainer width="100%" height="100%">
+            <ComposedChart data={data} margin={{ left: 8, right: 8, top: 8 }}>
+              <CartesianGrid stroke={theme.grid} vertical={false} />
+              <XAxis dataKey="date" tick={{ fill: theme.axis, fontSize: 12 }} tickLine={false} axisLine={false}
+                tickFormatter={shortDate} minTickGap={40} />
+              <YAxis tick={{ fill: theme.axis, fontSize: 12 }} tickLine={false} axisLine={false} width={70}
+                tickFormatter={(v) => formatUSDWhole(v)} />
+              <Tooltip content={<ProjectionTooltip />} />
+              <Legend wrapperStyle={{ fontSize: 12 }} />
+              <ReferenceLine y={target} stroke={theme.axis} strokeDasharray="3 3"
+                label={{ value: "Target", position: "insideTopLeft", fill: theme.axis, fontSize: 11 }} />
+              <Line type="monotone" dataKey="balance" name="Projected" stroke={theme.brand}
+                strokeWidth={2.5} dot={false} activeDot={{ r: 5 }} isAnimationActive={!reducedMotion} />
+              <Line type="monotone" dataKey="coast" name="Coast FIRE" stroke={theme.brand}
+                strokeOpacity={COAST_OPACITY} strokeWidth={1.5} strokeDasharray="5 4" dot={false}
+                isAnimationActive={!reducedMotion} />
+            </ComposedChart>
+          </ResponsiveContainer>
+        )}
+      </div>
     </div>
   );
 }

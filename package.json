@@ -31,6 +31,7 @@
     "db:restore": "tsx scripts/import-data.ts",
     "verify:backup": "tsx scripts/verify-backup-roundtrip.ts",
     "db:snapshot-backfill": "tsx scripts/backfill-snapshots.ts",
+    "test:db": "vitest run -c vitest.db.config.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {

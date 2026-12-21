@@ -29,7 +29,7 @@ export default async function BudgetsPage({
     const year = /^\d{4}$/.test(y ?? "") ? Number(y) : Number(todayISO.slice(0, 4));
     const months = await getBudgetYear(householdId, year);
     return (
-      <div className="mx-auto max-w-4xl">
+      <div className="page-shell">
         <BudgetYearView months={months} year={year} />
       </div>
     );
@@ -45,7 +45,7 @@ export default async function BudgetsPage({
     : await getBudgetMonth((await requirePageCapability("VIEW_BUDGETS")).householdId, monthISO);
 
   return (
-    <div className="mx-auto max-w-4xl">
+    <div className="page-shell">
       <BudgetsManager
         lines={lines}
         monthISO={monthISO}

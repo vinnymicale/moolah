@@ -6,6 +6,7 @@ import { FAILURE_BACKOFF_THRESHOLD, findDueItems, syncItems, sweepPlaid } from "
 vi.mock("@/lib/prisma", () => ({
   prisma: { plaidItem: { findMany: vi.fn(), update: vi.fn() } },
 }));
+vi.mock("@/lib/notifications/engine", () => ({ runHouseholdRules: vi.fn() }));
 vi.mock("@/lib/plaid-sync", () => ({ syncPlaidItem: vi.fn() }));
 
 const NOW = new Date("2026-09-02T12:00:00Z");
@@ -36,14 +37,14 @@ describe("findDueItems", () => {
     expect(whereOf(0)).toEqual({ householdId: "h1" });
   });
 
-  it("always includes never-synced items, and backs failing ones off further", async () => {
+  it("always includes never-tried items, and backs failing ones off further", async () => {
     await findDueItems({ now: NOW });
     const or = whereOf(0).OR as Record<string, { lt?: Date }>[];
 
-    expect(or[0]).toEqual({ lastSyncedAt: null });
+    expect(or[0]).toEqual({ lastAttemptAt: null });
 
-    const healthy = or[1].lastSyncedAt!.lt!;
-    const failing = or[2].lastSyncedAt!.lt!;
+    const healthy = or[1].lastAttemptAt!.lt!;
+    const failing = or[2].lastAttemptAt!.lt!;
     expect(or[1].failureCount).toEqual({ lt: FAILURE_BACKOFF_THRESHOLD });
     expect(or[2].failureCount).toEqual({ gte: FAILURE_BACKOFF_THRESHOLD });
     // A repeatedly-failing item must wait longer before it is retried.
@@ -80,7 +81,8 @@ describe("syncItems", () => {
     expect(totals).toMatchObject({ synced: 1, failed: 1 });
     expect(prisma.plaidItem.update).toHaveBeenCalledWith({
       where: { id: "i1" },
-      data: expect.objectContaining({ error: "boom", failureCount: { increment: 1 } }),
+      data: expect.objectContaining({ error: expect.any(String), failureCount: { increment: 1 } }),
+      select: { failureCount: true },
     });
   });
 

@@ -46,8 +46,9 @@ export function parseAmountFilter(minRaw?: string, maxRaw?: string): AmountFilte
   if (min !== null && max !== null && min > max) [min, max] = [max, min];
   return { min, max };
 }
-/** Amounts are stored non-negative, with direction carried by `type`. */
-export function amountMatches(amount: number, f: AmountFilter): boolean {
+/** Compares the amount shown, so a refund (stored negative) matches too. */
+export function amountMatches(stored: number, f: AmountFilter): boolean {
+  const amount = Math.abs(stored);
   if (f.min !== null && amount < f.min) return false;
   if (f.max !== null && amount > f.max) return false;
   return true;
@@ -91,13 +92,16 @@ export function filterTransactionDTOs(
   return list.filter((t) => {
     if (f.types.length > 0 && !f.types.includes(t.type)) return false;
     if (f.statuses.length === 1 && (f.statuses[0] === "CLEARED") !== t.cleared) return false;
-    if (f.categoryIds.length > 0 && !f.categoryIds.includes(t.categoryId ?? "__uncategorized__")) return false;
+    const categoryIds = t.splits.length > 0 ? t.splits.map((s) => s.categoryId) : [t.categoryId];
+    if (f.categoryIds.length > 0 && !categoryIds.some((id) => f.categoryIds.includes(id ?? "__uncategorized__"))) {
+      return false;
+    }
     if (f.accountIds.length > 0 && !f.accountIds.includes(t.accountId ?? "__none__")) return false;
     if (f.tagIds.length > 0 && !t.tags.some((x) => f.tagIds.includes(x.id))) return false;
     if (f.recurringIds.length > 0 && !f.recurringIds.includes(t.recurringRuleId ?? "__onetime__")) return false;
     if (f.amount && !amountMatches(t.amount, f.amount)) return false;
     if (q) {
-      const cat = t.categoryId ? categoryNameById.get(t.categoryId) ?? "" : "";
+      const cat = categoryIds.map((id) => (id ? categoryNameById.get(id) ?? "" : "")).join("\n");
       if (
         !t.description.toLowerCase().includes(q) &&
         !(t.note ?? "").toLowerCase().includes(q) &&
@@ -124,27 +128,26 @@ export function paginateTransactionDTOs(filtered: TransactionDTO[], page: number
   };
 }
 
-export interface SavedFilter {
-  name: string;
-  search: string;
-  types: TxnTypeOpt[];
-  statuses: StatusOpt[];
-  cats: string[];
-  accts: string[];
-  tags: string[];
-  /** Absent on filters saved before the recurring filter existed. */
-  recurring?: string[];
-}
-
 /** Split a comma-separated query value into a Set of non-empty tokens. */
 export function toSet(csv: string): Set<string> {
   return new Set(csv.split(",").map((s) => s.trim()).filter(Boolean));
 }
 
-/** Quote a CSV field if it contains a comma, quote, or newline. */
+/** How a transaction's category reads in an export: its parts, when split. */
+export function categoryLabel(t: Pick<TransactionDTO, "categoryId" | "splits">, names: Map<string, string>): string {
+  const name = (id: string | null) => (id ? names.get(id) ?? "" : "");
+  if (t.splits.length === 0) return name(t.categoryId);
+  return t.splits.map((s) => `${name(s.categoryId) || "Uncategorized"} ${Math.abs(s.amount).toFixed(2)}`).join("; ");
+}
+
+/**
+ * Quote a CSV field where needed. A leading =, +, -, @ or tab gets an apostrophe
+ * so a spreadsheet shows the text instead of running it as a formula.
+ */
 export function csvField(s: string): string {
-  if (/[",\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-  return s;
+  const v = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  if (/[",\r\n]/.test(v)) return `"${v.replace(/"/g, '""')}"`;
+  return v;
 }
 
 /** Last day-of-month (zero-padded) for an ISO month like "2026-06-01". */

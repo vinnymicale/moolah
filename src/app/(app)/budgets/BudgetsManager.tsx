@@ -7,7 +7,7 @@ import { Modal } from "@/components/Modal";
 import { SuggestBudgetModal } from "./SuggestBudgetModal";
 import { CategoryIcon } from "@/components/CategoryIcon";
 import { StatCard } from "@/components/ui-bits";
-import { formatUSD } from "@/lib/money";
+import { clampPercent, formatUSD } from "@/lib/money";
 import { useDemoStoreOrNull } from "@/components/DemoStore";
 import { setBudgetAction, setBudgetRolloverAction, copyBudgetsAction, clearMonthBudgetsAction } from "@/actions/budgets";
 import type { BudgetLineDTO } from "@/lib/queries";
@@ -126,42 +126,44 @@ export function BudgetsManager({
         />
       </div>
 
-      {/* Budgeted categories */}
-      <div className="card overflow-hidden">
-        <div className="border-b border-line px-4 py-3 font-semibold">This month&apos;s budgets</div>
-        {budgeted.length === 0 ? (
-          <div className="px-4 py-10 text-center">
-            <p className="text-sm text-muted">No budgets set for {monthTitle}.</p>
-            <div className="mt-3 flex items-center justify-center gap-2">
-              <button onClick={() => setSuggestOpen(true)} className="btn-ghost text-sm">
-                <Sparkles size={15} /> Suggest from recurring charges
-              </button>
-              <button onClick={copyPrev} disabled={copyPending} className="btn-ghost text-sm">
-                <Copy size={15} /> Copy from {prevMonthTitle}
-              </button>
+      <div className={unbudgeted.length > 0 ? "grid items-start gap-5 xl:grid-cols-2" : ""}>
+        {/* Budgeted categories */}
+        <div className="card overflow-hidden">
+          <div className="border-b border-line px-4 py-3 font-semibold">This month&apos;s budgets</div>
+          {budgeted.length === 0 ? (
+            <div className="px-4 py-10 text-center">
+              <p className="text-sm text-muted">No budgets set for {monthTitle}.</p>
+              <div className="mt-3 flex items-center justify-center gap-2">
+                <button onClick={() => setSuggestOpen(true)} className="btn-ghost text-sm">
+                  <Sparkles size={15} /> Suggest from recurring charges
+                </button>
+                <button onClick={copyPrev} disabled={copyPending} className="btn-ghost text-sm">
+                  <Copy size={15} /> Copy from {prevMonthTitle}
+                </button>
+              </div>
+              <p className="mt-2 text-xs text-muted">…or set a limit on any category below.</p>
             </div>
-            <p className="mt-2 text-xs text-muted">…or set a limit on any category below.</p>
+          ) : (
+            <ul className="divide-y divide-line">
+              {budgeted.map((l) => (
+                <BudgetRow key={l.categoryId} line={l} monthISO={monthISO} />
+              ))}
+            </ul>
+          )}
+        </div>
+
+        {/* Unbudgeted categories */}
+        {unbudgeted.length > 0 && (
+          <div className="card overflow-hidden">
+            <div className="border-b border-line px-4 py-3 font-semibold text-muted">Set a budget</div>
+            <ul className="divide-y divide-line">
+              {unbudgeted.map((l) => (
+                <BudgetRow key={l.categoryId} line={l} monthISO={monthISO} />
+              ))}
+            </ul>
           </div>
-        ) : (
-          <ul className="divide-y divide-line">
-            {budgeted.map((l) => (
-              <BudgetRow key={l.categoryId} line={l} monthISO={monthISO} />
-            ))}
-          </ul>
         )}
       </div>
-
-      {/* Unbudgeted categories */}
-      {unbudgeted.length > 0 && (
-        <div className="card mt-5 overflow-hidden">
-          <div className="border-b border-line px-4 py-3 font-semibold text-muted">Set a budget</div>
-          <ul className="divide-y divide-line">
-            {unbudgeted.map((l) => (
-              <BudgetRow key={l.categoryId} line={l} monthISO={monthISO} />
-            ))}
-          </ul>
-        </div>
-      )}
 
       <SuggestBudgetModal open={suggestOpen} onClose={() => setSuggestOpen(false)} monthISO={monthISO} monthTitle={monthTitle} />
 
@@ -205,7 +207,7 @@ function BudgetRow({ line, monthISO }: { line: BudgetLineDTO; monthISO: string }
 
   const hasBudget = line.limit > 0;
   const effective = line.effectiveLimit;
-  const pct = hasBudget ? (effective > 0 ? Math.min(100, (line.actual / effective) * 100) : 100) : 0;
+  const pct = hasBudget ? (effective > 0 ? clampPercent((line.actual / effective) * 100) : 100) : 0;
   const over = hasBudget && line.actual > effective;
   const near = hasBudget && !over && pct >= 80;
   const remaining = effective - line.actual;

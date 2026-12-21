@@ -72,6 +72,11 @@ export function endOfUTCMonth(d: Date): Date {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0));
 }
 
+/** Monday of the week containing `d`. */
+export function startOfUTCWeek(d: Date): Date {
+  return addUTCDays(d, -((d.getUTCDay() + 6) % 7));
+}
+
 export function sameUTCDay(a: Date, b: Date): boolean {
   return a.getUTCFullYear() === b.getUTCFullYear() &&
     a.getUTCMonth() === b.getUTCMonth() &&

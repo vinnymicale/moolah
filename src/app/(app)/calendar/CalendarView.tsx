@@ -12,6 +12,7 @@ import type { CalendarEvent, CalendarMonth, CcDueEvent } from "@/lib/calendar";
 import { WEEKDAYS, eventToTxn, isStatementPayment, computeFilteredTotals } from "./calendar-utils";
 import { AccountFilter } from "./AccountFilter";
 import { DayCell } from "./DayCell";
+import { useDaySlots } from "./useDaySlots";
 import { DayEventsModal } from "./DayEventsModal";
 import { OccurrenceModal } from "./OccurrenceModal";
 import { CcDueModal } from "./CcDueModal";
@@ -48,6 +49,7 @@ export function CalendarView({
   );
   const [showIncome, setShowIncome] = useState(true);
   const [showExpense, setShowExpense] = useState(true);
+  const daySlots = useDaySlots();
 
   const catById = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
   const monthNum = monthISO.slice(0, 7);
@@ -111,7 +113,7 @@ export function CalendarView({
       </div>
 
       {/* Summary */}
-      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
+      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <StatCard
           size="sm"
           label="Income"
@@ -226,6 +228,7 @@ export function CalendarView({
                 projBalance={hasCash ? proj?.balance : undefined}
                 inMonth={inMonth}
                 isToday={isToday}
+                slots={daySlots}
                 lastCol={i % 7 === 6}
                 lastRow={i >= 35}
                 colorFor={colorFor}

@@ -24,7 +24,9 @@ export function Amount({
   className?: string;
 }) {
   const transferTone = isTransfer && !asExpense;
-  const tone = transferTone ? "text-muted" : type === "INCOME" ? "text-income" : "text-expense";
-  const sign = transferTone ? "" : type === "INCOME" ? "+" : "-";
-  return <span className={`money ${tone} ${className}`}>{sign}{format(amount)}</span>;
+  // A refund is a negative expense: money in.
+  const moneyIn = type === "INCOME" || amount < 0;
+  const tone = transferTone ? "text-muted" : moneyIn ? "text-income" : "text-expense";
+  const sign = transferTone ? "" : moneyIn ? "+" : "-";
+  return <span className={`money ${tone} ${className}`}>{sign}{format(Math.abs(amount))}</span>;
 }

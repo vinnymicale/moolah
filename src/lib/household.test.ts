@@ -15,7 +15,9 @@ vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
 const findUnique = vi.mocked(prisma.householdMember.findUnique);
 
 function member(role: string, capabilities: string[] = [], deniedCapabilities: string[] = []) {
-  return { householdId: "h1", role, capabilities, deniedCapabilities } as never;
+  return {
+    householdId: "h1", role, capabilities, deniedCapabilities, user: { mustChangePassword: false },
+  } as never;
 }
 
 beforeEach(() => vi.clearAllMocks());

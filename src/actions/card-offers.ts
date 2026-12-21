@@ -73,6 +73,17 @@ export async function importCardOffersAction(json: string): Promise<ActionResult
       select: { id: true, name: true },
     });
 
+    // A card picked for a label, by hand or by an earlier import, sticks.
+    const assigned = new Map(
+      (
+        await prisma.cardOffer.findMany({
+          where: { householdId, financialAccountId: { not: null } },
+          select: { cardLabel: true, financialAccountId: true },
+          distinct: ["cardLabel"],
+        })
+      ).map((o) => [o.cardLabel, o.financialAccountId]),
+    );
+
     const today = startOfToday();
     const unmatchedCards = new Set<string>();
     const seen = new Set<string>();
@@ -84,7 +95,7 @@ export async function importCardOffersAction(json: string): Promise<ActionResult
       const merchantKey = normalizeMerchant(offer.merchant);
       if (!merchantKey) continue;
 
-      const financialAccountId = resolveAccount(cardLabel, accounts);
+      const financialAccountId = assigned.get(cardLabel) ?? resolveAccount(cardLabel, accounts);
       if (!financialAccountId) unmatchedCards.add(cardLabel);
 
       const value = offer.value.trim();

@@ -207,7 +207,10 @@ describe("deleteRecurringAction", () => {
 
   it("deletes the occurrences when asked", async () => {
     await deleteRecurringAction("r1", true);
-    expect(txn.deleteMany).toHaveBeenCalledWith({ where: { householdId: "h1", recurringRuleId: "r1" } });
+    expect(txn.updateMany).toHaveBeenCalledWith({
+      where: { householdId: "h1", recurringRuleId: "r1", deletedAt: null },
+      data: { deletedAt: expect.any(Date) },
+    });
     expect(rule.delete).toHaveBeenCalled();
   });
 
@@ -285,7 +288,7 @@ describe("linkTransactionToRuleAction", () => {
       where: { id: "t1" },
       data: { recurringRuleId: "r1" },
     });
-    expect(txn.updateMany).not.toHaveBeenCalled();
+    expect(txn.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({ data: { recurringRuleId: expect.anything() } }));
   });
 
   it("unlinks when the rule id is null", async () => {
@@ -300,7 +303,7 @@ describe("linkTransactionToRuleAction", () => {
 
   it("ignores alsoMatching when unlinking", async () => {
     await linkTransactionToRuleAction("t1", null, true);
-    expect(txn.updateMany).not.toHaveBeenCalled();
+    expect(txn.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({ data: { recurringRuleId: expect.anything() } }));
   });
 
   it("sweeps other unlinked transactions when alsoMatching is set", async () => {
@@ -334,7 +337,7 @@ describe("linkTransactionToRuleAction", () => {
 
     expect(result).toEqual({ ok: true });
     expect(txn.update).toHaveBeenCalledWith({ where: { id: "t1" }, data: { recurringRuleId: "r1" } });
-    expect(txn.updateMany).not.toHaveBeenCalled();
+    expect(txn.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({ data: { recurringRuleId: expect.anything() } }));
   });
 
   it("errors when the transaction does not belong to the user", async () => {

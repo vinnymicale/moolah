@@ -4,11 +4,13 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCapability } from "@/lib/household";
+import { assertOwned } from "@/lib/ownership";
 import { parseISODay } from "@/lib/dates";
 import { run, UserError, type ActionResult } from "@/lib/action-result";
 import { isDemoMode } from "@/lib/demo-guard";
 import { normalizeDescription } from "@/lib/recurring-suggestions";
 import { flattenAsOf, seriesStart, versionsInclude } from "@/lib/recurring-versions";
+import { markEdited } from "@/lib/edited-fields";
 import { currentVersion } from "@/lib/recurrence";
 import { TxnType, Frequency } from "@/generated/prisma/enums";
 
@@ -60,6 +62,7 @@ export async function createRecurringAction(input: RecurringInput): Promise<Acti
   return run(async () => {
     const { householdId } = await requireCapability("MANAGE_RECURRING");
     const data = ruleSchema.parse(input);
+    await assertOwned(householdId, data);
     const version = toVersionData(data);
     await prisma.recurringRule.create({
       data: {
@@ -87,6 +90,7 @@ export async function updateRecurringAction(
     if (!existing) throw new UserError("Recurring rule not found");
 
     const data = ruleSchema.parse(input);
+    await assertOwned(householdId, data);
     const version = toVersionData(data);
 
     if (edit.mode === "forward") {
@@ -158,10 +162,18 @@ export async function deleteRecurringAction(id: string, deleteOccurrences = fals
     const { householdId } = await requireCapability("MANAGE_RECURRING");
     const existing = await prisma.recurringRule.findFirst({ where: { id, householdId } });
     if (!existing) throw new UserError("Recurring rule not found");
-    if (deleteOccurrences) {
-      await prisma.transaction.deleteMany({ where: { householdId, recurringRuleId: id } });
-    }
-    await prisma.recurringRule.delete({ where: { id } });
+    await prisma.$transaction([
+      // To the trash, not gone: these can be real bank charges.
+      ...(deleteOccurrences
+        ? [
+            prisma.transaction.updateMany({
+              where: { householdId, recurringRuleId: id, deletedAt: null },
+              data: { deletedAt: new Date() },
+            }),
+          ]
+        : []),
+      prisma.recurringRule.delete({ where: { id } }),
+    ]);
     revalidateAll();
   });
 }
@@ -269,10 +281,10 @@ export async function linkTransactionToRuleAction(
       if (!rule) throw new UserError("Recurring rule not found");
     }
 
-    await prisma.transaction.update({
-      where: { id: transactionId },
-      data: { recurringRuleId: ruleId },
-    });
+    await prisma.$transaction([
+      prisma.transaction.update({ where: { id: transactionId }, data: { recurringRuleId: ruleId } }),
+      ...markEdited(householdId, [transactionId], "recurringRuleId"),
+    ]);
 
     if (ruleId && alsoMatching) {
       await linkMatchingTransactions(

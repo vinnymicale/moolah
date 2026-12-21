@@ -2,6 +2,7 @@
 // credentials blob on the way. Keeping this in one place means runScheduledBackup
 // stays destination-agnostic and new providers slot in here.
 
+import { BackupError } from "./errors";
 import { decryptSecret } from "@/lib/crypto";
 import type { BackupDestination } from "./destination";
 import { LocalDestination } from "./local";
@@ -35,17 +36,17 @@ export function destinationFor(config: BackupConfigLike): BackupDestination {
     case "gdrive": {
       const creds = parseCredentials(config);
       if (!isGDriveCredentials(creds)) {
-        throw new Error(
+        throw new BackupError(
           "Google Drive isn't connected. Add your OAuth client id/secret, a refresh token, and a folder id in Settings.",
         );
       }
       return new GDriveDestination(creds);
     }
     case "dropbox":
-      throw new Error(
+      throw new BackupError(
         `The "${config.destination}" backup destination isn't available yet. Use "local" for now.`,
       );
     default:
-      throw new Error(`Unknown backup destination "${config.destination}".`);
+      throw new BackupError(`Unknown backup destination "${config.destination}".`);
   }
 }
