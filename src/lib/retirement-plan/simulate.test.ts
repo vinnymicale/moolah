@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { federalIncomeTax } from "@/lib/tax-brackets";
 import { input, item, person } from "./fixtures";
 import { isAtHome, lastYear, retirementYears, simulateBands, simulateOdds, yearlyCashFlows } from "./simulate";
-import type { SimInput } from "./types";
+import type { SimInput, SimItem } from "./types";
 
 const p50 = (i: SimInput, shift = 0) => simulateBands(i, shift).map((b) => Math.round(b.p50));
 
@@ -165,6 +165,24 @@ describe("simulate", () => {
     const i = input({ people: [alone] });
     expect(isAtHome(i, alone)).toBe(false);
     expect(retirementYears(i, 0).get("a")).toBe(2022);
+  });
+
+  it("starts a retirement item for an at-home partner whose planned year has passed", () => {
+    const home = person({ id: "b", birthYear: 1962, salary: 0, ownContributions: [] });
+    const flows = (p: typeof home, start?: SimItem["start"]) => {
+      const pension = item({ kind: "income", annualAmount: 30_000, personId: "b", start });
+      return yearlyCashFlows(input({ people: [person(), p], items: start ? [pension] : [] }), 0);
+    };
+    expect(flows(home, { type: "retirement" })).toEqual(flows(home, { type: "year", year: 2024 }));
+    expect(flows(home, { type: "retirement" })).not.toEqual(flows(home));
+    const younger = { ...home, birthYear: 1970 };
+    expect(flows(younger, { type: "retirement" })).toEqual(flows(younger));
+  });
+
+  it("never lets negative extra savings eat employer money", () => {
+    const saver = person({ retireAge: 65, employerContributions: [5_000] });
+    const i = input({ people: [saver], extraMonthlySavings: -1_250 });
+    expect(yearlyCashFlows(i, 0)[0]).toBe(5_000);
   });
 
   it.each([30_000, 40_000, 70_000, 12_340])("succeeds when %i of spending is funded to the dollar", (spending) => {

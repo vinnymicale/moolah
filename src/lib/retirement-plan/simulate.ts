@@ -46,7 +46,12 @@ function itemAmount(input: SimInput, item: SimItem, retireYears: Map<string, num
 
   let start: number | undefined;
   if (item.start.type === "year") start = item.start.year;
-  else if (person) start = item.start.type === "age" ? person.birthYear + item.start.age : retireYears.get(person.id);
+  else if (person && item.start.type === "age") start = person.birthYear + item.start.age;
+  else if (person) {
+    // Someone at home has no retirement year, but one already behind them still dates their pension.
+    const planned = person.birthYear + person.retireAge;
+    start = retireYears.get(person.id) ?? (planned <= input.startYear ? planned : undefined);
+  }
   if (start === undefined || year < start) return 0;
 
   if (item.end.type === "year" && year > item.end.year) return 0;
@@ -82,7 +87,9 @@ function cashFlow(input: SimInput, retireYears: Map<string, number>, year: numbe
       saved += (input.jointContributions[index] ?? 0) + input.extraMonthlySavings * 12 * fraction;
     }
   }
-  const contributions = Math.max(0, saved + employer);
+  // Dipping into savings can cancel the household's own money, never the employer's.
+  saved = Math.max(0, saved);
+  const contributions = saved + employer;
 
   let itemIncome = 0;
   let itemCosts = 0;
@@ -106,7 +113,7 @@ function cashFlow(input: SimInput, retireYears: Map<string, number>, year: numbe
   const need =
     (input.annualSpending + healthcare) * fraction +
     itemCosts -
-    takeHomePay(input, earners, index, fraction, Math.max(0, saved)) -
+    takeHomePay(input, earners, index, fraction, saved) -
     annualSocialSecurity(input, retireYears, year) * fraction -
     itemIncome;
 
