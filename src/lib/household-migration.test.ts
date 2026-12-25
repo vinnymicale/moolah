@@ -63,6 +63,10 @@ describe("household backfill", () => {
       "CardCapProgress",
       "CardOffer",
       "Reconciliation",
+      "RetirementPerson",
+      "RetirementAccountSettings",
+      "RetirementItem",
+      "RetirementScenario",
     ]);
     const missing = householdScopedModels()
       .filter((m) => !exempt.has(m))

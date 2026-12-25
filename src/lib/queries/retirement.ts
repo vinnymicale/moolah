@@ -334,7 +334,7 @@ export async function getRetirementPageData(
   const hasAccounts = accounts.length > 0;
   const hasPlan = planRow !== null && planRow.completedAt !== null;
 
-  if (!hasPlan || planRow === null) {
+  if (!hasPlan || planRow === null || planRow.birthYear === null) {
     return {
       hasPlan: false,
       hasAccounts,

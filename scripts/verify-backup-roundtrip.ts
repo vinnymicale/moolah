@@ -94,6 +94,23 @@ INSERT INTO "Reconciliation" (id, "householdId", "accountId", "startDate", "stat
 VALUES ('rec_1','hh_1','acc_1','2026-07-01 00:00:00','2026-07-31 00:00:00',100,43.22);
 UPDATE "Transaction" SET "accountId" = 'acc_1', "reconciliationId" = 'rec_1' WHERE id = 'txn_s';
 INSERT INTO "SavedFilter" (id, "userId", name, filter) VALUES ('sf_1','u_mem','Rides','{"search":"uber","cats":["cat_1"]}');
+
+INSERT INTO "RetirementPlan" (id, "householdId", "birthYear", "annualSpending", "ssCutPercent", "partnerCoverage",
+  "completedAt", "convertedAt", "updatedAt")
+VALUES ('rp_1','hh_1',NULL,61500.50,22,false,'2026-07-01 08:00:00','2026-07-02 09:30:00', now());
+INSERT INTO "RetirementPerson" (id, "householdId", "userId", name, "birthYear", "retireAge", salary, "ssMonthlyAtFra",
+  "ssStopWorkAge", "ssStopWorkMonthly", "updatedAt")
+VALUES
+  ('per_1','hh_1','u_own','Owner',1990,62,100000,2100.25,55,1650.75, now()),
+  ('per_2','hh_1',NULL,'Partner',1988,65,0,0,NULL,NULL, now());
+INSERT INTO "RetirementAccountSettings" (id, "householdId", "financialAccountId", "personId", included, kind,
+  "isRoth", governmental, "rothContributions", "updatedAt")
+VALUES ('ras_1','hh_1','acc_1','per_1',true,'K457B',true,false,1234.56, now());
+INSERT INTO "RetirementItem" (id, "householdId", "personId", name, kind, "annualAmount", start, "end",
+  "inflationLinked", "affectsSavings", "updatedAt")
+VALUES ('ri_1','hh_1','per_2','Pension','income',12000,'{"type":"age","age":65}','{"type":"never"}',false,true, now());
+INSERT INTO "RetirementScenario" (id, "householdId", name, overrides, "createdById", "updatedAt")
+VALUES ('rs_1','hh_1','Retire early','{"people":{"per_1":{"retireAge":58}},"annualSpending":50000}','u_mem', now());
 `;
 
 // What must come back byte-identical after the round-trip.
@@ -126,6 +143,30 @@ const CHECKS: { label: string; sql: string }[] = [
           FROM "Reconciliation"`,
   },
   { label: "saved filters", sql: `SELECT id, "userId", name, filter FROM "SavedFilter"` },
+  {
+    label: "retirement plan",
+    sql: `SELECT id, "birthYear", "annualSpending", "ssCutPercent", "partnerCoverage", "completedAt"::text,
+          "convertedAt"::text, "reviewedAt"::text FROM "RetirementPlan"`,
+  },
+  {
+    label: "retirement people",
+    sql: `SELECT id, "userId", name, "birthYear", "retireAge", salary, "ssMonthlyAtFra", "ssStopWorkAge",
+          "ssStopWorkMonthly", "claimAge", "healthcarePre65" FROM "RetirementPerson" ORDER BY id`,
+  },
+  {
+    label: "retirement accounts",
+    sql: `SELECT id, "financialAccountId", "personId", included, kind, "isRoth", governmental, "rothContributions"
+          FROM "RetirementAccountSettings"`,
+  },
+  {
+    label: "retirement items",
+    sql: `SELECT id, "personId", name, kind, "annualAmount", start, "end", "inflationLinked", "affectsSavings"
+          FROM "RetirementItem"`,
+  },
+  {
+    label: "retirement scenarios",
+    sql: `SELECT id, name, overrides, "createdById" FROM "RetirementScenario"`,
+  },
 ];
 
 async function snapshot(db: string): Promise<Record<string, string>> {

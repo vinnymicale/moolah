@@ -52,6 +52,9 @@ model User {
   createdBudgets      Budget[]        @relation("CreatedBy")
   createdGoals        SavingsGoal[]   @relation("CreatedBy")
   createdRecurring    RecurringRule[] @relation("CreatedBy")
+
+  retirementPerson           RetirementPerson?
+  createdRetirementScenarios RetirementScenario[]
 }
 
 // ---------------------------------------------------------------------------
@@ -112,6 +115,10 @@ model Household {
   contributionSchedules ContributionSchedule[]
   ytdContributions      YtdContribution[]
   employerMatches       EmployerMatch[]
+  retirementPeople      RetirementPerson[]
+  retirementAccounts    RetirementAccountSettings[]
+  retirementItems       RetirementItem[]
+  retirementScenarios   RetirementScenario[]
   cardRewardProfiles    CardRewardProfile[]
   reconciliations       Reconciliation[]
   cardCapProgress       CardCapProgress[]
@@ -283,6 +290,7 @@ model FinancialAccount {
   contributions         Contribution[]
   contributionSchedules ContributionSchedule[]
   employerMatch         EmployerMatch?
+  retirementSettings    RetirementAccountSettings?
   ytdContributions      YtdContribution[]
   cardRewardProfile     CardRewardProfile?
   cardOffers            CardOffer[]
@@ -868,15 +876,19 @@ enum ContributionBasis {
   PERCENT_OF_SALARY
 }
 
-// Per-user retirement assumptions, captured by the setup wizard and editable
+// Household-wide retirement assumptions, captured by the setup wizard and editable
 // afterwards. completedAt distinguishes "wizard never run" (null) from "run and
 // saved", which is what gates the wizard on /retirement.
+//
+// Birth year, target age, salary, Social Security, replacement ratio and
+// withdrawal rate predate RetirementPerson. They are only read to convert an old
+// plan, but must stay: a restore rejects a backup that names a missing column.
 model RetirementPlan {
   id          String    @id @default(cuid())
   householdId String    @unique
   household   Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
 
-  birthYear                     Int
+  birthYear                     Int?
   targetRetirementAge           Int          @default(65)
   // Percentages are stored human-readable: 7.0 means 7%.
   expectedReturn                Decimal      @default(7.0) @db.Decimal(6, 3)
@@ -890,9 +902,144 @@ model RetirementPlan {
   // Drives the marginal-bracket estimate behind the traditional-vs-Roth advice.
   filingStatus                  FilingStatus @default(SINGLE)
 
+  // Today's dollars. Null until converted or set up.
+  annualSpending      Decimal? @db.Decimal(14, 2)
+  taxAllowancePercent Decimal  @default(10) @db.Decimal(6, 3)
+  // Points a year above inflation.
+  healthcareGrowth    Decimal  @default(1.5) @db.Decimal(6, 3)
+  ssCutPercent        Decimal  @default(0) @db.Decimal(6, 3)
+  ssCutStartYear      Int      @default(2033)
+  volatility          Decimal  @default(12) @db.Decimal(6, 3)
+  planToAge           Int      @default(95)
+  partnerCoverage     Boolean  @default(true)
+
   completedAt DateTime?
+  // Set once people exist, so an old plan is converted only once.
+  convertedAt DateTime?
+  // Set once someone confirms the converted values.
+  reviewedAt  DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
+}
+
+// Mirrors AccountKind in src/lib/retirement-plan/account-kinds.ts.
+enum RetirementAccountKind {
+  K401
+  K403B
+  K457B
+  TSP
+  K401A
+  SEP_IRA
+  SIMPLE_IRA
+  TRADITIONAL_IRA
+  ROTH_IRA
+  HSA
+  BROKERAGE
+  CASH
+  OTHER
+}
+
+// Someone the retirement plan covers. userId is only a label: it grants nothing,
+// and removing the login keeps the person.
+model RetirementPerson {
+  id          String    @id @default(cuid())
+  householdId String
+  household   Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  userId      String?   @unique
+  user        User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  name             String
+  birthYear        Int
+  retireAge        Int     @default(65)
+  salary           Decimal @default(0) @db.Decimal(14, 2)
+  salaryGrowthRate Decimal @default(0) @db.Decimal(6, 3)
+
+  ssMonthlyAtFra    Decimal  @default(0) @db.Decimal(14, 2)
+  // Both null, or both set.
+  ssStopWorkAge     Int?
+  ssStopWorkMonthly Decimal? @db.Decimal(14, 2)
+  claimAge          Int      @default(67)
+
+  // Per year.
+  healthcarePre65  Decimal @default(18000) @db.Decimal(14, 2)
+  healthcareFrom65 Decimal @default(7500) @db.Decimal(14, 2)
+  hsaFamily        Boolean @default(false)
+
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  accounts RetirementAccountSettings[]
+  items    RetirementItem[]
+
+  @@index([householdId])
+}
+
+// How an account counts in the plan. An account without a row uses defaultKind
+// and defaultIncluded, and has no owner.
+model RetirementAccountSettings {
+  id                 String            @id @default(cuid())
+  householdId        String
+  household          Household         @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  financialAccountId String            @unique
+  financialAccount   FinancialAccount  @relation(fields: [financialAccountId], references: [id], onDelete: Cascade)
+  // Null means joint.
+  personId           String?
+  person             RetirementPerson? @relation(fields: [personId], references: [id], onDelete: SetNull)
+
+  included          Boolean
+  kind              RetirementAccountKind
+  // Workplace plans only.
+  isRoth            Boolean               @default(false)
+  // 457(b) only.
+  governmental      Boolean               @default(true)
+  // Roth IRA only.
+  rothContributions Decimal               @default(0) @db.Decimal(14, 2)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([householdId])
+  @@index([personId])
+}
+
+// One dated income or cost, such as a pension or a mortgage.
+model RetirementItem {
+  id          String            @id @default(cuid())
+  householdId String
+  household   Household         @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  personId    String?
+  person      RetirementPerson? @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  name            String
+  kind            String // "income" | "cost"
+  annualAmount    Decimal @db.Decimal(14, 2)
+  start           Json // ItemStart in src/lib/retirement-plan/types.ts
+  end             Json // ItemEnd
+  inflationLinked Boolean @default(true)
+  affectsSavings  Boolean @default(false)
+
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([householdId])
+  @@index([personId])
+}
+
+// A saved what-if. Overrides hold only what differs from the plan.
+model RetirementScenario {
+  id          String    @id @default(cuid())
+  householdId String
+  household   Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  name        String
+  overrides   Json
+  createdById String?
+  createdBy   User?     @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([householdId, name])
 }
 
 // A single contribution into a retirement or investment account.
