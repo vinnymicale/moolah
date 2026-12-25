@@ -16,7 +16,7 @@ export interface SpendingLine {
   label: string;
   annual: number;
   included: boolean;
-  reason: "tax" | "health" | "loan" | "one-off" | null;
+  reason: "tax" | "health" | "loan" | "savings" | "one-off" | null;
 }
 
 export interface SpendingSuggestion {
@@ -33,17 +33,23 @@ const ONE_OFF_SHARE = 0.03;
 const ONE_OFF_SIMILARITY = 0.2;
 const TOTAL_STEP = 500;
 
-// The plan covers tax and healthcare separately, and loans usually end before retirement.
+// The plan covers tax and healthcare separately, loans usually end before retirement
+// and saving stops there.
 const TAX_WORDS = /\b(tax|taxes|irs)\b/i;
 const HEALTH_WORDS = /\b(health|healthcare|medical|doctor|dental|dentist|pharmacy|vision|hospital)\b/i;
-const LOAN_WORDS = /\b(mortgage|loan|loans|car payment)\b/i;
+const LOAN_WORDS = /\b(mortgage|loan|loans|car payment|debt)\b/i;
+const SAVINGS_WORDS = /\b(savings|investing|investment|investments|retirement)\b/i;
+// Dropping rent would make the plan look safer than it is, even in "Rent / Mortgage".
+const RENT = /\brent\b/i;
 // Property tax carries on in retirement.
 const PROPERTY = /\bproperty\b/i;
 
-function excludedReason(categoryName: string): "tax" | "health" | "loan" | null {
+function excludedReason(categoryName: string): Exclude<SpendingLine["reason"], "one-off"> {
+  if (RENT.test(categoryName)) return null;
   if (TAX_WORDS.test(categoryName) && !PROPERTY.test(categoryName)) return "tax";
   if (HEALTH_WORDS.test(categoryName)) return "health";
   if (LOAN_WORDS.test(categoryName)) return "loan";
+  if (SAVINGS_WORDS.test(categoryName)) return "savings";
   return null;
 }
 

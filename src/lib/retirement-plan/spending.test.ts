@@ -88,7 +88,12 @@ describe("suggestSpending", () => {
     ["Health", "health"],
     ["Dentist", "health"],
     ["Mortgage", "loan"],
-    ["Rent / Mortgage", "loan"],
+    ["Debt Payment", "loan"],
+    ["Debt", "loan"],
+    ["Savings / Investing", "savings"],
+    ["Investment", "savings"],
+    ["Investments", "savings"],
+    ["Retirement", "savings"],
     ["Student Loans", "loan"],
     ["Car payment", "loan"],
   ])("leaves %s unticked", (name, reason) => {
@@ -97,7 +102,7 @@ describe("suggestSpending", () => {
     expect(suggest(txns).amount).toBe(60_000);
   });
 
-  it.each(["Taxi", "Property tax", "Property Taxes", "Debt Payment", "Supervision"])("keeps %s ticked", (name) => {
+  it.each(["Taxi", "Property tax", "Property Taxes", "Rent / Mortgage", "Rent", "Supervision"])("keeps %s ticked", (name) => {
     expect(lineFor([...monthly(5000), ...monthly(400, name)], name)).toMatchObject({ included: true, reason: null });
   });
 
