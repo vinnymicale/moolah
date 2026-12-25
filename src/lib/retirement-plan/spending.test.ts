@@ -102,7 +102,7 @@ describe("suggestSpending", () => {
     expect(suggest(txns).amount).toBe(60_000);
   });
 
-  it.each(["Taxi", "Property tax", "Property Taxes", "Rent / Mortgage", "Rent", "Supervision"])("keeps %s ticked", (name) => {
+  it.each(["Taxi", "Property tax", "Property Taxes", "Mortgage and property tax", "Rent / Mortgage", "Rent", "Supervision"])("keeps %s ticked", (name) => {
     expect(lineFor([...monthly(5000), ...monthly(400, name)], name)).toMatchObject({ included: true, reason: null });
   });
 
@@ -118,6 +118,61 @@ describe("suggestSpending", () => {
     expect(result.amount).toBe(60_000);
   });
 
+  it("cancels a refunded charge before looking for one-offs", () => {
+    const txns = [...monthly(5000), ...monthly(500, "Shopping"), txn(4, 4000, "Shopping"), txn(3, -4000, "Shopping")];
+    const result = suggest(txns);
+    expect(result.lines.find((l) => l.label === "Shopping")).toMatchObject({ annual: 6000 });
+    expect(result.lines).toHaveLength(2);
+  });
+
+  it("pairs one refund with only one of two equal charges", () => {
+    const result = suggest([...monthly(5000), txn(5, 800, "Shopping"), txn(4, 800, "Shopping"), txn(3, -800, "Shopping")]);
+    expect(result.lines.find((l) => l.label === "Shopping")).toMatchObject({ annual: 800 });
+  });
+
+  it("does not cancel a charge in another category", () => {
+    const txns = [...monthly(5000), txn(4, 4000, "Furniture"), txn(3, -4000, "Travel")];
+    expect(lineFor(txns, "Furniture (Aug 2026)")).toMatchObject({ reason: "one-off" });
+  });
+
+  it("cancels a charge older than the twelve months against its refund", () => {
+    expect(suggest([...monthly(5000), txn(13, 900), txn(2, -900)]).amount).toBe(60_000);
+  });
+
+  it("ignores a leftover refund as big as a one-off", () => {
+    expect(suggest([...monthly(5000), txn(3, -4000)]).amount).toBe(60_000);
+  });
+
+  it.each([
+    ["a stray early charge", [...monthly(5000, "Groceries", 6), txn(12, 20)]],
+    ["a gap in the history", [1, 2, 3, 10, 11, 12].map((m) => txn(m, 5000))],
+  ])("leaves quiet months out despite %s", (_, txns) => {
+    expect(suggest(txns)).toMatchObject({ months: 6, amount: 60_000 });
+  });
+
+  it("counts a month at a quarter of the median and no lower", () => {
+    expect(suggest([...monthly(5000, "Groceries", 6), txn(7, 1250)]).months).toBe(7);
+    expect(suggest([...monthly(5000, "Groceries", 6), txn(7, 1249)]).months).toBe(6);
+  });
+
+  it("returns null when nothing would be counted", () => {
+    expect(suggestSpending(monthly(5000, "Taxes"), TODAY)).toBeNull();
+  });
+
+  it.each([
+    ["Property tax", 6000, 66_000],
+    ["Insurance", 2400, 62_500],
+  ])("keeps a yearly %s payment counted", (name, amount, total) => {
+    const result = suggest([...monthly(5000), txn(4, amount, name)]);
+    expect(result.lines.find((l) => l.label === name)).toMatchObject({ annual: amount, included: true });
+    expect(result.amount).toBe(total);
+  });
+
+  it("keeps trips of different sizes in their category", () => {
+    const trips = [txn(2, 2500, "Travel"), txn(5, 4000, "Travel"), txn(9, 6000, "Travel")];
+    expect(lineFor([...monthly(5000), ...trips], "Travel")).toMatchObject({ annual: 12_500, included: true });
+  });
+
   it("gives two charges in the same month separate keys", () => {
     const result = suggest([...monthly(5000), txn(4, 8000, "Furniture"), txn(4, 8000, "Furniture")]);
     const keys = result.lines.filter((l) => l.reason === "one-off").map((l) => l.key);
@@ -127,7 +182,7 @@ describe("suggestSpending", () => {
   it.each([
     ["repeats monthly", monthly(1500, "Rent")],
     ["is recurring", [txn(4, 8000, "Rent", { recurring: true })]],
-    ["has a similar charge in another month", [txn(4, 8000, "Rent"), txn(9, 7000, "Rent")]],
+    ["has a charge of half its size in another month", [txn(4, 8000, "Rent"), txn(9, 4000, "Rent")]],
     ["is under 1,000", [txn(4, 999, "Rent")]],
     ["is under 3% of the year", [txn(4, 1500, "Rent")]],
   ])("does not treat a charge as a one-off when it %s", (_, extra) => {
