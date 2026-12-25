@@ -33,6 +33,7 @@ import {
 } from "@/lib/contribution-limits";
 import { attributeGrowth, type GrowthAttribution } from "@/lib/retirement-growth";
 import { buildAccountAdvice, type AccountAdvice } from "@/lib/account-advice";
+import { defaultKind } from "@/lib/retirement-plan/account-kinds";
 import type { ContributionSource } from "@/generated/prisma/enums";
 
 /** Account types that fund retirement. */
@@ -490,7 +491,8 @@ export async function getRetirementPageData(
     ytdContributions,
     year: currentTaxYear,
     age,
-    iraAccountIds: accounts.filter((a) => a.isIra).map((a) => a.id),
+    accountKinds: new Map(accountRows.map((a) => [a.id, defaultKind(a.type, a.name)])),
+    hsaFamily: false,
     annualSalary: assumptions.currentAnnualSalary,
     matchTiers,
     matchAnnualCap,
