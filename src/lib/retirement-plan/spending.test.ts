@@ -150,9 +150,17 @@ describe("suggestSpending", () => {
     expect(suggest(txns)).toMatchObject({ months: 6, amount: 60_000 });
   });
 
-  it("counts a month at a quarter of the median and no lower", () => {
+  it("counts a month at a quarter of the upper-quartile month and no lower", () => {
     expect(suggest([...monthly(5000, "Groceries", 6), txn(7, 1250)]).months).toBe(7);
     expect(suggest([...monthly(5000, "Groceries", 6), txn(7, 1249)]).months).toBe(6);
+  });
+
+  it.each([
+    [5, 300],
+    [4, 900],
+  ])("is not fooled when only %i months are full and the rest hold %i", (full, light) => {
+    const txns = Array.from({ length: 12 }, (_, i) => txn(i + 1, i < full ? 5000 : light));
+    expect(suggestSpending(txns, TODAY)).toBeNull();
   });
 
   it("returns null when nothing would be counted", () => {

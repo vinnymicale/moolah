@@ -91,8 +91,10 @@ function completeMonths(txns: SpendingTxn[]): Set<number> {
     spent.set(month, sumMoney([spent.get(month) ?? 0, t.amount]));
   }
   const sorted = [...spent.values()].sort((a, b) => a - b);
-  const median = (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.floor(sorted.length / 2)]) / 2;
-  return new Set([...spent].filter(([, total]) => total >= median * QUIET_MONTH_SHARE).map(([month]) => month));
+  // An upper-quartile month rather than the median: an account with a longer history than
+  // the main one can make most months light.
+  const full = sorted[Math.floor((sorted.length - 1) * 0.75)];
+  return new Set([...spent].filter(([, total]) => total >= full * QUIET_MONTH_SHARE).map(([month]) => month));
 }
 
 function isLarge(amount: number, annualTotal: number): boolean {
