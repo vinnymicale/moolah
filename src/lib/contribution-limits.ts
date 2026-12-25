@@ -2,9 +2,8 @@
 // capture.
 //
 // Limits are per person per year across all accounts, so everything here
-// aggregates by source rather than by account. The one exception is the IRA
-// limit, which applies only to contributions landing in IRA-type accounts - the
-// caller passes those account ids.
+// aggregates by source. Which limit a contribution counts against depends on
+// the kind of account it lands in, which the caller passes in.
 
 import { sumMoney } from "./money";
 import {
