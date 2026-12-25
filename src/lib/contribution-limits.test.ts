@@ -175,7 +175,6 @@ describe("computeContributionLimits", () => {
   it("counts only IRA-account contributions toward the IRA limit", () => {
     const r = computeContributionLimits({
       ...opts,
-     
       contributions: [
         contrib({ amount: 3_000, financialAccountId: "ira1", source: "EMPLOYEE_ROTH" }),
         contrib({ amount: 5_000, financialAccountId: "a1", source: "EMPLOYEE_PRETAX" }),
@@ -199,7 +198,6 @@ describe("computeContributionLimits", () => {
     // An IRA deposit made in Feb 2027 but designated for 2026 belongs to 2026.
     const r = computeContributionLimits({
       ...opts,
-     
       contributions: [
         contrib({
           amount: 3_000,
@@ -216,7 +214,6 @@ describe("computeContributionLimits", () => {
   it("excludes a deposit dated this year but designated for the prior one", () => {
     const r = computeContributionLimits({
       ...opts,
-     
       contributions: [
         contrib({
           amount: 3_000,
@@ -350,7 +347,6 @@ describe("computeContributionLimits with hand-entered YTD totals", () => {
   it("counts only IRA-account totals toward the IRA limit", () => {
     const r = computeContributionLimits({
       ...opts,
-     
       contributions: [],
       ytdContributions: [
         ytd({ amount: 4_000, financialAccountId: "ira1", source: "EMPLOYEE_ROTH" }),
@@ -395,6 +391,14 @@ describe("computeContributionLimits by account kind", () => {
     expect(r.electiveDeferral.used).toBe(0);
     expect(r.totalAdditions.used).toBe(0);
     expect(r.ira.used).toBe(1_000);
+  });
+
+  it("keeps 457(b) money out of total additions", () => {
+    const r = limitsFor(
+      [["g", "K457B"], ["p", "K401A"]],
+      [contrib({ financialAccountId: "g" }), contrib({ financialAccountId: "p", source: "EMPLOYER_MATCH" })],
+    );
+    expect(r.totalAdditions.used).toBe(1_000);
   });
 
   it("applies the 60-63 limit in the year someone turns 60", () => {

@@ -1,5 +1,5 @@
 import type { ContributionSource } from "@/generated/prisma/enums";
-import { computeMatch, totalAdditionsLimit } from "../contribution-limits";
+import { computeMatch } from "../contribution-limits";
 import { addUTCDays, parseISODay } from "../dates";
 import { salaryAfterRealGrowth } from "../employer-match-monthly";
 import { expandOccurrences } from "../recurrence";
@@ -65,44 +65,67 @@ function scale(entries: Entry[], factor: number) {
 }
 
 function countsToward(e: Entry, group: LimitGroup): boolean {
-  if (limitGroup(e.kind) !== group) return false;
-  // Employer money shares the HSA limit, unlike the other groups.
-  if (group === "hsa") return true;
-  if (e.source === "EMPLOYER_MATCH") return false;
+  if (limitGroup(e.kind) !== group || e.source === "EMPLOYER_MATCH") return false;
   return !(e.source === "AFTER_TAX" && isWorkplacePlan(e.kind));
 }
 
-function groupLimits(limits: YearLimits, age: number, hsaFamily: boolean): [LimitGroup, number][] {
-  return [
-    ["deferral", electiveDeferralLimit(limits, age)],
-    ["deferral457", electiveDeferralLimit(limits, age)],
-    ["simple", simpleDeferralLimit(limits, age)],
-    ["ira", iraLimit(limits, age)],
-    ["hsa", hsaLimit(limits, age, hsaFamily)],
-  ];
+const inGroup = (entries: Entry[], group: LimitGroup) =>
+  entries.filter((e) => limitGroup(e.kind) === group);
+
+/** Removes `excess` from a set of entries, taking employer money before the person's own. */
+function trimEmployerFirst(entries: Entry[], excess: number) {
+  const employer = entries.filter((e) => e.source === "EMPLOYER_MATCH");
+  const own = entries.filter((e) => e.source !== "EMPLOYER_MATCH");
+  const fromEmployer = Math.min(excess, sum(employer));
+  if (fromEmployer > 0) scale(employer, 1 - fromEmployer / sum(employer));
+  if (excess > fromEmployer) scale(own, 1 - (excess - fromEmployer) / sum(own));
 }
 
-/** Trims one person's year to the IRS limits, adding the match, and returns the groups that hit one. */
-function applyLimits(
-  entries: Entry[],
-  matches: OwnedMatch[],
-  accounts: Map<string, PlanAccount>,
-  { limits, age, hsaFamily, salary, yearFraction }: {
-    limits: YearLimits;
-    age: number;
-    hsaFamily: boolean;
-    salary: number;
-    yearFraction: number;
-  },
-): LimitGroup[] {
-  const hit: LimitGroup[] = [];
+interface PersonYear {
+  personId: string;
+  entries: Entry[];
+  matches: OwnedMatch[];
+  age: number;
+  salary: number;
+  hsaFamily: boolean;
+  hit: Set<LimitGroup>;
+}
 
-  for (const [group, limit] of groupLimits(limits, age, hsaFamily)) {
+interface YearContext {
+  limits: YearLimits;
+  yearFraction: number;
+  accounts: Map<string, PlanAccount>;
+}
+
+/** Trims one person's year to every limit that is theirs alone, adding the match on the way. */
+function applyPersonLimits(
+  { entries, matches, age, salary, hit }: PersonYear,
+  { limits, yearFraction, accounts }: YearContext,
+) {
+  // What already went in this year isn't known, so a part year gets that share of each cap.
+  const prorated = (limit: number) => limit * yearFraction;
+  const elective = prorated(electiveDeferralLimit(limits, age));
+  const groupLimits: [LimitGroup, number][] = [
+    ["deferral", elective],
+    ["deferral457", elective],
+    ["simple", prorated(simpleDeferralLimit(limits, age))],
+    ["ira", prorated(iraLimit(limits, age))],
+  ];
+  for (const [group, limit] of groupLimits) {
     const members = entries.filter((e) => countsToward(e, group));
     const total = sum(members);
     if (total <= limit) continue;
     scale(members, limit / total);
-    hit.push(group);
+    hit.add(group);
+  }
+
+  // SIMPLE deferrals also use up the 401(k) elective limit.
+  const deferrals = inGroup(entries, "deferral").filter(isDeferral);
+  const combined = sum(deferrals) + sum(inGroup(entries, "simple").filter(isDeferral));
+  const overElective = Math.min(combined - elective, sum(deferrals));
+  if (overElective > 0) {
+    scale(deferrals, 1 - overElective / sum(deferrals));
+    hit.add("deferral");
   }
 
   for (const match of matches) {
@@ -111,7 +134,7 @@ function applyLimits(
       annualSalary: salary * yearFraction,
       annualDeferral: sum(entries.filter((e) => e.accountId === match.accountId && isDeferral(e))),
       tiers: match.tiers,
-      annualCap: match.annualCap === null ? null : match.annualCap * yearFraction,
+      annualCap: match.annualCap === null ? null : prorated(match.annualCap),
     });
     if (projectedMatch > 0) {
       const { kind } = accounts.get(match.accountId)!;
@@ -119,19 +142,56 @@ function applyLimits(
     }
   }
 
-  const additions = entries.filter((e) => isWorkplacePlan(e.kind) || e.kind === "SEP_IRA");
-  const excess = sum(additions) - totalAdditionsLimit(limits, age);
-  if (excess > 0) {
-    const employer = additions.filter((e) => e.source === "EMPLOYER_MATCH");
-    const own = additions.filter((e) => e.source !== "EMPLOYER_MATCH");
-    const fromEmployer = Math.min(excess, sum(employer));
-    if (fromEmployer > 0) scale(employer, 1 - fromEmployer / sum(employer));
-    if (excess > fromEmployer) scale(own, 1 - (excess - fromEmployer) / sum(own));
-    hit.push("employer");
+  const governmental = inGroup(entries, "deferral457");
+  const over457 = sum(governmental) - elective;
+  if (over457 > 0) {
+    trimEmployerFirst(governmental, over457);
+    hit.add("deferral457");
   }
 
-  return hit;
+  // 415(c) leaves extra room only for the catch-up deferrals that were actually made.
+  const additions = [...inGroup(entries, "deferral"), ...inGroup(entries, "employer")];
+  const catchUp = Math.max(
+    0,
+    sum(inGroup(entries, "deferral").filter(isDeferral)) - prorated(limits.electiveDeferral),
+  );
+  const overTotal = sum(additions) - (prorated(limits.totalAdditions) + catchUp);
+  if (overTotal > 0) {
+    trimEmployerFirst(additions, overTotal);
+    hit.add("employer");
+  }
 }
+
+/** Family HSA coverage is one limit between the people on it, plus each one's own catch-up. */
+function applyHsaLimits(household: PersonYear[], { limits, yearFraction }: YearContext) {
+  const trim = (person: PersonYear, total: number, allowed: number) => {
+    if (total <= allowed) return;
+    scale(inGroup(person.entries, "hsa"), allowed / total);
+    person.hit.add("hsa");
+  };
+  const totalOf = (person: PersonYear) => sum(inGroup(person.entries, "hsa"));
+
+  for (const person of household.filter((p) => !p.hsaFamily)) {
+    trim(person, totalOf(person), hsaLimit(limits, person.age, false) * yearFraction);
+  }
+
+  const family = household
+    .filter((p) => p.hsaFamily)
+    .map((person) => {
+      const total = totalOf(person);
+      const catchUp = (hsaLimit(limits, person.age, true) - limits.hsaFamily) * yearFraction;
+      return { person, total, catchUp, shared: Math.max(0, total - catchUp) };
+    });
+  const shared = family.reduce((total, p) => total + p.shared, 0);
+  const sharedLimit = limits.hsaFamily * yearFraction;
+  if (shared <= sharedLimit) return;
+  for (const p of family) {
+    trim(p.person, p.total, Math.min(p.total, p.catchUp) + p.shared * (sharedLimit / shared));
+  }
+}
+
+// The order limits are reported in.
+const GROUP_ORDER: LimitGroup[] = ["deferral", "deferral457", "simple", "ira", "hsa", "employer"];
 
 export function buildContributions({
   todayISO,
@@ -203,24 +263,27 @@ export function buildContributions({
 
     joint[i] = sum(entriesByOwner.get(null) ?? []);
 
-    for (const person of people) {
-      const entries = entriesByOwner.get(person.id) ?? [];
-      const hit = applyLimits(
-        entries,
-        matches.filter((m) => accountById.get(m.accountId)?.ownerId === person.id),
-        accountById,
-        {
-          limits,
-          age: year - person.birthYear,
-          hsaFamily: person.hsaFamily,
-          salary: salaryAfterRealGrowth(person.salary, person.salaryGrowthRate, i * 12),
-          yearFraction,
-        },
-      );
-      // Index 0 is only what is left of this year.
-      if (i === 1) capped.push(...hit.map((group) => ({ personId: person.id, group })));
+    const context = { limits, yearFraction, accounts: accountById };
+    const household: PersonYear[] = people.map((person) => ({
+      personId: person.id,
+      entries: entriesByOwner.get(person.id) ?? [],
+      matches: matches.filter((m) => accountById.get(m.accountId)?.ownerId === person.id),
+      age: year - person.birthYear,
+      salary: salaryAfterRealGrowth(person.salary, person.salaryGrowthRate, i * 12),
+      hsaFamily: person.hsaFamily,
+      hit: new Set<LimitGroup>(),
+    }));
+    for (const person of household) applyPersonLimits(person, context);
+    // Needs everyone's match in place, since family coverage is shared.
+    applyHsaLimits(household, context);
 
-      const totals = byPerson.get(person.id)!;
+    for (const { personId, entries, hit } of household) {
+      // Index 0 is only what is left of this year.
+      if (i === 1) {
+        capped.push(...GROUP_ORDER.filter((g) => hit.has(g)).map((group) => ({ personId, group })));
+      }
+
+      const totals = byPerson.get(personId)!;
       totals.ownContributions[i] = sum(entries.filter((e) => e.source !== "EMPLOYER_MATCH"));
       totals.pretaxContributions[i] = sum(entries.filter((e) => e.source === "EMPLOYEE_PRETAX"));
       totals.employerContributions[i] = sum(entries.filter((e) => e.source === "EMPLOYER_MATCH"));

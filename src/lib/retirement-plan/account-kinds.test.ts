@@ -14,8 +14,18 @@ describe("defaultKind", () => {
     expect(defaultKind("RETIREMENT", name)).toBe(kind);
   });
 
+  it.each([
+    ["Vanguard Roth IRA", "ROTH_IRA"],
+    ["Work 401(k)", "K401"],
+    ["Company SIMPLE IRA", "SIMPLE_IRA"],
+    ["Simple Path Investing", "BROKERAGE"],
+    ["Taxable", "BROKERAGE"],
+  ] as const)("reads the investment account %s as %s", (name, kind) => {
+    expect(defaultKind("INVESTMENT", name)).toBe(kind);
+  });
+
   it("goes by type for non-retirement accounts", () => {
-    expect(defaultKind("INVESTMENT", "Roth IRA")).toBe("BROKERAGE");
+    expect(defaultKind("CHECKING", "IRA sweep")).toBe("CASH");
     expect(defaultKind("SAVINGS", "Rainy day")).toBe("CASH");
     expect(defaultKind("PROPERTY", "House")).toBe("OTHER");
   });

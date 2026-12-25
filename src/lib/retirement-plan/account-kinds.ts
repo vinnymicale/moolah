@@ -80,10 +80,13 @@ const NAME_PATTERNS: [RegExp, AccountKind][] = [
 
 /** Best guess from an account's type and name, for accounts nobody has classified. */
 export function defaultKind(type: string, name: string): AccountKind {
-  if (type === "INVESTMENT") return "BROKERAGE";
   if (type === "CHECKING" || type === "SAVINGS" || type === "CASH") return "CASH";
-  if (type !== "RETIREMENT") return "OTHER";
-  return NAME_PATTERNS.find(([pattern]) => pattern.test(name))?.[1] ?? "K401";
+  if (type !== "RETIREMENT" && type !== "INVESTMENT") return "OTHER";
+  const kind = NAME_PATTERNS.find(([pattern]) => pattern.test(name))?.[1];
+  if (type === "RETIREMENT") return kind ?? "K401";
+  // An ordinary brokerage can have "simple" in its name without being a SIMPLE IRA.
+  if (kind === "SIMPLE_IRA" && !/\bsimple\s+ira\b/i.test(name)) return "BROKERAGE";
+  return kind ?? "BROKERAGE";
 }
 
 export function defaultIncluded(type: string): boolean {

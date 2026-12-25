@@ -182,3 +182,120 @@ describe("buildContributions: limits", () => {
     expect(out.capped).toEqual([]);
   });
 });
+
+describe("buildContributions: households and part years", () => {
+  const match3 = (accountId: string) => ({
+    accountId,
+    tiers: [{ matchPercent: 100, upToPercentOfSalary: 3 }],
+    annualCap: null,
+  });
+  const household = (
+    people: ReturnType<typeof person>[],
+    accounts: PlanAccount[],
+    schedules: OwnedSchedule[],
+    years = 3,
+  ) => buildContributions({ todayISO: "2027-01-01", years, people, accounts, schedules, matches: [] });
+  const second = (birthYear = 1990, hsaFamily = false) => ({ ...person(birthYear, hsaFamily), id: "p2" });
+
+  it("caps each person on their own", () => {
+    const out = household(
+      [person(1990), second(1975)],
+      [account("a", "K401"), account("b", "K401", "p2")],
+      [yearly("a", 40_000), yearly("b", 40_000)],
+    );
+    expect(out.byPerson.get("p1")!.ownContributions[1]).toBeCloseTo(25_500);
+    expect(out.byPerson.get("p2")!.ownContributions[1]).toBeCloseTo(34_000);
+    expect(out.capped).toEqual([
+      { personId: "p1", group: "deferral" },
+      { personId: "p2", group: "deferral" },
+    ]);
+  });
+
+  it("raises the cap the year someone turns 50", () => {
+    const out = household([person(1980)], [account("a", "K401")], [yearly("a", 40_000)], 5);
+    const own = out.byPerson.get("p1")!.ownContributions;
+    expect(own[1]).toBeCloseTo(25_500);
+    expect(own[2]).toBeCloseTo(25_500);
+    expect(own[3]).toBeCloseTo(34_000);
+    expect(own[4]).toBeCloseTo(34_000);
+  });
+
+  it("picks up a schedule that starts mid-year", () => {
+    const out = build(
+      [account("a", "K401")],
+      [schedule({ financialAccountId: "a", amount: 1_000, startDate: new Date("2027-07-01T00:00:00Z") })],
+    );
+    expect(out.p1.ownContributions).toEqual([6_000, 12_000, 12_000]);
+  });
+
+  it("prorates the cap for the rest of the current year", () => {
+    const out = build([account("a", "K401")], [yearly("a", 40_000)], { todayISO: "2027-07-01" });
+    expect(Math.abs(out.p1.ownContributions[0] - 12_750)).toBeLessThan(100);
+    expect(out.p1.ownContributions[1]).toBeCloseTo(25_500);
+  });
+
+  it("shares one family HSA limit between two people", () => {
+    const out = household(
+      [person(1990, true), second(1990, true)],
+      [account("h", "HSA"), account("i", "HSA", "p2")],
+      [yearly("h", 9_000), yearly("i", 9_000)],
+    );
+    expect(out.byPerson.get("p1")!.ownContributions[1]).toBeCloseTo(4_500);
+    expect(out.byPerson.get("p2")!.ownContributions[1]).toBeCloseTo(4_500);
+  });
+
+  it("adds each person's own HSA catch-up on top of the shared family limit", () => {
+    const out = household(
+      [person(1970, true), second(1990, true)],
+      [account("h", "HSA"), account("i", "HSA", "p2")],
+      [yearly("h", 10_000), yearly("i", 9_000)],
+    );
+    expect(out.byPerson.get("p1")!.ownContributions[1]).toBeCloseTo(5_500);
+    expect(out.byPerson.get("p2")!.ownContributions[1]).toBeCloseTo(4_500);
+  });
+
+  it("counts a match into an HSA toward the HSA cap", () => {
+    const out = build([account("h", "HSA")], [yearly("h", 4_500)], { matches: [match3("h")] });
+    const total = out.p1.ownContributions[1] + out.p1.employerContributions[1];
+    expect(total).toBeCloseTo(4_500);
+  });
+
+  it("keeps a 457(b) outside the total additions limit", () => {
+    const out = build(
+      [account("a", "K401"), account("b", "K457B")],
+      [yearly("a", 25_500), yearly("a", 30_000, { source: "EMPLOYER_MATCH" }), yearly("b", 25_500)],
+    );
+    expect(out.p1.ownContributions[1] + out.p1.employerContributions[1]).toBeCloseTo(81_000);
+  });
+
+  it("holds a 457(b)'s own and employer money to its limit, employer first", () => {
+    const out = build(
+      [account("b", "K457B")],
+      [yearly("b", 20_000), yearly("b", 10_000, { source: "EMPLOYER_MATCH" })],
+    );
+    expect(out.p1.ownContributions[1]).toBeCloseTo(20_000);
+    expect(out.p1.employerContributions[1]).toBeCloseTo(5_500);
+    expect(out.capped).toEqual([{ personId: "p1", group: "deferral457" }]);
+  });
+
+  it("holds SIMPLE and 401(k) deferrals to one elective limit, trimming the 401(k)", () => {
+    const out = build([account("s", "SIMPLE_IRA"), account("a", "K401")], [yearly("s", 20_000), yearly("a", 20_000)]);
+    expect(out.p1.ownContributions[1]).toBeCloseTo(25_500);
+    expect(out.capped).toEqual([
+      { personId: "p1", group: "deferral" },
+      { personId: "p1", group: "simple" },
+    ]);
+  });
+
+  it.each([
+    [25_500, 75_000],
+    [30_000, 79_500],
+  ])("with %i deferred at 52, allows %i of total additions", (deferred, total) => {
+    const out = build(
+      [account("a", "K401")],
+      [yearly("a", deferred), yearly("a", 60_000, { source: "EMPLOYER_MATCH" })],
+      { birthYear: 1976 },
+    );
+    expect(out.p1.ownContributions[1] + out.p1.employerContributions[1]).toBeCloseTo(total);
+  });
+});

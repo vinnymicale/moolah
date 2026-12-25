@@ -14,7 +14,7 @@ import {
   simpleDeferralLimit,
   type YearLimits,
 } from "./retirement-limits";
-import { isWorkplacePlan, limitGroup, type AccountKind, type LimitGroup } from "./retirement-plan/account-kinds";
+import { limitGroup, type AccountKind, type LimitGroup } from "./retirement-plan/account-kinds";
 import type { ContributionRecord, MatchTier, YtdContributionRecord } from "./retirement-types";
 
 export interface LimitUsage {
@@ -215,7 +215,8 @@ export function computeContributionLimits({
         (c.source === "EMPLOYEE_PRETAX" || c.source === "EMPLOYEE_ROTH"),
     );
 
-  const additionsUsed = usedBy((c) => isWorkplacePlan(kindOf(c)) || kindOf(c) === "SEP_IRA");
+  // A 457(b) sits outside 415(c).
+  const additionsUsed = usedBy((c) => ["deferral", "employer"].includes(limitGroup(kindOf(c))));
 
   return {
     year,

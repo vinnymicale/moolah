@@ -55,6 +55,8 @@ export function ContributionLimits({
       </p>
       <div className="space-y-4">
         <LimitBar usage={limits.electiveDeferral} />
+        {limits.deferral457 && <LimitBar usage={limits.deferral457} />}
+        {limits.simple && <LimitBar usage={limits.simple} />}
         <LimitBar usage={limits.totalAdditions} />
         <div>
           <LimitBar usage={limits.ira} />
@@ -64,6 +66,7 @@ export function ContributionLimits({
             lands in this bar.
           </p>
         </div>
+        {limits.hsa && <LimitBar usage={limits.hsa} />}
       </div>
 
       {limits.match?.forfeitureIsMaterial && (
