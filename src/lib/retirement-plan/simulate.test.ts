@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { federalIncomeTax } from "@/lib/tax-brackets";
 import { input, item, person } from "./fixtures";
-import { lastYear, retirementYears, simulateBands, simulateOdds, yearlyCashFlows } from "./simulate";
+import { isAtHome, lastYear, retirementYears, simulateBands, simulateOdds, yearlyCashFlows } from "./simulate";
 import type { SimInput } from "./types";
 
 const p50 = (i: SimInput, shift = 0) => simulateBands(i, shift).map((b) => Math.round(b.p50));
@@ -123,6 +123,94 @@ describe("simulate", () => {
   it("survives a first year with no months left", () => {
     const i = input({ people: [person({ retireAge: 60 }), person({ id: "b", retireAge: 65 })], firstYearFraction: 0 });
     expect(yearlyCashFlows(i, 0).every(Number.isFinite)).toBe(true);
+  });
+
+  it("takes everything the household saves out of take-home", () => {
+    const earner = (own: number, employer = 0) =>
+      person({ id: "b", birthYear: 1972, retireAge: 65, ownContributions: [own], employerContributions: [employer] });
+    const retiree = person({ retireAge: 60 });
+    const base = input({ people: [retiree, earner(5000)], annualSpending: 90_000 });
+    const first = (i: SimInput) => yearlyCashFlows(i, 0)[0];
+    const change = (i: SimInput) => first(i) - first(base);
+    expect(change({ ...base, extraMonthlySavings: 1000 })).toBeCloseTo(-1200, 6);
+    expect(change({ ...base, jointContributions: [12_000] })).toBeCloseTo(-1200, 6);
+    expect(change({ ...base, people: [retiree, earner(17_000)] })).toBeCloseTo(-1200, 6);
+    // Employer money never came out of anyone's pay.
+    expect(change({ ...base, people: [retiree, earner(5000, 12_000)] })).toBeCloseTo(12_000, 6);
+  });
+
+  it.each([
+    ["a one-year count", { type: "years", count: 1 }],
+    ["an end year equal to its start", { type: "year", year: 2027 }],
+  ] as const)("never prorates an item with %s", (_, end) => {
+    const gift = item({ kind: "income", annualAmount: 100_000, end, affectsSavings: true });
+    const retired = input({ people: [person({ retireAge: 60 })], firstYearFraction: 1 / 12, items: [gift] });
+    expect(yearlyCashFlows(retired, 0)[0]).toBeCloseTo(100_000 - 31_000 / 12, 6);
+    const working = input({ people: [person()], firstYearFraction: 1 / 12, items: [gift] });
+    expect(yearlyCashFlows(working, 0)[0]).toBe(110_000);
+  });
+
+  it("keeps a partner without a salary at home while the other still earns", () => {
+    const home = person({ id: "b", birthYear: 1962, retireAge: 65, salary: 0, ownContributions: [] });
+    const i = input({ people: [person(), home], annualSpending: 90_000 });
+    const later = input({ people: [person(), { ...home, birthYear: 1963 }], annualSpending: 90_000 });
+    expect(isAtHome(i, home)).toBe(true);
+    expect(isAtHome(i, person())).toBe(false);
+    expect(retirementYears(i, 0).has("b")).toBe(false);
+    expect(yearlyCashFlows(i, 0).slice(0, 2)).toEqual(yearlyCashFlows(later, 0).slice(0, 2));
+  });
+
+  it("treats a sole person without a salary as retired once their year has passed", () => {
+    const alone = person({ salary: 0, retireAge: 55 });
+    const i = input({ people: [alone] });
+    expect(isAtHome(i, alone)).toBe(false);
+    expect(retirementYears(i, 0).get("a")).toBe(2022);
+  });
+
+  it.each([30_000, 40_000, 70_000, 12_340])("succeeds when %i of spending is funded to the dollar", (spending) => {
+    const exact = 5 * Math.round(spending * 1.1);
+    const i = input({ people: [person({ retireAge: 60, healthcarePre65: 0 })], annualSpending: spending });
+    expect(simulateOdds({ ...i, startingBalance: exact }, 0)).toBe(100);
+    expect(simulateBands({ ...i, startingBalance: exact }, 0)[4].p50).toBeCloseTo(0, 2);
+    expect(simulateOdds({ ...i, startingBalance: exact - 1 }, 0)).toBe(0);
+  });
+
+  it.each(["MARRIED_JOINT", "SINGLE"] as const)("taxes two earners' pay for %s", (filingStatus) => {
+    const earner = (id: string) => person({ id, birthYear: 1972, retireAge: 65, salary: 100_000 });
+    const i = input({
+      people: [person({ retireAge: 60 }), earner("b"), earner("c")],
+      annualSpending: 300_000,
+      filingStatus,
+    });
+    const tax = (grossIncome: number) => federalIncomeTax({ grossIncome, filingStatus, year: 2027 });
+    const owed = filingStatus === "MARRIED_JOINT" ? tax(200_000) : 2 * tax(100_000);
+    const takeHome = 200_000 * (1 - 0.0765) - owed - 20_000;
+    expect(yearlyCashFlows(i, 0)[0]).toBeCloseTo(20_000 - (300_000 - takeHome) * 1.1, 6);
+  });
+
+  it("starts an item at an age", () => {
+    const cost = item({ personId: "a", start: { type: "age", age: 63 } });
+    const flows = yearlyCashFlows(input({ people: [person()], items: [cost] }), 0);
+    expect(flows[2]).toBeCloseTo(-34_100, 6);
+    expect(flows[3]).toBeCloseTo(-39_600, 6);
+  });
+
+  it("stops joint and extra savings when nobody earns", () => {
+    const i = input({ people: [person()], jointContributions: Array(5).fill(2000), extraMonthlySavings: 100 });
+    expect(yearlyCashFlows(i, 0)[0]).toBe(13_200);
+    expect(yearlyCashFlows(i, 0)[2]).toBeCloseTo(-34_100, 6);
+  });
+
+  it("grows the first year for only the part of it that is left", () => {
+    const i = input({ people: [person({ retireAge: 60 })], firstYearFraction: 0.5, expectedReturn: 10 });
+    expect(simulateBands(i, 0)[0].p50).toBeCloseTo((100_000 - 17_050) * Math.sqrt(1.1), 6);
+  });
+
+  it("centres volatile markets on the real return", () => {
+    const idle = person({ retireAge: 80, ownContributions: [] });
+    const i = input({ people: [idle], expectedReturn: 7, inflationRate: 3, volatility: 12 });
+    const expected = 100_000 * (1.07 / 1.03) ** 5;
+    expect(Math.abs(simulateBands(i, 0)[4].p50 / expected - 1)).toBeLessThan(0.015);
   });
 
   it("stays consistent across volatile markets", () => {

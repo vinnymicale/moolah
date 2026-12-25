@@ -13,9 +13,15 @@ const SEED = 20261225;
 const PAYROLL_TAX = 0.0765;
 const MEDICARE_AGE = 65;
 
-/** A partner with no pay and no retirement behind them never retires and never works. */
-const isAtHome = (person: SimPerson, startYear: number) =>
-  person.salary <= 0 && person.birthYear + person.retireAge > startYear;
+/**
+ * Someone with no pay who either has a planned year still ahead or a partner
+ * still earning. They are never counted as working or retired.
+ */
+export function isAtHome(input: SimInput, person: SimPerson): boolean {
+  if (person.salary > 0) return false;
+  const stillAhead = (p: SimPerson) => p.birthYear + p.retireAge > input.startYear;
+  return stillAhead(person) || input.people.some((p) => p.id !== person.id && p.salary > 0 && stillAhead(p));
+}
 
 export function lastYear(input: SimInput): number {
   return Math.max(...input.people.map((p) => p.birthYear)) + input.planToAge - 1;
@@ -25,7 +31,7 @@ export function retirementYears(input: SimInput, shift: number): Map<string, num
   const { startYear, people } = input;
   const years = new Map<string, number>();
   for (const person of people) {
-    if (isAtHome(person, startYear)) continue;
+    if (isAtHome(input, person)) continue;
     const planned = person.birthYear + person.retireAge;
     years.set(person.id, planned <= startYear ? planned : Math.max(startYear, planned + shift));
   }
@@ -46,8 +52,13 @@ function itemAmount(input: SimInput, item: SimItem, retireYears: Map<string, num
   if (item.end.type === "year" && year > item.end.year) return 0;
   if (item.end.type === "years" && year >= start + item.end.count) return 0;
 
-  if (item.inflationLinked) return item.annualAmount;
-  return item.annualAmount / (1 + input.inflationRate / 100) ** (year - Math.max(start, input.startYear));
+  // A one-off arrives whole, however little of the first year is left.
+  const oneYear =
+    (item.end.type === "years" && item.end.count === 1) || (item.end.type === "year" && item.end.year === start);
+  const amount = year === input.startYear && !oneYear ? item.annualAmount * input.firstYearFraction : item.annualAmount;
+
+  if (item.inflationLinked) return amount;
+  return amount / (1 + input.inflationRate / 100) ** (year - Math.max(start, input.startYear));
 }
 
 function cashFlow(input: SimInput, retireYears: Map<string, number>, year: number): number {
@@ -59,22 +70,25 @@ function cashFlow(input: SimInput, retireYears: Map<string, number>, year: numbe
   const retired = people.filter((p) => (retireYears.get(p.id) ?? Infinity) <= year);
   const anyoneRetired = retired.length > 0;
 
-  let contributions = 0;
+  // What comes out of the household's own pocket, and what employers add on top.
+  let saved = 0;
+  let employer = 0;
   if (!input.stopContributing) {
     for (const p of anyoneRetired ? earners : people) {
-      contributions += (p.ownContributions[index] ?? 0) + (p.employerContributions[index] ?? 0);
+      saved += p.ownContributions[index] ?? 0;
+      employer += p.employerContributions[index] ?? 0;
     }
     if (!anyoneRetired || earners.length > 0) {
-      contributions += (input.jointContributions[index] ?? 0) + input.extraMonthlySavings * 12 * fraction;
+      saved += (input.jointContributions[index] ?? 0) + input.extraMonthlySavings * 12 * fraction;
     }
-    contributions = Math.max(0, contributions);
   }
+  const contributions = Math.max(0, saved + employer);
 
   let itemIncome = 0;
   let itemCosts = 0;
   for (const item of input.items) {
     if (!anyoneRetired && !item.affectsSavings) continue;
-    const amount = itemAmount(input, item, retireYears, year) * fraction;
+    const amount = itemAmount(input, item, retireYears, year);
     if (item.kind === "income") itemIncome += amount;
     else itemCosts += amount;
   }
@@ -92,7 +106,7 @@ function cashFlow(input: SimInput, retireYears: Map<string, number>, year: numbe
   const need =
     (input.annualSpending + healthcare) * fraction +
     itemCosts -
-    takeHomePay(input, earners, index, fraction) -
+    takeHomePay(input, earners, index, fraction, Math.max(0, saved)) -
     annualSocialSecurity(input, retireYears, year) * fraction -
     itemIncome;
 
@@ -105,26 +119,24 @@ function cashFlow(input: SimInput, retireYears: Map<string, number>, year: numbe
  * Pay left after savings and tax. In the first year the contributions already
  * cover only the months left, so pay and tax are prorated around them.
  */
-function takeHomePay(input: SimInput, earners: SimPerson[], index: number, fraction: number): number {
+function takeHomePay(input: SimInput, earners: SimPerson[], index: number, fraction: number, saved: number): number {
   if (earners.length === 0) return 0;
 
-  let salary = 0;
-  let own = 0;
-  let pretax = 0;
-  for (const p of earners) {
-    salary += p.salary * (1 + p.salaryGrowthRate / 100) ** index;
-    if (input.stopContributing) continue;
-    own += p.ownContributions[index] ?? 0;
-    pretax += p.pretaxContributions[index] ?? 0;
-  }
-
-  const tax = federalIncomeTax({
-    // No months left means nothing was paid in, so avoid dividing zero by zero.
-    grossIncome: salary - pretax / (fraction || 1),
-    filingStatus: input.filingStatus,
-    year: input.startYear,
-  });
-  return (salary * (1 - PAYROLL_TAX) - tax) * fraction - own;
+  const pay = earners.map((p) => ({
+    salary: p.salary * (1 + p.salaryGrowthRate / 100) ** index,
+    pretax: input.stopContributing ? 0 : (p.pretaxContributions[index] ?? 0),
+  }));
+  const salary = pay.reduce((sum, p) => sum + p.salary, 0);
+  // No months left means nothing was paid in, so avoid dividing zero by zero.
+  const taxable = pay.map((p) => p.salary - p.pretax / (fraction || 1));
+  // Only a joint return pools the household's pay. Everyone else files their own.
+  const returns = input.filingStatus === "MARRIED_JOINT" ? [taxable.reduce((sum, v) => sum + v, 0)] : taxable;
+  const tax = returns.reduce(
+    (sum, grossIncome) =>
+      sum + federalIncomeTax({ grossIncome, filingStatus: input.filingStatus, year: input.startYear }),
+    0,
+  );
+  return (salary * (1 - PAYROLL_TAX) - tax) * fraction - saved;
 }
 
 export function yearlyCashFlows(input: SimInput, shift: number): number[] {
@@ -178,11 +190,14 @@ function growthFactors(input: SimInput): Float64Array {
   return factors;
 }
 
-/** Withdrawals come out before growth, contributions land after it. Negative means the money ran out. */
+/**
+ * Withdrawals come out before growth, contributions land after it. Negative means
+ * the money ran out, with a cent of slack so rounding can't fail an exact plan.
+ */
 function nextBalance(balance: number, flow: number, growth: number): number {
   if (flow >= 0) return balance * growth + flow;
   const left = balance + flow;
-  return left < 0 ? -1 : left * growth;
+  return left < -0.01 ? -1 : Math.max(0, left) * growth;
 }
 
 /** Percent of markets in which the money lasts. */
