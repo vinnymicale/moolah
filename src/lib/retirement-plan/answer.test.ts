@@ -8,10 +8,12 @@ import {
   formatOdds,
   stopsBeforeClaiming,
   yearStrip,
+  type PlanAnswer,
 } from "./answer";
 import { input, person } from "./fixtures";
 import { simulateOdds } from "./simulate";
 
+const everyYear = (amount: number) => Array<number>(100).fill(amount);
 const oneWorker = () => input({ people: [person()], annualSpending: 36000 });
 const volatile = () =>
   input({
@@ -19,6 +21,23 @@ const volatile = () =>
     startingBalance: 500_000,
     annualSpending: 36000,
     expectedReturn: 5,
+    volatility: 12,
+    planToAge: 95,
+  });
+// Born 1950 and working to 80: every candidate year is past the youngest's 75th.
+const lateWorker = () =>
+  input({ people: [person({ birthYear: 1950, retireAge: 80 })], annualSpending: 36000, planToAge: 95 });
+// One partner retired, the other can't cover a large extra saving from their pay.
+const onePayCheck = () =>
+  input({
+    people: [
+      person({ retireAge: 60, ssMonthlyAtFra: 2_000, ownContributions: everyYear(0) }),
+      person({ id: "b", name: "Blair", birthYear: 1972, retireAge: 75, ssMonthlyAtFra: 2_000 }),
+    ],
+    annualSpending: 60_000,
+    filingStatus: "MARRIED_JOINT",
+    expectedReturn: 7,
+    inflationRate: 2.5,
     volatility: 12,
     planToAge: 95,
   });
@@ -46,7 +65,7 @@ describe("answerPlan", () => {
   });
 
   it("lists every year until the youngest turns 75", () => {
-    const { years } = answerPlan(oneWorker());
+    const { years } = answerPlan({ ...oneWorker(), planToAge: 95 });
     expect(years[0]).toMatchObject({ year: 2027, shift: -2 });
     expect(years[years.length - 1]).toMatchObject({ year: 2042, shift: 13 });
     expect(years).toHaveLength(16);
@@ -54,7 +73,7 @@ describe("answerPlan", () => {
 
   it("measures the shift from the last earner", () => {
     const people = [person(), person({ id: "b", name: "Blair", retireAge: 65 })];
-    const a = answerPlan(input({ people }));
+    const a = answerPlan(input({ people, planToAge: 95 }));
     expect(a.planned).toMatchObject({ year: 2032, shift: 0 });
     expect(a.years[0]).toMatchObject({ year: 2027, shift: -5 });
   });
@@ -95,6 +114,55 @@ describe("answerPlan", () => {
     expect(a.extraMonthlyForPlanned).toBeNull();
   });
 
+  it("never offers a year past the end of the plan", () => {
+    const a = answerPlan(
+      input({
+        people: [person({ birthYear: 1987, retireAge: 65, ownContributions: everyYear(0) })],
+        startingBalance: 0,
+        annualSpending: 200_000,
+        planToAge: 70,
+      }),
+    );
+    expect(a.state.kind).toBe("none");
+    expect(a.years[a.years.length - 1].year).toBe(2056);
+  });
+
+  it("has no planned odds when the planned year is past the end of the plan", () => {
+    const a = answerPlan(
+      input({ people: [person({ birthYear: 1987, retireAge: 72 })], annualSpending: 36000, planToAge: 70 }),
+    );
+    expect(a.planned).toBeNull();
+    expect(a.extraMonthlyForPlanned).toBeNull();
+    expect(a.years[a.years.length - 1].year).toBe(2056);
+  });
+
+  it("runs to the planned year when that is after the youngest turns 75", () => {
+    const a = answerPlan(
+      input({
+        people: [person({ retireAge: 80, salary: 100_000, ownContributions: everyYear(60_000) })],
+        startingBalance: 0,
+        annualSpending: 60_000,
+        planToAge: 95,
+      }),
+    );
+    expect(a.state.kind).toBe("safe");
+    expect(a.years[a.years.length - 1].year).toBe(2047);
+    expect(a.planned).toMatchObject({ year: 2047, shift: 0 });
+  });
+
+  it("says how much more to save when no year is safe", () => {
+    const a = answerPlan(lateWorker());
+    if (a.state.kind !== "none") throw new Error(`expected none, got ${a.state.kind}`);
+    expect(a.state.bestYear).toBe(2030);
+    expect(a.state.extraMonthly).toBeGreaterThan(0);
+    expect(a.extraMonthlyForPlanned).toBe(a.state.extraMonthly);
+  });
+
+  it("reports odds when everyone has retired and nobody has a salary", () => {
+    const a = answerPlan(input({ people: [person({ retireAge: 55, salary: 0 })] }));
+    expect(a.state.kind).toBe("retired");
+  });
+
   it("finds a later year for the cautious answer", () => {
     const a = answerPlan(volatile());
     if (a.state.kind !== "safe") throw new Error(`expected safe, got ${a.state.kind}`);
@@ -112,12 +180,28 @@ describe("yearStrip", () => {
     expect(strip[6].year).toBe(a.state.year);
   });
 
+  const window = (state: PlanAnswer["state"], planned: PlanAnswer["planned"]): number[] => {
+    const years = Array.from({ length: 20 }, (_, i) => ({ year: 2027 + i, shift: i, odds: 50 }));
+    const answer = { state, planned, cautious: null, years, extraMonthlyForPlanned: null };
+    return yearStrip(answer, 5).map((y) => y.year);
+  };
+
+  it("centers on the best year when none is safe", () => {
+    const state = { kind: "none", bestYear: 2037, shift: 10, bestOdds: 50, extraMonthly: null } as const;
+    expect(window(state, { year: 2029, shift: 2, odds: 50 })).toEqual([2035, 2036, 2037, 2038, 2039]);
+  });
+
+  it("centers on the planned year otherwise", () => {
+    const state = { kind: "retired", odds: 50 } as const;
+    expect(window(state, { year: 2034, shift: 7, odds: 50 })).toEqual([2032, 2033, 2034, 2035, 2036]);
+  });
+
   it("clamps to the start of the range", () => {
     expect(yearStrip(answerPlan(oneWorker()), 12)[0].year).toBe(2027);
   });
 
   it("returns every year when there are fewer than asked for", () => {
-    const a = answerPlan(input({ people: [person({ birthYear: 1957, retireAge: 72 })] }));
+    const a = answerPlan(input({ people: [person({ birthYear: 1957, retireAge: 72 })], planToAge: 95 }));
     expect(yearStrip(a, 12)).toEqual(a.years);
     expect(a.years).toHaveLength(6); // 2027 to 2032
   });
@@ -134,6 +218,20 @@ describe("extraMonthlyFor", () => {
     expect(extra % 25).toBe(0);
     expect(simulateOdds({ ...plan, extraMonthlySavings: extra }, 0)).toBeGreaterThanOrEqual(85);
     expect(simulateOdds({ ...plan, extraMonthlySavings: extra - 25 }, 0)).toBeLessThan(85);
+  });
+});
+
+describe("extraMonthlyFor with a single pay check", () => {
+  it("finds the amount even though saving far more would be worse", () => {
+    const plan = onePayCheck();
+    const odds = (extra: number) => simulateOdds({ ...plan, extraMonthlySavings: extra }, 0);
+    expect(odds(20_000)).toBeLessThan(85);
+    const extra = extraMonthlyFor(plan, 0)!;
+    expect(extra).toBeGreaterThan(0);
+    expect(extra).toBeLessThanOrEqual(250);
+    expect(extra % 25).toBe(0);
+    expect(odds(extra)).toBeGreaterThanOrEqual(85);
+    expect(odds(extra - 25)).toBeLessThan(85);
   });
 });
 
@@ -164,6 +262,11 @@ describe("assumptionLine", () => {
     expect(assumptionLine({ ...base(), people })).toContain("healthcare before 65 at $12,000 to $18,000 each");
   });
 
+  it("uses the from-65 cost when everyone plans to retire at 65 or later", () => {
+    const people = [person({ retireAge: 65, healthcareFrom65: 7500 })];
+    expect(assumptionLine({ ...base(), people })).toContain("healthcare at $7,500 each");
+  });
+
   it("uses the from-65 cost when everyone is past 65", () => {
     const people = [person({ birthYear: 1950, healthcareFrom65: 7500 })];
     expect(assumptionLine({ ...base(), people })).toBe(
@@ -178,6 +281,10 @@ describe("stopsBeforeClaiming", () => {
 
   it("names someone who retires before claiming with no stop-work figure", () => {
     expect(stopsBeforeClaiming(early(), 0)).toEqual(["Alex"]);
+  });
+
+  it("skips people who work to full retirement age and claim later", () => {
+    expect(stopsBeforeClaiming(early({ retireAge: 68, claimAge: 70 }), 0)).toEqual([]);
   });
 
   it("skips people whose benefit needs no adjustment", () => {

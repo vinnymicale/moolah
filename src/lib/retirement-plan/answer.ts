@@ -1,15 +1,20 @@
 // The page's headline: the earliest year the household can safely retire.
 
 import { formatUSDWhole } from "@/lib/money";
-import { retirementYears, simulateOdds } from "./simulate";
+import { lastYear, retirementYears, simulateOdds } from "./simulate";
+import { fullRetirementMonths } from "./social-security";
 import type { SimInput } from "./types";
 
 export const SAFE_ODDS = 85;
 export const CAUTIOUS_ODDS = 95;
 
 const EXTRA_STEP = 25;
-const EXTRA_MAX = 20_000;
-/** The search stops when the youngest reaches this age. */
+/** The amounts tried, smallest first: steps of $250 to $5,000, then $1,000 to $20,000. */
+const EXTRA_TRIES = [
+  ...Array.from({ length: 20 }, (_, i) => (i + 1) * 250),
+  ...Array.from({ length: 15 }, (_, i) => (i + 6) * 1000),
+];
+/** Years run to the youngest reaching this age, or to the planned year if later. */
 const LATEST_AGE = 75;
 
 export interface YearOdds {
@@ -31,7 +36,7 @@ export interface PlanAnswer {
   planned: YearOdds | null;
   /** First year at or above 95; null when none, or when it is the headline year. */
   cautious: YearOdds | null;
-  /** startYear through the year the youngest turns 75. */
+  /** startYear through the later of the youngest turning 75 and the planned year, never past the plan's end. */
   years: YearOdds[];
   /** Set only when the planned year isn't safe. */
   extraMonthlyForPlanned: number | null;
@@ -60,21 +65,35 @@ export function answerPlan(input: SimInput): PlanAnswer {
     return { year, shift, odds: simulateOdds(input, shift) };
   };
 
-  const endYear = Math.max(startYear, Math.max(...people.map((p) => p.birthYear)) + LATEST_AGE);
+  // A year past the end of the plan has no retired years to test, so it would score 100%.
+  const finalYear = lastYear(input);
+  const youngestLimit = Math.max(...people.map((p) => p.birthYear)) + LATEST_AGE;
+  const endYear = Math.min(finalYear, Math.max(youngestLimit, plannedYear));
+  if (endYear < startYear) return unanswered({ kind: "retired", odds: simulateOdds(input, 0) });
+
   const years = Array.from({ length: endYear - startYear + 1 }, (_, i) => at(startYear + i));
-  const planned = years.find((y) => y.year === plannedYear) ?? at(plannedYear);
+  const planned = years.find((y) => y.year === plannedYear) ?? null;
   const safe = years.find((y) => y.odds >= SAFE_ODDS);
 
   let state: AnswerState;
+  let bestExtra: { shift: number; extraMonthly: number | null } | null = null;
   if (!safe) {
     // Ties go to the later year: it leaves the most time to save the difference.
     const best = years.reduce((a, b) => (b.odds >= a.odds ? b : a));
     const extraMonthly = extraMonthlyFor(input, best.shift);
+    bestExtra = { shift: best.shift, extraMonthly };
     state = { kind: "none", bestYear: best.year, shift: best.shift, bestOdds: best.odds, extraMonthly };
   } else if (safe.year === startYear) {
     state = { kind: "now", odds: safe.odds };
   } else {
     state = { kind: "safe", ...safe };
+  }
+
+  let extraMonthlyForPlanned: number | null = null;
+  if (planned && planned.odds < SAFE_ODDS) {
+    // The search is the slow part, so don't repeat it for the same year.
+    extraMonthlyForPlanned =
+      bestExtra?.shift === planned.shift ? bestExtra.extraMonthly : extraMonthlyFor(input, planned.shift);
   }
 
   const cautious = years.find((y) => y.odds >= CAUTIOUS_ODDS);
@@ -83,7 +102,7 @@ export function answerPlan(input: SimInput): PlanAnswer {
     planned,
     cautious: cautious && cautious !== safe ? cautious : null,
     years,
-    extraMonthlyForPlanned: planned.odds < SAFE_ODDS ? extraMonthlyFor(input, planned.shift) : null,
+    extraMonthlyForPlanned,
   };
 }
 
@@ -114,18 +133,20 @@ export function formatOdds(odds: number): string {
 }
 
 /**
- * The extra monthly saving that makes this year safe, in $25 steps. Null when
- * even $20,000 a month isn't enough.
+ * The first extra monthly saving, to the next $25, that makes this year safe.
+ * Null when no step up to $20,000 does. More isn't always better: once a working
+ * partner's pay can't cover the saving, the odds fall again.
  */
 export function extraMonthlyFor(input: SimInput, shift: number): number | null {
   const isSafe = (extra: number) =>
     simulateOdds({ ...input, extraMonthlySavings: input.extraMonthlySavings + extra }, shift) >= SAFE_ODDS;
 
   if (isSafe(0)) return 0;
-  if (!isSafe(EXTRA_MAX)) return null;
+  const step = EXTRA_TRIES.findIndex(isSafe);
+  if (step === -1) return null;
 
-  let short = 0;
-  let enough = EXTRA_MAX / EXTRA_STEP;
+  let short = (EXTRA_TRIES[step - 1] ?? 0) / EXTRA_STEP;
+  let enough = EXTRA_TRIES[step] / EXTRA_STEP;
   while (enough - short > 1) {
     const middle = Math.floor((short + enough) / 2);
     if (isSafe(middle * EXTRA_STEP)) enough = middle;
@@ -136,7 +157,7 @@ export function extraMonthlyFor(input: SimInput, shift: number): number | null {
 
 function healthcarePhrase(input: SimInput): string | null {
   if (input.people.length === 0) return null;
-  const under65 = input.people.filter((p) => input.startYear - p.birthYear < 65);
+  const under65 = input.people.filter((p) => input.startYear - p.birthYear < 65 && p.retireAge < 65);
   const costs = under65.length > 0 ? under65.map((p) => p.healthcarePre65) : input.people.map((p) => p.healthcareFrom65);
   const low = Math.min(...costs);
   const high = Math.max(...costs);
@@ -154,8 +175,8 @@ export function assumptionLine(input: SimInput): string {
 }
 
 /**
- * People whose benefit assumes they work until they claim, but who stop sooner
- * and haven't entered the figure for stopping work.
+ * People whose benefit assumes they work until they claim, but who stop before
+ * claiming and before full retirement age, and haven't entered the figure for stopping work.
  */
 export function stopsBeforeClaiming(input: SimInput, shift: number): string[] {
   const retireYears = retirementYears(input, shift);
@@ -165,6 +186,7 @@ export function stopsBeforeClaiming(input: SimInput, shift: number): string[] {
       return (
         retireYear !== undefined &&
         retireYear < p.birthYear + p.claimAge &&
+        (retireYear - p.birthYear) * 12 < fullRetirementMonths(p.birthYear) &&
         p.ssMonthlyAtFra > 0 &&
         (p.ssStopWorkAge === null || p.ssStopWorkMonthly === null)
       );
