@@ -14,6 +14,7 @@
 // Verified against official IRS guidance:
 // - 2025: Rev. Proc. 2024-40, https://www.irs.gov/pub/irs-drop/rp-24-40.pdf
 // - 2026: Rev. Proc. 2025-32, https://www.irs.gov/pub/irs-drop/rp-25-32.pdf
+// - 2027: Rev. Proc. 2026-35
 
 import type { FilingStatus } from "@/generated/prisma/enums";
 
@@ -120,9 +121,56 @@ const TABLES: readonly YearTaxTable[] = Object.freeze([
         { rate: 12, from: 17_700 },
         { rate: 22, from: 67_450 },
         { rate: 24, from: 105_700 },
-        { rate: 32, from: 201_775 },
+        { rate: 32, from: 201_750 },
         { rate: 35, from: 256_200 },
         { rate: 37, from: 640_600 },
+      ]),
+    }),
+  }),
+  Object.freeze({
+    year: 2027,
+    standardDeduction: Object.freeze({
+      SINGLE: 16_600,
+      MARRIED_JOINT: 33_200,
+      MARRIED_SEPARATE: 16_600,
+      HEAD_OF_HOUSEHOLD: 24_925,
+    }),
+    brackets: Object.freeze({
+      SINGLE: Object.freeze([
+        { rate: 10, from: 0 },
+        { rate: 12, from: 12_800 },
+        { rate: 22, from: 52_025 },
+        { rate: 24, from: 109_125 },
+        { rate: 32, from: 208_325 },
+        { rate: 35, from: 264_550 },
+        { rate: 37, from: 661_375 },
+      ]),
+      MARRIED_JOINT: Object.freeze([
+        { rate: 10, from: 0 },
+        { rate: 12, from: 25_600 },
+        { rate: 22, from: 104_050 },
+        { rate: 24, from: 218_250 },
+        { rate: 32, from: 416_650 },
+        { rate: 35, from: 529_100 },
+        { rate: 37, from: 793_650 },
+      ]),
+      MARRIED_SEPARATE: Object.freeze([
+        { rate: 10, from: 0 },
+        { rate: 12, from: 12_800 },
+        { rate: 22, from: 52_025 },
+        { rate: 24, from: 109_125 },
+        { rate: 32, from: 208_325 },
+        { rate: 35, from: 264_550 },
+        { rate: 37, from: 396_825 },
+      ]),
+      HEAD_OF_HOUSEHOLD: Object.freeze([
+        { rate: 10, from: 0 },
+        { rate: 12, from: 18_250 },
+        { rate: 22, from: 69_650 },
+        { rate: 24, from: 109_100 },
+        { rate: 32, from: 208_300 },
+        { rate: 35, from: 264_550 },
+        { rate: 37, from: 661_350 },
       ]),
     }),
   }),
@@ -230,4 +278,25 @@ export function deferralSavings({
     effectiveRate: amount > 0 ? (saved / amount) * 100 : top.rate,
     crossesBracket: true,
   };
+}
+
+/** Federal income tax on ordinary income after the standard deduction. */
+export function federalIncomeTax({
+  grossIncome,
+  filingStatus,
+  year,
+}: {
+  grossIncome: number;
+  filingStatus: FilingStatus;
+  year: number;
+}): number {
+  const { table } = getTaxTableForYear(year);
+  const status = statusKey(filingStatus);
+  const taxableIncome = Math.max(0, grossIncome - table.standardDeduction[status]);
+  const brackets = table.brackets[status];
+
+  return brackets.reduce((tax, { rate, from }, i) => {
+    const to = brackets[i + 1]?.from ?? Infinity;
+    return tax + Math.max(0, Math.min(taxableIncome, to) - from) * (rate / 100);
+  }, 0);
 }

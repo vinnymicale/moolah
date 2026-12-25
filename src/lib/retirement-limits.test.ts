@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { getLimitsForYear, KNOWN_LIMIT_YEARS } from "./retirement-limits";
+import {
+  electiveDeferralLimit,
+  getLimitsForYear,
+  hsaLimit,
+  iraLimit,
+  KNOWN_LIMIT_YEARS,
+  simpleDeferralLimit,
+} from "./retirement-limits";
 
 describe("getLimitsForYear", () => {
   it("returns exact limits for a known year without the fallback flag", () => {
@@ -62,5 +69,67 @@ describe("getLimitsForYear", () => {
 
     const second = getLimitsForYear(year);
     expect(second.limits.electiveDeferral).toBe(original);
+  });
+});
+
+describe("limits by age, 2027", () => {
+  const { limits, isFallback } = getLimitsForYear(2027);
+
+  it("is a known year", () => {
+    expect(isFallback).toBe(false);
+  });
+
+  it.each([
+    // age, elective deferral, SIMPLE, IRA
+    [49, 25_500, 17_500, 7_500],
+    [50, 34_000, 21_500, 8_600],
+    [59, 34_000, 21_500, 8_600],
+    [60, 37_250, 22_750, 8_600],
+    [63, 37_250, 22_750, 8_600],
+    [64, 34_000, 21_500, 8_600],
+  ])("at age %i", (age, deferral, simple, ira) => {
+    expect(electiveDeferralLimit(limits, age)).toBe(deferral);
+    expect(simpleDeferralLimit(limits, age)).toBe(simple);
+    expect(iraLimit(limits, age)).toBe(ira);
+  });
+
+  it.each([
+    // age, self-only, family
+    [49, 4_500, 9_000],
+    [50, 4_500, 9_000],
+    [54, 4_500, 9_000],
+    [55, 5_500, 10_000],
+    [59, 5_500, 10_000],
+    [60, 5_500, 10_000],
+    [63, 5_500, 10_000],
+    [64, 5_500, 10_000],
+  ])("HSA at age %i", (age, self, family) => {
+    expect(hsaLimit(limits, age, false)).toBe(self);
+    expect(hsaLimit(limits, age, true)).toBe(family);
+  });
+});
+
+describe("limit table", () => {
+  it.each([
+    [2025, 23_500, 31_000, 34_750, 70_000, 7_000, 8_000, 16_500, 20_000, 21_750, 4_300, 8_550],
+    [2026, 24_500, 32_500, 35_750, 72_000, 7_500, 8_600, 17_000, 21_000, 22_250, 4_400, 8_750],
+    [2027, 25_500, 34_000, 37_250, 75_000, 7_500, 8_600, 17_500, 21_500, 22_750, 4_500, 9_000],
+  ])("matches the published %i figures", (year, ...expected) => {
+    const { limits } = getLimitsForYear(year);
+    expect([
+      limits.electiveDeferral,
+      limits.electiveDeferralCatchUp,
+      limits.electiveDeferralAge60To63,
+      limits.totalAdditions,
+      limits.iraContribution,
+      limits.iraCatchUp,
+      limits.simpleDeferral,
+      limits.simpleCatchUp,
+      limits.simpleAge60To63,
+      limits.hsaSelf,
+      limits.hsaFamily,
+    ]).toEqual(expected);
+    expect(limits.hsaCatchUp).toBe(1_000);
+    expect(limits.hsaCatchUpAge).toBe(55);
   });
 });
