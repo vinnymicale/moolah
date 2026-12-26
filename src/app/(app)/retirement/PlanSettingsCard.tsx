@@ -9,7 +9,7 @@ import type { PlanSettingsDTO } from "@/lib/queries/retirement-plan";
 import { SS_CUT_PRESET } from "@/lib/retirement-plan/types";
 import { CheckboxField, Field, InputField, SummaryItem } from "./SettingsFields";
 
-const FILING_STATUS_LABELS: Record<FilingStatus, string> = {
+export const FILING_STATUS_LABELS: Record<FilingStatus, string> = {
   SINGLE: "Single",
   MARRIED_JOINT: "Married, filing jointly",
   MARRIED_SEPARATE: "Married, filing separately",

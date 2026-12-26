@@ -169,3 +169,9 @@ export function totalFor(lines: SpendingLine[], includedKeys: Set<string>): numb
   const total = sumMoney(lines.filter((l) => includedKeys.has(l.key)).map((l) => l.annual));
   return Math.round(total / TOTAL_STEP) * TOTAL_STEP;
 }
+
+/** The suggestion with loan payments counted, for a plan that has no dated cost covering them yet. */
+export function withLoans({ lines }: SpendingSuggestion): number {
+  const counted = lines.filter((l) => l.included || l.reason === "loan");
+  return totalFor(lines, new Set(counted.map((l) => l.key)));
+}

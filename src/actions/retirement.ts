@@ -7,40 +7,24 @@ import { requireCapability } from "@/lib/household";
 import { assertOwned } from "@/lib/ownership";
 import { parseISODay } from "@/lib/dates";
 import { moneyInput } from "@/lib/money";
-import { matchTiersSchema } from "@/lib/retirement-types";
+import {
+  contributionSourceSchema,
+  employerMatchSchema,
+  scheduleColumns,
+  scheduleSchema,
+  type EmployerMatchInput,
+  type ScheduleInput,
+} from "@/lib/retirement-plan/inputs";
 import { run, UserError, type ActionResult } from "@/lib/action-result";
 import { isDemoMode } from "@/lib/demo-guard";
 
 const CURRENT_YEAR = new Date().getUTCFullYear();
 
-const sourceSchema = z.enum([
-  "EMPLOYEE_PRETAX",
-  "EMPLOYEE_ROTH",
-  "EMPLOYER_MATCH",
-  "AFTER_TAX",
-  "ROLLOVER",
-]);
-
-const planSchema = z.object({
-  birthYear: z.coerce.number().int().min(1900).max(CURRENT_YEAR),
-  targetRetirementAge: z.coerce.number().int().min(30).max(100),
-  expectedReturn: z.coerce.number().min(-20).max(30),
-  inflationRate: z.coerce.number().min(0).max(20),
-  incomeReplacementRatio: z.coerce.number().min(1).max(200),
-  safeWithdrawalRate: z.coerce.number().min(0.5).max(20),
-  expectedSocialSecurityMonthly: moneyInput.pipe(z.number().min(0)),
-  currentAnnualSalary: moneyInput.pipe(z.number().min(0)),
-  salaryGrowthRate: z.coerce.number().min(-10).max(20),
-  filingStatus: z
-    .enum(["SINGLE", "MARRIED_JOINT", "MARRIED_SEPARATE", "HEAD_OF_HOUSEHOLD"])
-    .default("SINGLE"),
-});
-
 const contributionSchema = z.object({
   financialAccountId: z.string().min(1),
   date: z.string().min(1),
   amount: moneyInput.pipe(z.number().positive("Amount must be greater than zero")),
-  source: sourceSchema,
+  source: contributionSourceSchema,
   // Only meaningful when it differs from the deposit year; null means "use the
   // deposit year". Bounded to the deposit year or the one before it, since
   // that's the only backdating the IRS allows.
@@ -48,34 +32,6 @@ const contributionSchema = z.object({
   transactionId: z.string().optional().nullable(),
   note: z.string().max(200).optional().nullable(),
 });
-
-// A schedule states its size either in dollars or as a percent of salary, never
-// both. The percent basis exists because payroll deferrals are usually set as a
-// percentage, and a rounded dollar equivalent reads back as slightly under the
-// intended rate.
-const scheduleSchema = z
-  .object({
-    financialAccountId: z.string().min(1),
-    basis: z.enum(["AMOUNT", "PERCENT_OF_SALARY"]).default("AMOUNT"),
-    amount: moneyInput.pipe(z.number().positive("Amount must be greater than zero")).optional().nullable(),
-    percentOfSalary: z.coerce
-      .number()
-      .gt(0, "Percent must be greater than zero")
-      .max(100, "Percent cannot exceed 100")
-      .optional()
-      .nullable(),
-    source: sourceSchema,
-    frequency: z.enum(["DAILY", "WEEKLY", "BIWEEKLY", "MONTHLY", "YEARLY"]),
-    interval: z.coerce.number().int().min(1).max(52),
-    startDate: z.string().min(1),
-    endDate: z.string().optional().nullable(),
-    dayOfMonth: z.coerce.number().int().min(1).max(31).optional().nullable(),
-    weekday: z.coerce.number().int().min(0).max(6).optional().nullable(),
-  })
-  .refine((d) => (d.basis === "PERCENT_OF_SALARY" ? d.percentOfSalary != null : d.amount != null), {
-    message: "Enter an amount for a dollar schedule, or a percent for a percent-of-salary one",
-    path: ["amount"],
-  });
 
 // A zero amount clears the row rather than storing it, so "I contributed
 // nothing to Roth this year" and "I haven't filled this in" stay the same state.
@@ -85,23 +41,14 @@ const ytdContributionSchema = z.object({
   entries: z
     .array(
       z.object({
-        source: sourceSchema,
+        source: contributionSourceSchema,
         amount: moneyInput.pipe(z.number().min(0)),
       }),
     )
     .min(1),
 });
 
-const employerMatchSchema = z.object({
-  financialAccountId: z.string().min(1),
-  tiers: matchTiersSchema.min(1, "Add at least one match tier"),
-  annualCap: moneyInput.pipe(z.number().min(0)).optional().nullable(),
-});
-
-export type RetirementPlanInput = z.input<typeof planSchema>;
 export type ContributionInput = z.input<typeof contributionSchema>;
-export type ScheduleInput = z.input<typeof scheduleSchema>;
-export type EmployerMatchInput = z.input<typeof employerMatchSchema>;
 export type YtdContributionInput = z.input<typeof ytdContributionSchema>;
 
 /** Throws unless the account exists and belongs to the user. */
@@ -115,7 +62,7 @@ async function assertOwnsAccount(householdId: string, financialAccountId: string
 
 /**
  * A percent-of-salary schedule reads its owner's salary. Skipped until the
- * household has people, because the setup wizard saves schedules first.
+ * household has people, who are the only possible owners.
  */
 async function assertSalaryKnown(householdId: string, data: z.output<typeof scheduleSchema>): Promise<void> {
   if (data.basis !== "PERCENT_OF_SALARY") return;
@@ -125,35 +72,6 @@ async function assertSalaryKnown(householdId: string, data: z.output<typeof sche
     select: { personId: true },
   });
   if (!settings?.personId) throw new UserError("Choose who owns this account first.");
-}
-
-export async function saveRetirementPlanAction(
-  input: RetirementPlanInput,
-): Promise<ActionResult> {
-  if (isDemoMode()) return { ok: true };
-  return run(async () => {
-    const { householdId } = await requireCapability("MANAGE_RETIREMENT");
-    const data = planSchema.parse(input);
-    await prisma.retirementPlan.upsert({
-      where: { householdId },
-      create: { householdId, ...data },
-      update: data,
-    });
-    revalidatePaths();
-  });
-}
-
-/** Marks the wizard finished, which is what switches /retirement from wizard to page. */
-export async function completeWizardAction(): Promise<ActionResult> {
-  if (isDemoMode()) return { ok: true };
-  return run(async () => {
-    const { householdId } = await requireCapability("MANAGE_RETIREMENT");
-    await prisma.retirementPlan.update({
-      where: { householdId },
-      data: { completedAt: new Date() },
-    });
-    revalidatePaths();
-  });
 }
 
 export async function createContributionAction(input: ContributionInput): Promise<ActionResult> {
@@ -211,20 +129,7 @@ export async function createScheduleAction(input: ScheduleInput): Promise<Action
     await assertOwnsAccount(householdId, data.financialAccountId);
     await assertSalaryKnown(householdId, data);
     await prisma.contributionSchedule.create({
-      data: {
-        householdId,
-        financialAccountId: data.financialAccountId,
-        basis: data.basis,
-        amount: data.basis === "PERCENT_OF_SALARY" ? null : data.amount,
-        percentOfSalary: data.basis === "PERCENT_OF_SALARY" ? data.percentOfSalary : null,
-        source: data.source,
-        frequency: data.frequency,
-        interval: data.interval,
-        startDate: parseISODay(data.startDate),
-        endDate: data.endDate ? parseISODay(data.endDate) : null,
-        dayOfMonth: data.dayOfMonth ?? null,
-        weekday: data.weekday ?? null,
-      },
+      data: { householdId, ...scheduleColumns(data) },
     });
     revalidatePaths();
   });
@@ -249,19 +154,7 @@ export async function updateScheduleAction(
     await assertSalaryKnown(householdId, data);
     await prisma.contributionSchedule.update({
       where: { id },
-      data: {
-        financialAccountId: data.financialAccountId,
-        basis: data.basis,
-        amount: data.basis === "PERCENT_OF_SALARY" ? null : data.amount,
-        percentOfSalary: data.basis === "PERCENT_OF_SALARY" ? data.percentOfSalary : null,
-        source: data.source,
-        frequency: data.frequency,
-        interval: data.interval,
-        startDate: parseISODay(data.startDate),
-        endDate: data.endDate ? parseISODay(data.endDate) : null,
-        dayOfMonth: data.dayOfMonth ?? null,
-        weekday: data.weekday ?? null,
-      },
+      data: scheduleColumns(data),
     });
     revalidatePaths();
   });

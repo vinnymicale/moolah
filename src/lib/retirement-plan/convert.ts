@@ -7,7 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { toNumber } from "@/lib/money";
 import { loadSpendingTxns } from "@/lib/queries/retirement-spending";
 import { defaultIncluded, defaultIsRoth, defaultKind } from "./account-kinds";
-import { suggestSpending, totalFor } from "./spending";
+import { suggestSpending, withLoans } from "./spending";
 
 /** Creates the household's first person from its old plan. Safe to call on every load. */
 export async function ensurePeople(householdId: string, todayISO: string): Promise<void> {
@@ -93,7 +93,5 @@ export async function ensurePeople(householdId: string, todayISO: string): Promi
 /** Null without enough history. Loan payments count, since no dated cost covers them yet. */
 async function yearlySpending(householdId: string, todayISO: string): Promise<number | null> {
   const suggestion = suggestSpending(await loadSpendingTxns(householdId, todayISO), todayISO);
-  if (!suggestion) return null;
-  const counted = suggestion.lines.filter((l) => l.included || l.reason === "loan");
-  return totalFor(suggestion.lines, new Set(counted.map((l) => l.key)));
+  return suggestion && withLoans(suggestion);
 }

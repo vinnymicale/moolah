@@ -2,7 +2,8 @@
 // "use server" module can only export async functions.
 
 import { z } from "zod";
-import { normalizeMoneyString } from "@/lib/money";
+import { parseISODay } from "@/lib/dates";
+import { moneyInput, normalizeMoneyString } from "@/lib/money";
 import { ACCOUNT_KINDS } from "./account-kinds";
 import type { ItemEnd, ItemStart } from "./types";
 
@@ -151,7 +152,90 @@ export const planSettingsSchema = z.object({
   partnerCoverage: yesNo("Choose whether a working partner covers healthcare."),
 });
 
+export const contributionSourceSchema = z.enum([
+  "EMPLOYEE_PRETAX",
+  "EMPLOYEE_ROTH",
+  "EMPLOYER_MATCH",
+  "AFTER_TAX",
+  "ROLLOVER",
+]);
+
+// A schedule states its size either in dollars or as a percent of salary, never
+// both. The percent basis exists because payroll deferrals are usually set as a
+// percentage, and a rounded dollar equivalent reads back as slightly under the
+// intended rate.
+export const scheduleSchema = z
+  .object({
+    financialAccountId: z.string().min(1),
+    basis: z.enum(["AMOUNT", "PERCENT_OF_SALARY"]).default("AMOUNT"),
+    amount: moneyInput.pipe(z.number().positive("Amount must be greater than zero")).optional().nullable(),
+    percentOfSalary: z.coerce
+      .number()
+      .gt(0, "Percent must be greater than zero")
+      .max(100, "Percent cannot exceed 100")
+      .optional()
+      .nullable(),
+    source: contributionSourceSchema,
+    frequency: z.enum(["DAILY", "WEEKLY", "BIWEEKLY", "MONTHLY", "YEARLY"]),
+    interval: z.coerce.number().int().min(1).max(52),
+    startDate: z.string().min(1),
+    endDate: z.string().optional().nullable(),
+    dayOfMonth: z.coerce.number().int().min(1).max(31).optional().nullable(),
+    weekday: z.coerce.number().int().min(0).max(6).optional().nullable(),
+  })
+  .refine((d) => (d.basis === "PERCENT_OF_SALARY" ? d.percentOfSalary != null : d.amount != null), {
+    message: "Enter an amount for a dollar schedule, or a percent for a percent-of-salary one",
+    path: ["amount"],
+  });
+
+/** Saves only the size its basis uses, so a row never carries both. */
+export function scheduleColumns(data: z.output<typeof scheduleSchema>) {
+  const percent = data.basis === "PERCENT_OF_SALARY";
+  return {
+    financialAccountId: data.financialAccountId,
+    basis: data.basis,
+    amount: percent ? null : data.amount,
+    percentOfSalary: percent ? data.percentOfSalary : null,
+    source: data.source,
+    frequency: data.frequency,
+    interval: data.interval,
+    startDate: parseISODay(data.startDate),
+    endDate: data.endDate ? parseISODay(data.endDate) : null,
+    dayOfMonth: data.dayOfMonth ?? null,
+    weekday: data.weekday ?? null,
+  };
+}
+
+const matchTierInputSchema = z.object({
+  matchPercent: numberBetween("The match", 0, 500),
+  upToPercentOfSalary: numberBetween("The share of salary matched", 0.01, 100),
+});
+
+export const employerMatchSchema = z.object({
+  financialAccountId: z.string().min(1),
+  tiers: z.array(matchTierInputSchema).min(1, "Add at least one match tier").max(5),
+  annualCap: moneyInput.pipe(z.number().min(0)).optional().nullable(),
+});
+
+/** Everything the setup wizard collects, saved together or not at all. */
+export const setupSchema = z.object({
+  people: z.array(personSchema).min(1, "Add at least one person."),
+  accounts: z.array(
+    accountSettingsSchema.omit({ personId: true }).extend({
+      financialAccountId: z.string().min(1),
+      /** Position in `people`, who have no ids yet. Null means joint. */
+      owner: z.number().int().min(0).nullable(),
+    }),
+  ),
+  schedules: z.array(scheduleSchema),
+  matches: z.array(employerMatchSchema),
+  settings: planSettingsSchema,
+});
+
 export type PersonInput = z.input<typeof personSchema>;
 export type AccountSettingsInput = z.input<typeof accountSettingsSchema>;
 export type ItemInput = z.input<typeof itemSchema>;
 export type PlanSettingsInput = z.input<typeof planSettingsSchema>;
+export type ScheduleInput = z.input<typeof scheduleSchema>;
+export type EmployerMatchInput = z.input<typeof employerMatchSchema>;
+export type SetupInput = z.input<typeof setupSchema>;

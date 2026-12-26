@@ -26,6 +26,7 @@ import { createContributionAction, createScheduleAction } from "@/actions/retire
 import {
   deleteItemAction,
   deletePersonAction,
+  finishSetupAction,
   saveAccountSettingsAction,
   saveItemAction,
   savePersonAction,
@@ -40,6 +41,8 @@ import { GET as exportCsv } from "@/app/(app)/transactions/export/route";
 import { GET as exportAttachments } from "@/app/(app)/transactions/attachments/route";
 import { runBackupNowAction } from "@/actions/backup";
 import { LocalDestination } from "@/lib/backup/local";
+import { getRetirementPlanView } from "@/lib/queries/retirement-plan";
+import type { SetupInput } from "@/lib/retirement-plan/inputs";
 import { refreshToken } from "@/lib/session-token";
 import type { Capability } from "@/lib/capabilities";
 
@@ -197,6 +200,162 @@ describe("the shared retirement plan", () => {
     ]);
     expect(await prisma.retirementItem.findMany()).toMatchObject([{ id: itemId, start: item.start, end: item.end }]);
     expect(await prisma.retirementAccountSettings.findMany()).toMatchObject([{ personId: mine.id, kind: "K401" }]);
+  });
+});
+
+describe("setting up the retirement plan", () => {
+  const alex = {
+    name: "Alex",
+    userId: null as string | null,
+    birthYear: 1990,
+    retireAge: 65,
+    salary: "100,000",
+    salaryGrowthRate: 0,
+    ssMonthlyAtFra: 2_000,
+    ssStopWorkAge: null,
+    ssStopWorkMonthly: null,
+    claimAge: 67,
+    healthcarePre65: 18_000,
+    healthcareFrom65: 7_500,
+    hsaFamily: false,
+  };
+  let work: string;
+  let brokerage: string;
+  let input: SetupInput;
+
+  beforeEach(async () => {
+    const add = async (name: string, type: "RETIREMENT" | "INVESTMENT") =>
+      (await prisma.financialAccount.create({ data: { householdId, name, type, currentBalance: 50_000 } })).id;
+    work = await add("Work plan", "RETIREMENT");
+    brokerage = await add("Brokerage", "INVESTMENT");
+    const details = { included: true, isRoth: false, governmental: true, rothContributions: 0 };
+    input = {
+      people: [{ ...alex, userId: ownerId }, { ...alex, name: "Kim", birthYear: 1992 }],
+      accounts: [
+        { ...details, financialAccountId: work, owner: 1, kind: "K401" },
+        { ...details, financialAccountId: brokerage, owner: null, kind: "BROKERAGE" },
+      ],
+      schedules: [
+        {
+          ...monthly,
+          financialAccountId: work,
+          basis: "PERCENT_OF_SALARY",
+          percentOfSalary: 6,
+          source: "EMPLOYEE_PRETAX",
+          startDate: "2026-12-21",
+        },
+      ],
+      matches: [{ financialAccountId: work, tiers: [{ matchPercent: 100, upToPercentOfSalary: 3 }], annualCap: null }],
+      settings: {
+        annualSpending: "60,000",
+        taxAllowancePercent: 10,
+        healthcareGrowth: 1.5,
+        ssCutPercent: 0,
+        ssCutStartYear: 2033,
+        volatility: 12,
+        planToAge: 95,
+        expectedReturn: 7,
+        inflationRate: 3,
+        filingStatus: "MARRIED_JOINT",
+        partnerCoverage: true,
+      },
+    };
+  });
+
+  const view = () =>
+    getRetirementPlanView({ householdId, todayISO: "2026-12-21", viewerId: ownerId, canViewTransactions: true });
+
+  async function expectNothingSaved() {
+    const counts = await Promise.all([
+      prisma.retirementPerson.count(),
+      prisma.retirementAccountSettings.count(),
+      prisma.contributionSchedule.count(),
+      prisma.employerMatch.count(),
+      prisma.retirementPlan.count(),
+    ]);
+    expect(counts).toEqual([0, 0, 0, 0, 0]);
+  }
+
+  it("saves everything, and the wizard never comes back", async () => {
+    expect((await view()).status).toBe("setup");
+    expect(await finishSetupAction(input)).toMatchObject({ ok: true });
+
+    const [first, second] = await prisma.retirementPerson.findMany({ orderBy: { sortOrder: "asc" } });
+    expect(first).toMatchObject({ name: "Alex", userId: ownerId });
+    expect(second).toMatchObject({ name: "Kim", userId: null });
+    const saved = await prisma.retirementAccountSettings.findMany();
+    expect(new Map(saved.map((a) => [a.financialAccountId, a.personId]))).toEqual(
+      new Map([[work, second.id], [brokerage, null]]),
+    );
+    expect(await prisma.contributionSchedule.findMany()).toMatchObject([{ householdId, financialAccountId: work }]);
+    expect(await prisma.employerMatch.findMany()).toMatchObject([{ householdId, financialAccountId: work }]);
+    const plan = await prisma.retirementPlan.findUniqueOrThrow({ where: { householdId } });
+    expect(Number(plan.annualSpending)).toBe(60_000);
+    for (const date of [plan.completedAt, plan.convertedAt, plan.reviewedAt]) expect(date).toBeInstanceOf(Date);
+
+    expect(await view()).toMatchObject({ status: "ready", needsReview: false, people: [{ isViewer: true }, {}] });
+  });
+
+  it("saves nothing when one schedule is invalid", async () => {
+    const other = await makeHousehold("Other");
+    const theirs = await prisma.financialAccount.create({
+      data: { householdId: other.householdId, name: "Theirs", type: "RETIREMENT" },
+    });
+    const [schedule] = input.schedules;
+    const withSchedule = (over: object) =>
+      finishSetupAction({ ...input, schedules: [schedule, { ...schedule, ...over }] });
+
+    expect(await withSchedule({ financialAccountId: theirs.id })).toEqual({ ok: false, error: "Account not found" });
+    expect((await withSchedule({ percentOfSalary: "" })).ok).toBe(false);
+    expect((await withSchedule({ financialAccountId: brokerage })).ok).toBe(false);
+    await expectNothingSaved();
+  });
+
+  it("saves nothing when a write fails partway", async () => {
+    await prisma.$executeRawUnsafe(
+      `ALTER TABLE "ContributionSchedule" ADD CONSTRAINT "test_reject" CHECK (false) NOT VALID`,
+    );
+    try {
+      expect((await finishSetupAction(input)).ok).toBe(false);
+    } finally {
+      await prisma.$executeRawUnsafe(`ALTER TABLE "ContributionSchedule" DROP CONSTRAINT "test_reject"`);
+    }
+    await expectNothingSaved();
+  });
+
+  it("creates people once, even when sent twice at the same time", async () => {
+    const already = { ok: false, error: "This plan is already set up." };
+    const results = await Promise.all([finishSetupAction(input), finishSetupAction(input)]);
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results).toContainEqual(already);
+    expect(await finishSetupAction(input)).toEqual(already);
+    expect(await prisma.retirementPerson.count()).toBe(2);
+    expect(await prisma.contributionSchedule.count()).toBe(1);
+  });
+
+  it("works for a completed plan that has no birth year to convert", async () => {
+    await prisma.retirementPlan.create({ data: { householdId, completedAt: new Date("2026-01-01") } });
+    expect((await view()).status).toBe("setup");
+    expect(await finishSetupAction(input)).toMatchObject({ ok: true });
+    expect((await view()).status).toBe("ready");
+  });
+
+  it("needs an owner for a percent-of-salary contribution saved earlier", async () => {
+    await prisma.contributionSchedule.create({
+      data: {
+        ...monthly,
+        householdId,
+        financialAccountId: brokerage,
+        basis: "PERCENT_OF_SALARY",
+        percentOfSalary: 5,
+        source: "AFTER_TAX",
+        startDate: new Date("2026-01-01"),
+      },
+    });
+    expect(await finishSetupAction(input)).toEqual({
+      ok: false,
+      error: "Brokerage has a percent-of-salary contribution, so it needs one owner.",
+    });
   });
 });
 

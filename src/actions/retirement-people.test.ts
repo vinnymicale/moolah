@@ -14,13 +14,15 @@ vi.mock("@/lib/demo-guard", () => ({ isDemoMode: () => demoMode.value }));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    retirementPerson: { findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
-    retirementAccountSettings: { findFirst: vi.fn(), upsert: vi.fn() },
+    $transaction: vi.fn(),
+    retirementPerson: { count: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
+    retirementAccountSettings: { findFirst: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn(), createMany: vi.fn() },
     retirementItem: { findFirst: vi.fn(), count: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
     retirementPlan: { findUnique: vi.fn(), upsert: vi.fn(), updateMany: vi.fn() },
-    financialAccount: { findFirst: vi.fn() },
+    financialAccount: { findFirst: vi.fn(), findMany: vi.fn() },
     householdMember: { findFirst: vi.fn() },
-    contributionSchedule: { count: vi.fn() },
+    contributionSchedule: { count: vi.fn(), findMany: vi.fn(), createMany: vi.fn() },
+    employerMatch: { upsert: vi.fn() },
   },
 }));
 
@@ -28,6 +30,7 @@ import {
   confirmReviewAction,
   deleteItemAction,
   deletePersonAction,
+  finishSetupAction,
   saveAccountSettingsAction,
   saveItemAction,
   savePersonAction,
@@ -93,6 +96,23 @@ const planSettings = {
   filingStatus: "SINGLE" as const,
   partnerCoverage: true,
 };
+const setup = {
+  people: [person, { ...person, name: "Alex" }],
+  accounts: [{ ...accountSettings, financialAccountId: "a1", owner: 0 }],
+  schedules: [
+    {
+      financialAccountId: "a1",
+      basis: "AMOUNT" as const,
+      amount: 500,
+      source: "EMPLOYEE_PRETAX" as const,
+      frequency: "MONTHLY" as const,
+      interval: 1,
+      startDate: "2026-12-21",
+    },
+  ],
+  matches: [{ financialAccountId: "a1", tiers: [{ matchPercent: 100, upToPercentOfSalary: 3 }] }],
+  settings: planSettings,
+};
 
 const everyAction = [
   ["savePerson", () => savePersonAction(null, person)],
@@ -102,6 +122,7 @@ const everyAction = [
   ["deleteItem", () => deleteItemAction("i1")],
   ["savePlanSettings", () => savePlanSettingsAction(planSettings)],
   ["confirmReview", () => confirmReviewAction()],
+  ["finishSetup", () => finishSetupAction(setup)],
 ] as const;
 
 const writes = () =>
@@ -110,6 +131,10 @@ const writes = () =>
     people.update,
     people.delete,
     settings.upsert,
+    settings.deleteMany,
+    settings.createMany,
+    schedules.createMany,
+    vi.mocked(prisma.employerMatch).upsert,
     items.create,
     items.update,
     items.delete,
@@ -138,6 +163,12 @@ beforeEach(() => {
   items.update.mockResolvedValue({ id: "i1" } as never);
   plan.findUnique.mockResolvedValue({ planToAge: 95 } as never);
   plan.updateMany.mockResolvedValue({ count: 1 });
+  vi.mocked(prisma.$transaction as unknown as (work: (tx: unknown) => unknown) => unknown).mockImplementation((work) =>
+    work(prisma),
+  );
+  people.count.mockResolvedValue(0);
+  account.findMany.mockResolvedValue([{ id: "a1", name: "Work plan", type: "RETIREMENT" }] as never);
+  schedules.findMany.mockResolvedValue([]);
 });
 
 describe.each(everyAction)("%s", (_, act) => {
@@ -428,6 +459,40 @@ describe("plan settings", () => {
   });
 });
 
+describe("first-time setup", () => {
+  const [account1] = setup.accounts;
+  const linked = { ...person, userId: "u1" };
+
+  it.each([
+    ["no people", { people: [] }, "Add at least one person."],
+    ["a birth year in the future", { people: [{ ...person, birthYear: 2027 }] }, "Birth year can't be in the future."],
+    ["a blank salary", { people: [{ ...person, salary: "" }] }, "Salary must be an amount, like 1,200."],
+    ["one login for two people", { people: [linked, linked] }, "Each login can be linked to one person."],
+    ["a workplace plan with no owner", { accounts: [{ ...account1, owner: null }] }, "Choose who owns Work plan."],
+    ["an owner who isn't in the list", { accounts: [{ ...account1, owner: 2 }] }, "Choose who owns Work plan."],
+    ["blank spending", { settings: { ...planSettings, annualSpending: "" } }, "Yearly spending must be an amount, like 1,200."],
+    ["a plan-to age already reached", { people: [{ ...person, birthYear: 1920 }] }, "The plan-to age must be above the youngest person's age, 106."],
+    ["a cut starting in the past", { settings: { ...planSettings, ssCutStartYear: 2020 } }, "The Social Security cut can't start before this year."],
+    [
+      "a blank match",
+      { matches: [{ financialAccountId: "a1", tiers: [{ matchPercent: "", upToPercentOfSalary: 3 }] }] },
+      "The match must be a number from 0 to 500.",
+    ],
+  ])("rejects %s", async (_, over, error) => {
+    expect(await finishSetupAction({ ...setup, ...over })).toEqual({ ok: false, error });
+  });
+
+  it("rejects an account that is a debt", async () => {
+    account.findMany.mockResolvedValue([{ id: "a1", name: "Loan", type: "LOAN" }] as never);
+    expect((await finishSetupAction(setup)).ok).toBe(false);
+  });
+
+  it("lets a left-out account have no owner", async () => {
+    const accounts = [{ ...account1, owner: null, included: false }];
+    expect(await finishSetupAction({ ...setup, accounts })).toMatchObject({ ok: true });
+  });
+});
+
 describe("audit summaries", () => {
   it("never carry an amount", async () => {
     await savePersonAction(null, person);
@@ -439,7 +504,8 @@ describe("audit summaries", () => {
     await savePlanSettingsAction(planSettings);
     await saveAccountSettingsAction("a1", { ...accountSettings, kind: "ROTH_IRA", rothContributions: 456_789 });
     await deletePersonAction("p1");
+    await finishSetupAction(setup);
     for (const [entry] of audit.mock.calls) expect(entry.summary).not.toMatch(/\d/);
-    expect(audit).toHaveBeenCalledTimes(8);
+    expect(audit).toHaveBeenCalledTimes(9);
   });
 });

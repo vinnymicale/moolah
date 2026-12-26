@@ -1,6 +1,5 @@
-// Action-layer tests: demo-mode short-circuit, ownership checks, schema
-// validation, and the wizard's completedAt handling, with side-effecting
-// imports stubbed.
+// Action-layer tests: demo-mode short-circuit, ownership checks and schema
+// validation, with side-effecting imports stubbed.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -12,7 +11,6 @@ vi.mock("@/lib/demo-guard", () => ({ isDemoMode: () => demoMode.value }));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    retirementPlan: { upsert: vi.fn(), update: vi.fn(), findUnique: vi.fn() },
     financialAccount: { findFirst: vi.fn() },
     contribution: { create: vi.fn(), findFirst: vi.fn(), delete: vi.fn() },
     contributionSchedule: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
@@ -25,8 +23,6 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 import {
-  saveRetirementPlanAction,
-  completeWizardAction,
   createContributionAction,
   deleteContributionAction,
   createScheduleAction,
@@ -40,24 +36,11 @@ import { prisma } from "@/lib/prisma";
 import { requireCapability } from "@/lib/household";
 
 const householdMock = vi.mocked(requireCapability);
-const plan = vi.mocked(prisma.retirementPlan);
 const account = vi.mocked(prisma.financialAccount);
 const contribution = vi.mocked(prisma.contribution);
 const schedule = vi.mocked(prisma.contributionSchedule);
 const match = vi.mocked(prisma.employerMatch);
 const ytd = vi.mocked(prisma.ytdContribution);
-
-const validPlan = {
-  birthYear: 1990,
-  targetRetirementAge: 65,
-  expectedReturn: 7,
-  inflationRate: 3,
-  incomeReplacementRatio: 80,
-  safeWithdrawalRate: 4,
-  expectedSocialSecurityMonthly: 0,
-  currentAnnualSalary: 100_000,
-  salaryGrowthRate: 0,
-};
 
 const validContribution = {
   financialAccountId: "a1",
@@ -79,54 +62,9 @@ describe("demo-mode guard", () => {
     demoMode.value = true;
   });
 
-  it("short-circuits plan saves without writing", async () => {
-    expect(await saveRetirementPlanAction(validPlan)).toEqual({ ok: true });
-    expect(plan.upsert).not.toHaveBeenCalled();
-  });
-
   it("short-circuits contribution creation without writing", async () => {
     expect(await createContributionAction(validContribution)).toEqual({ ok: true });
     expect(contribution.create).not.toHaveBeenCalled();
-  });
-});
-
-describe("saveRetirementPlanAction", () => {
-  it("upserts the plan for the current user", async () => {
-    const r = await saveRetirementPlanAction(validPlan);
-    expect(r).toEqual({ ok: true });
-    expect(plan.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { householdId: "h1" } }),
-    );
-  });
-
-  it("rejects an implausible birth year", async () => {
-    const r = await saveRetirementPlanAction({ ...validPlan, birthYear: 1200 });
-    expect(r.ok).toBe(false);
-  });
-
-  it("rejects a retirement age below 30", async () => {
-    const r = await saveRetirementPlanAction({ ...validPlan, targetRetirementAge: 12 });
-    expect(r.ok).toBe(false);
-  });
-
-  it("rejects a negative salary", async () => {
-    const r = await saveRetirementPlanAction({ ...validPlan, currentAnnualSalary: -1 });
-    expect(r.ok).toBe(false);
-  });
-
-  it("does not set completedAt", async () => {
-    await saveRetirementPlanAction(validPlan);
-    const arg = plan.upsert.mock.calls[0][0] as { create: Record<string, unknown> };
-    expect(arg.create.completedAt).toBeUndefined();
-  });
-});
-
-describe("completeWizardAction", () => {
-  it("stamps completedAt", async () => {
-    const r = await completeWizardAction();
-    expect(r).toEqual({ ok: true });
-    const arg = plan.update.mock.calls[0][0] as { data: { completedAt: Date } };
-    expect(arg.data.completedAt).toBeInstanceOf(Date);
   });
 });
 

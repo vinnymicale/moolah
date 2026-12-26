@@ -1,12 +1,15 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import type { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCapability } from "@/lib/household";
 import { recordAudit } from "@/lib/audit";
 import { run, UserError, type ActionResult } from "@/lib/action-result";
 import { isDemoMode } from "@/lib/demo-guard";
 import { userTodayISO } from "@/lib/user-tz";
+import type { Prisma } from "@/generated/prisma/client";
+import type { AccountType } from "@/generated/prisma/enums";
 import { LIABILITY_TYPES } from "@/lib/account-meta";
 import { isWorkplacePlan, needsOwner } from "@/lib/retirement-plan/account-kinds";
 import {
@@ -14,10 +17,13 @@ import {
   itemSchema,
   personSchema,
   planSettingsSchema,
+  scheduleColumns,
+  setupSchema,
   type AccountSettingsInput,
   type ItemInput,
   type PersonInput,
   type PlanSettingsInput,
+  type SetupInput,
 } from "@/lib/retirement-plan/inputs";
 import { PLAN_DEFAULTS } from "@/lib/retirement-plan/types";
 
@@ -36,10 +42,15 @@ async function ownedPerson(householdId: string, id: string) {
  * A login labels one person at most. The second lookup covers every household
  * because the link is unique across all of them.
  */
-async function assertLoginFree(householdId: string, userId: string, personId: string | null): Promise<void> {
-  const member = await prisma.householdMember.findFirst({ where: { householdId, userId }, select: { id: true } });
+async function assertLoginFree(
+  householdId: string,
+  userId: string,
+  personId: string | null,
+  db: Prisma.TransactionClient = prisma,
+): Promise<void> {
+  const member = await db.householdMember.findFirst({ where: { householdId, userId }, select: { id: true } });
   if (!member) throw new UserError("Login not found");
-  const linked = await prisma.retirementPerson.findFirst({
+  const linked = await db.retirementPerson.findFirst({
     where: { userId, ...(personId ? { id: { not: personId } } : {}) },
     select: { id: true },
   });
@@ -59,6 +70,40 @@ async function assertPlanHasYearsLeft(birthYears: number[], planToAge: number): 
   }
 }
 
+async function assertBorn(birthYear: number): Promise<void> {
+  if (birthYear > (await currentYear())) throw new UserError("Birth year can't be in the future.");
+}
+
+/** With no cut the year does nothing, and a passed one mustn't block saving the rest. */
+async function assertCutAhead(settings: { ssCutPercent: number; ssCutStartYear: number }): Promise<void> {
+  if (settings.ssCutPercent > 0 && settings.ssCutStartYear < (await currentYear())) {
+    throw new UserError("The Social Security cut can't start before this year.");
+  }
+}
+
+function assertNotDebt(type: AccountType): void {
+  if (LIABILITY_TYPES.includes(type)) {
+    throw new UserError("Money you owe can't be counted as retirement savings.");
+  }
+}
+
+/** The form hides fields that don't apply to a kind, so don't keep what they last held. */
+function accountColumns({
+  included,
+  kind,
+  isRoth,
+  governmental,
+  rothContributions,
+}: Omit<z.output<typeof accountSettingsSchema>, "personId">) {
+  return {
+    included,
+    kind,
+    isRoth: isWorkplacePlan(kind) && isRoth,
+    governmental: kind === "K457B" ? governmental : true,
+    rothContributions: kind === "ROTH_IRA" ? rothContributions : 0,
+  };
+}
+
 async function savedPlanToAge(householdId: string): Promise<number> {
   const plan = await prisma.retirementPlan.findUnique({ where: { householdId }, select: { planToAge: true } });
   return plan?.planToAge ?? PLAN_DEFAULTS.planToAge;
@@ -72,7 +117,7 @@ export async function savePersonAction(
   return run(async () => {
     const { householdId, userId } = await requireCapability("MANAGE_RETIREMENT");
     const data = personSchema.parse(input);
-    if (data.birthYear > (await currentYear())) throw new UserError("Birth year can't be in the future.");
+    await assertBorn(data.birthYear);
     if (id) await ownedPerson(householdId, id);
     if (data.userId) await assertLoginFree(householdId, data.userId, id);
 
@@ -142,9 +187,7 @@ export async function saveAccountSettingsAction(
       select: { name: true, type: true },
     });
     if (!account) throw new UserError("Account not found");
-    if (LIABILITY_TYPES.includes(account.type)) {
-      throw new UserError("Money you owe can't be counted as retirement savings.");
-    }
+    assertNotDebt(account.type);
 
     if (data.personId) {
       await ownedPerson(householdId, data.personId);
@@ -158,13 +201,7 @@ export async function saveAccountSettingsAction(
       }
     }
 
-    // The form hides fields that don't apply to a kind, so don't keep what they last held.
-    const row = {
-      ...data,
-      isRoth: isWorkplacePlan(data.kind) && data.isRoth,
-      governmental: data.kind === "K457B" ? data.governmental : true,
-      rothContributions: data.kind === "ROTH_IRA" ? data.rothContributions : 0,
-    };
+    const row = { personId: data.personId, ...accountColumns(data) };
     await prisma.retirementAccountSettings.upsert({
       where: { financialAccountId: accountId },
       create: { ...row, householdId, financialAccountId: accountId },
@@ -254,10 +291,7 @@ export async function savePlanSettingsAction(input: PlanSettingsInput): Promise<
   return run(async () => {
     const { householdId, userId } = await requireCapability("MANAGE_RETIREMENT");
     const data = planSettingsSchema.parse(input);
-    // With no cut the year does nothing, and a passed one mustn't block saving the rest.
-    if (data.ssCutPercent > 0 && data.ssCutStartYear < (await currentYear())) {
-      throw new UserError("The Social Security cut can't start before this year.");
-    }
+    await assertCutAhead(data);
     const people = await prisma.retirementPerson.findMany({ where: { householdId }, select: { birthYear: true } });
     await assertPlanHasYearsLeft(people.map((p) => p.birthYear), data.planToAge);
 
@@ -296,4 +330,119 @@ export async function confirmReviewAction(): Promise<ActionResult> {
     });
     revalidatePath("/retirement");
   });
+}
+
+/**
+ * Saves a household's first plan, all of it or none. Whether one is already set
+ * up is judged by people, not completedAt: a completed plan with no birth year
+ * can't be converted, so it comes through here too.
+ */
+export async function finishSetupAction(input: SetupInput): Promise<ActionResult> {
+  if (isDemoMode()) return { ok: true };
+  return run(async () => {
+    const { householdId, userId } = await requireCapability("MANAGE_RETIREMENT");
+    const data = setupSchema.parse(input);
+    for (const person of data.people) await assertBorn(person.birthYear);
+    await assertPlanHasYearsLeft(data.people.map((p) => p.birthYear), data.settings.planToAge);
+    await assertCutAhead(data.settings);
+    const logins = data.people.flatMap((p) => p.userId ?? []);
+    if (new Set(logins).size < logins.length) throw new UserError("Each login can be linked to one person.");
+
+    await prisma.$transaction(async (tx) => {
+      // Saving the plan first locks its row, so a second submission waits here
+      // and then finds the people.
+      const now = new Date();
+      const plan = { ...data.settings, completedAt: now, convertedAt: now, reviewedAt: now };
+      await tx.retirementPlan.upsert({ where: { householdId }, create: { ...plan, householdId }, update: plan });
+      if ((await tx.retirementPerson.count({ where: { householdId } })) > 0) {
+        throw new UserError("This plan is already set up.");
+      }
+
+      for (const login of logins) await assertLoginFree(householdId, login, null, tx);
+      const personIds: string[] = [];
+      for (const [sortOrder, person] of data.people.entries()) {
+        const { id } = await tx.retirementPerson.create({
+          data: { ...person, householdId, sortOrder },
+          select: { id: true },
+        });
+        personIds.push(id);
+      }
+      await saveSetupAccounts(tx, householdId, data, personIds);
+    });
+
+    await recordAudit({
+      householdId,
+      actorId: userId,
+      action: "retirement.setup",
+      entityType: "RetirementPlan",
+      summary: `Set up the retirement plan for ${data.people.map((p) => p.name).join(", ")}`,
+    });
+    revalidatePath("/retirement");
+    revalidatePath("/networth");
+    revalidatePath("/");
+  });
+}
+
+async function saveSetupAccounts(
+  tx: Prisma.TransactionClient,
+  householdId: string,
+  { accounts, schedules, matches }: z.output<typeof setupSchema>,
+  personIds: string[],
+): Promise<void> {
+  const ids = [...new Set([...accounts, ...schedules, ...matches].map((row) => row.financialAccountId))];
+  const found = await tx.financialAccount.findMany({
+    where: { householdId, id: { in: ids } },
+    select: { id: true, name: true, type: true },
+  });
+  if (found.length < ids.length) throw new UserError("Account not found");
+  for (const { type } of found) assertNotDebt(type);
+  const names = new Map(found.map((a) => [a.id, a.name]));
+
+  const ownerOf = new Map<string, string | null>();
+  for (const { financialAccountId, owner, included, kind } of accounts) {
+    const personId = owner === null ? null : personIds[owner];
+    if (personId === undefined || (included && personId === null && needsOwner(kind))) {
+      throw new UserError(`Choose who owns ${names.get(financialAccountId)}.`);
+    }
+    ownerOf.set(financialAccountId, personId);
+  }
+
+  // Schedules can predate setup, from a plan that was never finished.
+  const earlier = await tx.contributionSchedule.findMany({
+    where: {
+      householdId,
+      basis: "PERCENT_OF_SALARY",
+      archived: false,
+      financialAccountId: { in: accounts.filter((a) => a.included).map((a) => a.financialAccountId) },
+    },
+    select: { financialAccountId: true },
+  });
+  for (const { financialAccountId } of [...earlier, ...schedules.filter((s) => s.basis === "PERCENT_OF_SALARY")]) {
+    if (ownerOf.get(financialAccountId)) continue;
+    throw new UserError(
+      `${names.get(financialAccountId)} has a percent-of-salary contribution, so it needs one owner.`,
+    );
+  }
+
+  await tx.retirementAccountSettings.deleteMany({
+    where: { householdId, financialAccountId: { in: accounts.map((a) => a.financialAccountId) } },
+  });
+  await tx.retirementAccountSettings.createMany({
+    data: accounts.map(({ financialAccountId, ...account }) => ({
+      ...accountColumns(account),
+      householdId,
+      financialAccountId,
+      personId: ownerOf.get(financialAccountId),
+    })),
+  });
+  await tx.contributionSchedule.createMany({
+    data: schedules.map((schedule) => ({ ...scheduleColumns(schedule), householdId })),
+  });
+  for (const { financialAccountId, tiers, annualCap = null } of matches) {
+    await tx.employerMatch.upsert({
+      where: { financialAccountId },
+      create: { householdId, financialAccountId, tiers, annualCap },
+      update: { tiers, annualCap },
+    });
+  }
 }

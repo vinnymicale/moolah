@@ -24,6 +24,7 @@ import { overridesSchema, type ScenarioOverrides } from "@/lib/retirement-plan/s
 import { lastYear, simulateBands, type BandPoint } from "@/lib/retirement-plan/simulate";
 import { suggestSpending, type SpendingSuggestion } from "@/lib/retirement-plan/spending";
 import type { ItemEnd, ItemStart, SimInput, SimItem } from "@/lib/retirement-plan/types";
+import type { RetirementPlan } from "@/generated/prisma/client";
 import type { FilingStatus } from "@/generated/prisma/enums";
 import { accountSettings, isActiveOn, parseMatchTiers } from "./retirement";
 import { loadSpendingTxns } from "./retirement-spending";
@@ -113,6 +114,8 @@ export interface RetirementPlanView {
   spendingSuggestion: SpendingSuggestion | null;
   loanSuggestions: LoanSuggestion[];
   needsReview: boolean;
+  /** Where converted spending came from. Null once it has been set by hand, or when there is none. */
+  spendingSource: "transactions" | "salary" | null;
 }
 
 const itemKindSchema = z.enum(["income", "cost"]);
@@ -326,6 +329,7 @@ export async function getRetirementPlanView({
     spendingSuggestion: spendingTxns && suggestSpending(spendingTxns, todayISO),
     loanSuggestions,
     needsReview: false,
+    spendingSource: null,
   };
   // An old plan with no birth year is complete but can't be converted, so it has
   // no people and has to go through setup again.
@@ -371,7 +375,19 @@ export async function getRetirementPlanView({
     earlyAccess: shift === null ? null : earlyAccessGap(input, view.accessAccounts, shift),
     capped,
     needsReview: plan.convertedAt !== null && plan.reviewedAt === null,
+    spendingSource: convertedSpendingSource(plan),
   };
+}
+
+// Conversion stamps the row twice in one short transaction. A later update means
+// someone has saved the settings since.
+const CONVERSION_MS = 10_000;
+
+function convertedSpendingSource(plan: RetirementPlan): RetirementPlanView["spendingSource"] {
+  if (plan.convertedAt === null || plan.reviewedAt !== null || plan.annualSpending === null) return null;
+  if (plan.updatedAt.getTime() - plan.convertedAt.getTime() > CONVERSION_MS) return null;
+  const fromSalary = (toNumber(plan.currentAnnualSalary) * toNumber(plan.incomeReplacementRatio)) / 100;
+  return toCents(plan.annualSpending) === toCents(fromSalary) ? "salary" : "transactions";
 }
 
 function buildInput({

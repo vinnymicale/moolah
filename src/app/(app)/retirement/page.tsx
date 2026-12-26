@@ -6,6 +6,7 @@ import { userTodayISO } from "@/lib/user-tz";
 import { PageHeader, EmptyState, StatCard } from "@/components/ui-bits";
 import { formatUSDWhole } from "@/lib/money";
 import { SetupWizard } from "./SetupWizard";
+import { ReviewCard } from "./ReviewCard";
 import { AnswerHeader } from "./AnswerHeader";
 import { shownRetirement } from "./answer-copy";
 import { BalanceChart } from "./BalanceChart";
@@ -66,12 +67,31 @@ export default async function RetirementPage({
 
   const { input, answer, settings } = view;
   if (!input || !answer || !settings) {
-    return <SetupWizard accounts={data.accounts} />;
+    if (!canManage) {
+      return (
+        <div className="page-shell">
+          <PageHeader title="Retirement" subtitle="Plan for the long game." />
+          <div className="card p-5 text-sm">
+            The retirement plan hasn&apos;t been set up yet. Ask someone who can edit it.
+          </div>
+        </div>
+      );
+    }
+    return (
+      <SetupWizard
+        view={view}
+        viewerId={viewerId}
+        matchedAccountIds={data.employerMatches.map((m) => m.financialAccountId)}
+        todayISO={today}
+      />
+    );
   }
 
   return (
     <div className="stagger page-shell">
       <PageHeader title="Retirement" subtitle="Plan for the long game." />
+
+      {view.needsReview && <ReviewCard view={view} canManage={canManage} />}
 
       <AnswerHeader
         input={input}

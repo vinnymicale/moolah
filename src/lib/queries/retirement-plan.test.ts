@@ -38,6 +38,9 @@ const planRow = {
   completedAt: day("2026-01-01"),
   convertedAt: day("2026-01-01"),
   reviewedAt: day("2026-01-02"),
+  updatedAt: day("2026-01-02"),
+  currentAnnualSalary: "50000",
+  incomeReplacementRatio: "80",
 };
 
 const personRow = (over: object = {}) => ({
@@ -184,6 +187,18 @@ describe("status", () => {
     expect((await load()).needsReview).toBe(false);
     savedPlan({ reviewedAt: null });
     expect((await load()).needsReview).toBe(true);
+  });
+
+  it("says where converted spending came from, until someone saves the settings", async () => {
+    const converted = { reviewedAt: null, updatedAt: day("2026-01-01") };
+    savedPlan(converted);
+    expect((await load()).spendingSource).toBe("salary");
+    savedPlan({ ...converted, annualSpending: "41500" });
+    expect((await load()).spendingSource).toBe("transactions");
+    savedPlan({ ...converted, updatedAt: day("2026-01-02") });
+    expect((await load()).spendingSource).toBeNull();
+    savedPlan({ ...converted, annualSpending: null });
+    expect((await load()).spendingSource).toBeNull();
   });
 });
 
