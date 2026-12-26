@@ -34,23 +34,7 @@ const contributionSchema = z.object({
   note: z.string().max(200).optional().nullable(),
 });
 
-// A zero amount clears the row rather than storing it, so "I contributed
-// nothing to Roth this year" and "I haven't filled this in" stay the same state.
-const ytdContributionSchema = z.object({
-  financialAccountId: z.string().min(1),
-  year: z.coerce.number().int().min(1900).max(CURRENT_YEAR + 1),
-  entries: z
-    .array(
-      z.object({
-        source: contributionSourceSchema,
-        amount: moneyInput.pipe(z.number().min(0)),
-      }),
-    )
-    .min(1),
-});
-
 export type ContributionInput = z.input<typeof contributionSchema>;
-export type YtdContributionInput = z.input<typeof ytdContributionSchema>;
 
 /** Throws unless the account exists and belongs to the household. */
 async function ownedAccount(householdId: string, financialAccountId: string): Promise<{ name: string }> {
@@ -218,71 +202,6 @@ export async function deleteScheduleAction(id: string): Promise<ActionResult> {
       entityId: id,
       summary: existing.financialAccount.name,
     });
-    revalidatePaths();
-  });
-}
-
-/**
- * Saves hand-entered YTD totals for one account and year, replacing whatever
- * was there for the sources in `entries`. Zero amounts delete their row so the
- * "any row exists" override check in computeContributionLimits stays honest.
- */
-export async function saveYtdContributionsAction(
-  input: YtdContributionInput,
-): Promise<ActionResult> {
-  if (isDemoMode()) return { ok: true };
-  return run(async () => {
-    const { householdId, userId } = await requireCapability("MANAGE_RETIREMENT");
-    const data = ytdContributionSchema.parse(input);
-    const account = await ownedAccount(householdId, data.financialAccountId);
-
-    const { financialAccountId, year } = data;
-    await prisma.$transaction(
-      data.entries.map(({ source, amount }) =>
-        amount > 0
-          ? prisma.ytdContribution.upsert({
-              where: {
-                householdId_year_financialAccountId_source: {
-                  householdId,
-                  year,
-                  financialAccountId,
-                  source,
-                },
-              },
-              create: { householdId, year, financialAccountId, source, amount },
-              update: { amount },
-            })
-          : prisma.ytdContribution.deleteMany({
-              where: { householdId, year, financialAccountId, source },
-            }),
-      ),
-    );
-    await recordAudit({
-      householdId,
-      actorId: userId,
-      action: "retirement.ytd.save",
-      entityType: "YtdContribution",
-      summary: `${account.name} for ${year}`,
-    });
-    revalidatePaths();
-  });
-}
-
-/** Drops every YTD total for a year, handing the limit bars back to the contribution log. */
-export async function clearYtdContributionsAction(year: number): Promise<ActionResult> {
-  if (isDemoMode()) return { ok: true };
-  return run(async () => {
-    const { householdId, userId } = await requireCapability("MANAGE_RETIREMENT");
-    const { count } = await prisma.ytdContribution.deleteMany({ where: { householdId, year } });
-    if (count > 0) {
-      await recordAudit({
-        householdId,
-        actorId: userId,
-        action: "retirement.ytd.delete",
-        entityType: "YtdContribution",
-        summary: `All accounts for ${year}`,
-      });
-    }
     revalidatePaths();
   });
 }

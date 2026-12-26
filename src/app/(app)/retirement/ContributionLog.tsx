@@ -7,7 +7,7 @@ import ConfirmDeleteButton from "@/components/ConfirmDeleteButton";
 import { formatUSD } from "@/lib/money";
 import type { RetirementAccountDTO, ContributionDTO } from "@/lib/queries/retirement";
 import type { ContributionSource } from "@/generated/prisma/enums";
-import { joinWithAnd } from "./answer-copy";
+import { TaxYearPicker } from "./TaxYearPicker";
 
 const SOURCE_OPTIONS: { value: ContributionSource; label: string }[] = [
   { value: "EMPLOYEE_PRETAX", label: "Pre-tax" },
@@ -54,19 +54,18 @@ export function ContributionLog({
   accounts,
   recentContributions,
   currentMonthlyContribution,
-  people,
   taxYear,
+  availableTaxYears,
   canManage,
 }: {
   accounts: RetirementAccountDTO[];
   recentContributions: ContributionDTO[];
   currentMonthlyContribution: number;
-  people: { name: string; limits: { usesYtdOverride: boolean } }[];
   taxYear: number;
+  availableTaxYears: number[];
   canManage: boolean;
 }) {
   const router = useRouter();
-  const withTotals = joinWithAnd(people.filter((p) => p.limits.usesYtdOverride).map((p) => p.name));
   const [accountId, setAccountId] = useState(accounts[0]?.id ?? "");
   const [date, setDate] = useState(todayISO());
   const [amount, setAmount] = useState("");
@@ -116,15 +115,10 @@ export function ContributionLog({
 
   return (
     <div className="card mb-5 p-4">
-      <h2 className="mb-3 text-sm font-semibold">Contributions counting toward {taxYear}</h2>
-
-      {withTotals && (
-        <p className="mb-3 text-sm text-muted">
-          {people.length > 1
-            ? `The ${taxYear} contribution limits for ${withTotals} come from the YTD totals entered above, so entries here for ${withTotals} don't count toward them.`
-            : `Your ${taxYear} contribution limits come from the YTD totals you entered above, so entries here don't count toward them.`}
-        </p>
-      )}
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold">Contributions counting toward {taxYear}</h2>
+        <TaxYearPicker year={taxYear} years={availableTaxYears} />
+      </div>
 
       {currentMonthlyContribution === 0 && (
         <p className="mb-3 text-sm text-muted">
@@ -187,7 +181,7 @@ export function ContributionLog({
                 onChange={(e) => setApplyToPriorYear(e.target.checked)}
               />
               <span>
-                Count this toward my {backdateWindow.priorYear} IRA limit. You can contribute for{" "}
+                Count this as a {backdateWindow.priorYear} IRA contribution. You can contribute for{" "}
                 {backdateWindow.priorYear} until the tax filing deadline in April {backdateWindow.year}.
               </span>
             </label>

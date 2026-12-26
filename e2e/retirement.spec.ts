@@ -79,13 +79,6 @@ test.describe("retirement page", () => {
     await expect(people.getByRole("heading", { name: "Alex" })).toBeVisible();
   });
 
-  test("shows contribution limits once per person", async ({ page }) => {
-    await page.goto("/retirement?tab=details");
-    const limits = page.getByRole("main").locator(".card").filter({ hasText: /Contribution limits \(\d{4}\)/ });
-    await expect(limits.getByRole("heading", { name: "Demo User" })).toHaveCount(1);
-    await expect(limits.getByRole("heading", { name: "Alex" })).toHaveCount(1);
-  });
-
   test("renders the remaining panels", async ({ page }) => {
     await page.goto("/retirement?tab=details");
     const main = page.getByRole("main");
@@ -219,7 +212,7 @@ test.describe("retirement page", () => {
     await tab("Details").click();
     await expect(page).toHaveURL(/\/retirement\?tab=details$/);
     await expect(tab("Details")).toHaveAttribute("aria-current", "page");
-    for (const name of [/^Contribution limits \(\d{4}\)/, /^Contributions counting toward/, "People", "Accounts", "Income and costs with dates", "Plan settings"]) {
+    for (const name of [/^Contributions counting toward/, "People", "Accounts", "Income and costs with dates", "Plan settings"]) {
       await expect(main.getByRole("heading", { name })).toBeVisible();
     }
     await expect(main.getByRole("heading", { name: /^You can both retire/ })).toHaveCount(0);
@@ -232,7 +225,7 @@ test.describe("retirement page", () => {
     const earlier = await year.locator("option").last().getAttribute("value");
     await year.selectOption(earlier!);
     await expect(page).toHaveURL(new RegExp(`tab=details&year=${earlier}$`));
-    await expect(main.getByRole("heading", { name: `Contribution limits (${earlier})` })).toBeVisible();
+    await expect(main.getByRole("heading", { name: `Contributions counting toward ${earlier}` })).toBeVisible();
   });
 
   test("shows another year when its button is pressed, and saves nothing", async ({ page }) => {

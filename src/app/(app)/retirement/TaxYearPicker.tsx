@@ -3,8 +3,7 @@
 import { useRouter } from "next/navigation";
 
 // The year lives in the URL rather than component state so the server can
-// recompute the limits, the YTD totals and the contribution log against the
-// same year in one pass.
+// work out the contribution log and the account advice for the same year.
 export function TaxYearPicker({ year, years }: { year: number; years: number[] }) {
   const router = useRouter();
   if (years.length < 2) return null;
