@@ -17,12 +17,14 @@ export function DetailsTab({
   view,
   settings,
   thisYear,
+  todayISO,
   data,
   canManage,
 }: {
   view: RetirementPlanView;
   settings: PlanSettingsDTO;
   thisYear: number;
+  todayISO: string;
   data: RetirementPageData;
   canManage: boolean;
 }) {
@@ -84,6 +86,7 @@ export function DetailsTab({
           people={data.people}
           schedules={data.contributionSchedules}
           accounts={view.accounts}
+          todayISO={todayISO}
           canManage={canManage}
         />
         <ContributionLog

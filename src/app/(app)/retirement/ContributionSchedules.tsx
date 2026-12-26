@@ -3,7 +3,6 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createScheduleAction, deleteScheduleAction, updateScheduleAction } from "@/actions/retirement";
-import { localTodayISO } from "@/lib/dates";
 import { formatUSD } from "@/lib/money";
 import { distinctLabels, useCardForms, useRequest } from "./card-forms";
 import { Field } from "./SettingsFields";
@@ -35,21 +34,24 @@ function cadence(s: ContributionScheduleDTO): string {
 }
 
 /**
- * What the projection actually assumes you contribute, stated both ways. A
- * dollar schedule shows the share of salary it works out to, which is the only
- * place the drift from an intended round percentage becomes visible - so this
- * is also where you switch it to a percent and make that drift go away.
+ * Each regular contribution, stated both ways. A dollar schedule shows the share
+ * of salary it works out to, which is the only place the drift from an intended
+ * round percentage becomes visible - so this is also where you switch it to a
+ * percent and make that drift go away.
  */
 export function ContributionSchedules({
   people,
   schedules,
   accounts,
+  todayISO,
   canManage,
 }: {
   people: PersonDetails[];
   schedules: ContributionScheduleDTO[];
   /** Every account, included in the plan or not. */
   accounts: PlanAccountDTO[];
+  /** The page's date. The browser's can be a day ahead, which would hide a new schedule until then. */
+  todayISO: string;
   canManage: boolean;
 }) {
   const { cardRef, headingRef, isOpen, openForm, closeForm, focusHeading, findRow } = useCardForms();
@@ -92,6 +94,7 @@ export function ContributionSchedules({
             <ScheduleList
               schedules={g.schedules}
               accounts={choices}
+              todayISO={todayISO}
               canManage={canManage}
               labels={labels}
               forms={{ isOpen, openForm, closeForm, focusHeading, findRow }}
@@ -116,7 +119,7 @@ export function ContributionSchedules({
       {isOpen(NEW) && (
         <section className="mt-4 border-t border-line pt-3" data-form={NEW}>
           <h3 className="mb-3 text-sm font-medium">New schedule</h3>
-          <ScheduleForm schedule={null} accounts={choices} onDone={() => closeForm(NEW)} />
+          <ScheduleForm schedule={null} accounts={choices} todayISO={todayISO} onDone={() => closeForm(NEW)} />
         </section>
       )}
       {canAdd && !isOpen(NEW) && (
@@ -136,12 +139,14 @@ export function ContributionSchedules({
 function ScheduleList({
   schedules,
   accounts,
+  todayISO,
   canManage,
   labels,
   forms: { isOpen, openForm, closeForm, focusHeading, findRow },
 }: {
   schedules: ContributionScheduleDTO[];
   accounts: PlanAccountDTO[];
+  todayISO: string;
   canManage: boolean;
   labels: Map<string, string>;
   forms: Omit<ReturnType<typeof useCardForms>, "cardRef" | "headingRef">;
@@ -154,6 +159,7 @@ function ScheduleList({
             <ScheduleForm
               schedule={s}
               accounts={accounts}
+              todayISO={todayISO}
               onDone={() => closeForm(s.id)}
               onDeleted={() => {
                 focusHeading(findRow(s.id));
@@ -200,19 +206,21 @@ function ScheduleList({
 function ScheduleForm({
   schedule,
   accounts,
+  todayISO,
   onDone,
   onDeleted,
 }: {
   /** Null to add one. */
   schedule: ContributionScheduleDTO | null;
   accounts: PlanAccountDTO[];
+  todayISO: string;
   onDone: () => void;
   onDeleted?: () => void;
 }) {
   const router = useRouter();
   // An existing schedule keeps its account even if that has since left the plan.
   const choices = accounts.filter((a) => a.included || a.id === schedule?.financialAccountId);
-  const [accountId, setAccountId] = useState(schedule?.financialAccountId ?? choices[0].id);
+  const [chosenId, setChosenId] = useState(schedule?.financialAccountId);
   const [basis, setBasis] = useState(schedule?.basis ?? "AMOUNT");
   // Seeded from whichever field the current basis uses, so opening the form on a
   // dollar row and switching to percent starts from the rate it already implies.
@@ -225,13 +233,18 @@ function ScheduleForm({
   const [interval, setInterval] = useState(String(schedule?.interval ?? 1));
   const { busy, error, send } = useRequest();
 
-  const account = choices.find((a) => a.id === accountId);
+  // The chosen account can leave the plan while this is open. Save the one on show, not the one that left.
+  const account =
+    choices.find((a) => a.id === chosenId) ??
+    (schedule ? choices.find((a) => a.id === schedule.financialAccountId) : choices[0]);
+  const accountId = account?.id ?? schedule?.financialAccountId;
   const source = chosenSource ?? (account ? usualSource(account) : "EMPLOYEE_PRETAX");
   const byPercent = basis === "PERCENT_OF_SALARY";
   const hasOwner = (a: PlanAccountDTO | undefined) => a !== undefined && a.ownerId !== null;
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    if (!accountId) return;
     const input = {
       financialAccountId: accountId,
       basis,
@@ -242,7 +255,7 @@ function ScheduleForm({
       interval,
       // Timing isn't editable here. An existing schedule keeps its own, and a new
       // one repeats from today.
-      startDate: schedule?.startDate ?? localTodayISO(),
+      startDate: schedule?.startDate ?? todayISO,
       endDate: schedule?.endDate ?? null,
       dayOfMonth: schedule?.dayOfMonth ?? null,
       weekday: schedule?.weekday ?? null,
@@ -265,7 +278,7 @@ function ScheduleForm({
         <select
           className="input w-full"
           value={accountId}
-          onChange={(e) => setAccountId(e.target.value)}
+          onChange={(e) => setChosenId(e.target.value)}
         >
           {choices.map((a) => (
             <option key={a.id} value={a.id} disabled={byPercent && !hasOwner(a)}>
@@ -343,13 +356,20 @@ function ScheduleForm({
         />
       </Field>
 
-      {!(byPercent ? choices : [account]).every(hasOwner) && (
+      {!schedule && (
+        <p className="text-xs text-muted sm:col-span-3">
+          {account
+            ? "Starts today and repeats from this day."
+            : "Include an account in the plan first, under Accounts."}
+        </p>
+      )}
+      {account && !(byPercent ? choices : [account]).every(hasOwner) && (
         <p className="text-xs text-muted sm:col-span-3">A percent of salary needs an account with one owner.</p>
       )}
       {error && <p role="alert" className="text-sm text-expense sm:col-span-3">{error}</p>}
 
       <div className="flex gap-2 sm:col-span-3">
-        <button type="submit" className="btn-primary text-xs" disabled={busy}>
+        <button type="submit" className="btn-primary text-xs" disabled={busy || !accountId}>
           {busy ? "Saving..." : "Save"}
         </button>
         <button type="button" className="btn-ghost text-xs" onClick={onDone} disabled={busy}>

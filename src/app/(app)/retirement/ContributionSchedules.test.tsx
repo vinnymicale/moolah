@@ -4,9 +4,10 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { localTodayISO } from "@/lib/dates";
+import { run } from "@/lib/action-result";
 import type { ContributionScheduleDTO } from "@/lib/queries/retirement";
 import type { PlanAccountDTO } from "@/lib/queries/retirement-plan";
+import { scheduleSchema } from "@/lib/retirement-plan/inputs";
 import { ContributionSchedules } from "./ContributionSchedules";
 
 const actions = vi.hoisted(() => ({
@@ -16,6 +17,9 @@ const actions = vi.hoisted(() => ({
 }));
 vi.mock("@/actions/retirement", () => actions);
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+
+// Not the browser's date, so a form that reads the clock fails.
+const TODAY = "2031-03-04";
 
 const account: PlanAccountDTO = {
   id: "k",
@@ -51,7 +55,7 @@ const schedule: ContributionScheduleDTO = {
 
 function show() {
   const schedules = [schedule, { ...schedule, id: "s2", amount: 100 }];
-  render(<ContributionSchedules people={[]} schedules={schedules} accounts={[account]} canManage />);
+  render(<ContributionSchedules todayISO={TODAY} people={[]} schedules={schedules} accounts={[account]} canManage />);
   return screen.getAllByRole("button", { name: /^Edit / });
 }
 
@@ -67,6 +71,7 @@ it("gives each Edit button its own name", () => {
 it("names schedules apart when they are otherwise the same", () => {
   render(
     <ContributionSchedules
+      todayISO={TODAY}
       people={[]}
       schedules={[schedule, { ...schedule, id: "s2" }]}
       accounts={[account]}
@@ -129,7 +134,7 @@ it("moves focus into the form, back to its button, and to the heading after a de
 
 describe("adding a schedule", () => {
   const open = (accounts: PlanAccountDTO[]) => {
-    render(<ContributionSchedules people={[]} schedules={[]} accounts={accounts} canManage />);
+    render(<ContributionSchedules todayISO={TODAY} people={[]} schedules={[]} accounts={accounts} canManage />);
     fireEvent.click(screen.getByRole("button", { name: "Add a schedule" }));
   };
   const type = (label: string, value: string) =>
@@ -137,7 +142,7 @@ describe("adding a schedule", () => {
   const choices = () => within(screen.getByLabelText("Account")).getAllByRole("option") as HTMLOptionElement[];
 
   it("shows an empty card to someone who can add, and nothing to someone who can't", () => {
-    const props = { people: [], schedules: [], accounts: [account] };
+    const props = { todayISO: TODAY, people: [], schedules: [], accounts: [account] };
     const { rerender, container } = render(<ContributionSchedules {...props} canManage />);
     expect(container.querySelector("#contributions")).toBeTruthy();
     expect(screen.getByText(/^No schedules yet\./)).toBeTruthy();
@@ -147,7 +152,7 @@ describe("adding a schedule", () => {
 
   it("doesn't offer to add without an account to add to", () => {
     render(
-      <ContributionSchedules people={[]} schedules={[]} accounts={[{ ...account, included: false }]} canManage />,
+      <ContributionSchedules todayISO={TODAY} people={[]} schedules={[]} accounts={[{ ...account, included: false }]} canManage />,
     );
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.getByText(/Include an account in the plan first/)).toBeTruthy();
@@ -155,7 +160,7 @@ describe("adding a schedule", () => {
 
   it("shows the values but no way to add to someone who can't edit", () => {
     render(
-      <ContributionSchedules people={[]} schedules={[schedule]} accounts={[account]} canManage={false} />,
+      <ContributionSchedules todayISO={TODAY} people={[]} schedules={[schedule]} accounts={[account]} canManage={false} />,
     );
     expect(screen.queryAllByRole("button")).toHaveLength(0);
   });
@@ -183,7 +188,7 @@ describe("adding a schedule", () => {
       source: "EMPLOYEE_PRETAX",
       frequency: "MONTHLY",
       interval: "1",
-      startDate: localTodayISO(),
+      startDate: TODAY,
       endDate: null,
       dayOfMonth: null,
       weekday: null,
@@ -212,19 +217,73 @@ describe("adding a schedule", () => {
     expect(choices().map((o) => o.disabled)).toEqual([false, true]);
   });
 
-  it("shows why a save was refused and keeps what was typed", async () => {
-    actions.createScheduleAction.mockResolvedValue({ ok: false, error: "Enter an amount." });
+  it("says what is wrong with a blank or mistyped field, and keeps what was typed", async () => {
+    actions.createScheduleAction.mockImplementation((input) => run(async () => void scheduleSchema.parse(input)));
     open([account]);
-    type("Amount", "x");
+    const refusal = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      return (await screen.findByRole("alert")).textContent;
+    };
+    expect(await refusal()).toBe("Contribution must be an amount, like 1,200.");
+    type("Amount", "250");
+    type("Repeat interval", "");
+    expect(await refusal()).toBe("Repeat interval must be a whole number from 1 to 52.");
+    type("Repeat interval", "1");
+    type("Set as", "PERCENT_OF_SALARY");
+    expect(await refusal()).toBe("Percent must be greater than zero");
+    type("Percent of salary", "six");
+    expect(await refusal()).toBe("Percent must be a number, like 6.");
+    type("Percent of salary", "101");
+    expect(await refusal()).toBe("Percent cannot exceed 100");
+    expect((screen.getByLabelText("Percent of salary") as HTMLInputElement).value).toBe("101");
+  });
+
+  it("says when a new schedule starts", () => {
+    open([account]);
+    expect(screen.getByText("Starts today and repeats from this day.")).toBeTruthy();
+  });
+
+  it("saves to the account on show when the chosen one leaves the plan", async () => {
+    actions.createScheduleAction.mockResolvedValue({ ok: true });
+    const card = (accounts: PlanAccountDTO[]) => (
+      <ContributionSchedules todayISO={TODAY} people={[]} schedules={[]} accounts={accounts} canManage />
+    );
+    const { rerender } = render(card([account, brokerage]));
+    fireEvent.click(screen.getByRole("button", { name: "Add a schedule" }));
+    type("Amount", "250");
+    rerender(card([{ ...account, included: false }, brokerage]));
+    expect((screen.getByLabelText("Account") as HTMLSelectElement).value).toBe("b");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect((await screen.findByRole("alert")).textContent).toBe("Enter an amount.");
-    expect((screen.getByLabelText("Amount") as HTMLInputElement).value).toBe("x");
+    await waitFor(() =>
+      expect(actions.createScheduleAction).toHaveBeenCalledWith(
+        expect.objectContaining({ financialAccountId: "b", amount: "250", source: "AFTER_TAX" }),
+      ),
+    );
+  });
+
+  it("can't save once no account is left in the plan", () => {
+    const card = (included: boolean) => (
+      <ContributionSchedules
+        todayISO={TODAY}
+        people={[]}
+        schedules={[]}
+        accounts={[{ ...account, included }]}
+        canManage
+      />
+    );
+    const { rerender, container } = render(card(true));
+    fireEvent.click(screen.getByRole("button", { name: "Add a schedule" }));
+    rerender(card(false));
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.submit(container.querySelector("form")!);
+    expect(actions.createScheduleAction).not.toHaveBeenCalled();
   });
 });
 
 it("keeps the account of a schedule that is no longer in the plan", () => {
   render(
     <ContributionSchedules
+      todayISO={TODAY}
       people={[]}
       schedules={[schedule]}
       accounts={[brokerage, { ...account, included: false }]}
@@ -233,4 +292,28 @@ it("keeps the account of a schedule that is no longer in the plan", () => {
   );
   fireEvent.click(screen.getByRole("button", { name: /^Edit / }));
   expect((screen.getByLabelText("Account") as HTMLSelectElement).value).toBe("k");
+});
+
+it("goes back to a schedule's own account when the one chosen for it leaves the plan", async () => {
+  actions.updateScheduleAction.mockResolvedValue({ ok: true });
+  const card = (included: boolean) => (
+    <ContributionSchedules
+      todayISO={TODAY}
+      people={[]}
+      schedules={[schedule]}
+      accounts={[{ ...brokerage, included }, { ...account, id: "x", name: "Other" }, account]}
+      canManage
+    />
+  );
+  const { rerender } = render(card(true));
+  fireEvent.click(screen.getByRole("button", { name: /^Edit / }));
+  fireEvent.change(screen.getByLabelText("Account"), { target: { value: "b" } });
+  rerender(card(false));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(actions.updateScheduleAction).toHaveBeenCalledWith(
+      "s1",
+      expect.objectContaining({ financialAccountId: "k", startDate: "2026-01-01" }),
+    ),
+  );
 });

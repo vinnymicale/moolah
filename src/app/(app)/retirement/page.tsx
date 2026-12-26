@@ -119,7 +119,14 @@ export default async function RetirementPage({
       {view.needsReview && <ReviewCard view={view} canManage={canManage} />}
 
       {details ? (
-        <DetailsTab view={view} settings={settings} thisYear={input.startYear} data={details} canManage={canManage} />
+        <DetailsTab
+          view={view}
+          settings={settings}
+          thisYear={input.startYear}
+          todayISO={today}
+          data={details}
+          canManage={canManage}
+        />
       ) : (
         <PlanTab view={view} canManage={canManage} />
       )}

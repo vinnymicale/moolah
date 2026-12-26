@@ -193,16 +193,16 @@ export const scheduleSchema = z
   .object({
     financialAccountId: z.string().min(1),
     basis: z.enum(["AMOUNT", "PERCENT_OF_SALARY"]).default("AMOUNT"),
-    amount: moneyInput.pipe(z.number().positive("Amount must be greater than zero")).optional().nullable(),
+    amount: moneyAboveZero("Contribution").optional().nullable(),
     percentOfSalary: z.coerce
-      .number()
+      .number({ error: "Percent must be a number, like 6." })
       .gt(0, "Percent must be greater than zero")
       .max(100, "Percent cannot exceed 100")
       .optional()
       .nullable(),
     source: contributionSourceSchema,
     frequency: z.enum(["DAILY", "WEEKLY", "BIWEEKLY", "MONTHLY", "YEARLY"]),
-    interval: z.coerce.number().int().min(1).max(52),
+    interval: wholeBetween("Repeat interval", 1, 52),
     startDate: z.string().min(1),
     endDate: z.string().optional().nullable(),
     dayOfMonth: z.coerce.number().int().min(1).max(31).optional().nullable(),
