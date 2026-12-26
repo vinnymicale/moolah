@@ -57,6 +57,7 @@ async function main() {
   await shot(page, "/budgets", "budgets.png");
   await shot(page, "/goals", "goals.png");
   await shot(page, "/debt", "debt.png");
+  await shot(page, "/retirement", "retirement.png");
   await shot(page, "/accounts", "accounts.png");
   await shot(page, "/networth", "networth.png");
   await shot(page, "/trends", "trends.png");

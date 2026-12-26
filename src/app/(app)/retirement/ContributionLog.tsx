@@ -198,7 +198,7 @@ export function ContributionLog({
       {error && <p className="mb-3 text-sm text-expense">{error}</p>}
 
       {recentContributions.length === 0 ? (
-        <p className="text-sm text-muted">Nothing recorded for {taxYear} yet.</p>
+        <p className="text-sm text-muted">Nothing to show for {taxYear}.</p>
       ) : (
         <ul className="space-y-2">
           {recentContributions.map((c) => (
