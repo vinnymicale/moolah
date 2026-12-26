@@ -107,7 +107,21 @@ describe("what gets saved", () => {
   });
 });
 
+it("drops a bad Roth amount once its account is left out", () => {
+  const roth = account({ kind: "ROTH_IRA", rothContributions: "abc", included: false });
+  const input = toSetupInput(draft({ accounts: [roth] }), TODAY);
+  expect(input.accounts).toMatchObject([{ included: false, rothContributions: 0 }]);
+  expect(setupSchema.safeParse(input).success).toBe(true);
+});
+
 describe("stepping forward", () => {
+  it("checks birth years against today on the People step", () => {
+    const born = (birthYear: string) => stepProblem("People", draft({ people: [{ ...sam, birthYear }] }), TODAY);
+    expect(born("2027")).toBe("Birth year can't be in the future.");
+    expect(born("1931")).toBe("The plan-to age must be above the youngest person's age, 95.");
+    expect(born("1932")).toBeNull();
+  });
+
   it("names the person or account with the problem", () => {
     const people = [sam, { ...alex, birthYear: "" }];
     expect(stepProblem("People", draft({ people }), TODAY)).toBe("Alex: Enter a birth year.");

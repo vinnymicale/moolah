@@ -512,25 +512,6 @@ export async function getRetirementPageData(
         })
       : null;
 
-  // Only the old projection needs this. People carry their own birth years.
-  if (planRow.birthYear === null) return { ...unplanned, hasPlan: true, people, growth };
-
-  const assumptions: RetirementAssumptions = {
-    birthYear: planRow.birthYear,
-    targetRetirementAge: planRow.targetRetirementAge,
-    expectedReturn: toNumber(planRow.expectedReturn),
-    inflationRate: toNumber(planRow.inflationRate),
-    incomeReplacementRatio: toNumber(planRow.incomeReplacementRatio),
-    safeWithdrawalRate: toNumber(planRow.safeWithdrawalRate),
-    expectedSocialSecurityMonthly: toNumber(planRow.expectedSocialSecurityMonthly),
-    currentAnnualSalary: toNumber(planRow.currentAnnualSalary),
-    salaryGrowthRate: toNumber(planRow.salaryGrowthRate),
-    filingStatus: planRow.filingStatus,
-  };
-
-  const realAnnualReturn =
-    ((1 + assumptions.expectedReturn / 100) / (1 + assumptions.inflationRate / 100) - 1) * 100;
-
   // Each match is judged on its own account's deferrals and its owner's pay.
   const earnedMatches = employerMatches.flatMap((match) => {
     const { financialAccountId } = match;
@@ -550,6 +531,27 @@ export async function getRetirementPageData(
       }),
     ),
   );
+
+  // Only the old projection needs this. People carry their own birth years.
+  if (planRow.birthYear === null) {
+    return { ...unplanned, hasPlan: true, people, growth, currentMonthlyEmployerMatch };
+  }
+
+  const assumptions: RetirementAssumptions = {
+    birthYear: planRow.birthYear,
+    targetRetirementAge: planRow.targetRetirementAge,
+    expectedReturn: toNumber(planRow.expectedReturn),
+    inflationRate: toNumber(planRow.inflationRate),
+    incomeReplacementRatio: toNumber(planRow.incomeReplacementRatio),
+    safeWithdrawalRate: toNumber(planRow.safeWithdrawalRate),
+    expectedSocialSecurityMonthly: toNumber(planRow.expectedSocialSecurityMonthly),
+    currentAnnualSalary: toNumber(planRow.currentAnnualSalary),
+    salaryGrowthRate: toNumber(planRow.salaryGrowthRate),
+    filingStatus: planRow.filingStatus,
+  };
+
+  const realAnnualReturn =
+    ((1 + assumptions.expectedReturn / 100) / (1 + assumptions.inflationRate / 100) - 1) * 100;
 
   // The match is real money landing in the account, so the projection has to
   // compound it alongside the user's own contributions. Modelling it as extra

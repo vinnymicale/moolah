@@ -14,8 +14,10 @@ import { LIABILITY_TYPES } from "@/lib/account-meta";
 import { isWorkplacePlan, needsOwner } from "@/lib/retirement-plan/account-kinds";
 import {
   accountSettingsSchema,
+  birthYearProblem,
   itemSchema,
   personSchema,
+  planToAgeProblem,
   planSettingsSchema,
   scheduleColumns,
   setupSchema,
@@ -61,17 +63,14 @@ async function currentYear(): Promise<number> {
   return Number((await userTodayISO()).slice(0, 4));
 }
 
-/** The plan runs until the youngest person reaches the plan-to age. One already over would read as 100% safe. */
 async function assertPlanHasYearsLeft(birthYears: number[], planToAge: number): Promise<void> {
-  if (birthYears.length === 0) return;
-  const age = (await currentYear()) - Math.max(...birthYears);
-  if (planToAge <= age) {
-    throw new UserError(`The plan-to age must be above the youngest person's age, ${age}.`);
-  }
+  const problem = planToAgeProblem(birthYears, planToAge, await currentYear());
+  if (problem) throw new UserError(problem);
 }
 
 async function assertBorn(birthYear: number): Promise<void> {
-  if (birthYear > (await currentYear())) throw new UserError("Birth year can't be in the future.");
+  const problem = birthYearProblem(birthYear, await currentYear());
+  if (problem) throw new UserError(problem);
 }
 
 /** With no cut the year does nothing, and a passed one mustn't block saving the rest. */
@@ -191,7 +190,7 @@ export async function saveAccountSettingsAction(
 
     if (data.personId) {
       await ownedPerson(householdId, data.personId);
-    } else {
+    } else if (data.included) {
       if (needsOwner(data.kind)) throw new UserError("This kind of account belongs to one person.");
       const percentSchedules = await prisma.contributionSchedule.count({
         where: { householdId, financialAccountId: accountId, basis: "PERCENT_OF_SALARY", archived: false },

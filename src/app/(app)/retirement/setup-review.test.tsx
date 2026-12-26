@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { PersonDTO, PlanAccountDTO, PlanSettingsDTO } from "@/lib/queries/retirement-plan";
 import { ReviewCard } from "./ReviewCard";
@@ -74,6 +74,14 @@ beforeEach(() => {
 });
 
 describe("SetupWizard", () => {
+  const clock = { now: 0 };
+  beforeEach(() => {
+    vi.spyOn(performance, "now").mockImplementation(() => clock.now);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   const show = () =>
     render(
       <SetupWizard
@@ -124,6 +132,10 @@ describe("SetupWizard", () => {
     // Food and the mortgage, not healthcare.
     expect(screen.getByLabelText("Yearly spending in retirement")).toHaveProperty("value", "60000");
     press("Next");
+    // The second half of a double-click on Next.
+    press("Finish setup");
+    expect(actions.finishSetupAction).not.toHaveBeenCalled();
+    clock.now += 1_000;
     press("Finish setup");
 
     await waitFor(() => expect(refresh).toHaveBeenCalled());
@@ -134,6 +146,18 @@ describe("SetupWizard", () => {
       schedules: [{ financialAccountId: "a1", amount: "500", startDate: "2026-12-25" }],
       matches: [],
     });
+  });
+
+  it("moves focus to the new step's heading, but not on load", () => {
+    show();
+    expect(document.activeElement).toBe(document.body);
+    type(/^Birth year$/, "1990");
+    type(/^Yearly salary$/, "80,000");
+    type(/^Monthly Social Security/, "2,000");
+    press("Next");
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Accounts" }));
+    press("Back");
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "People" }));
   });
 });
 

@@ -193,6 +193,14 @@ describe("status", () => {
     const converted = { reviewedAt: null, updatedAt: day("2026-01-01") };
     savedPlan(converted);
     expect((await load()).spendingSource).toBe("salary");
+    // Half a cent, which the database and the browser round differently.
+    savedPlan({
+      ...converted,
+      annualSpending: "34002.47",
+      currentAnnualSalary: "40002.90",
+      incomeReplacementRatio: "85",
+    });
+    expect((await load()).spendingSource).toBe("salary");
     savedPlan({ ...converted, annualSpending: "41500" });
     expect((await load()).spendingSource).toBe("transactions");
     savedPlan({ ...converted, updatedAt: day("2026-01-02") });

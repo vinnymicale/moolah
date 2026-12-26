@@ -61,8 +61,18 @@ const nameSchema = z
   .min(1, "Enter a name.")
   .max(60, "Names can be up to 60 characters.");
 
-// Checks that need today's date or a person's birth year are in the actions,
-// which know the user's timezone.
+// The schemas can't know today's date, so whoever does calls these two as well.
+
+export function birthYearProblem(birthYear: number, thisYear: number): string | null {
+  return birthYear > thisYear ? "Birth year can't be in the future." : null;
+}
+
+/** The plan runs until the youngest person reaches the plan-to age. One already over would read as 100% safe. */
+export function planToAgeProblem(birthYears: number[], planToAge: number, thisYear: number): string | null {
+  if (birthYears.length === 0) return null;
+  const age = thisYear - Math.max(...birthYears);
+  return planToAge <= age ? `The plan-to age must be above the youngest person's age, ${age}.` : null;
+}
 
 export const personSchema = z
   .object({

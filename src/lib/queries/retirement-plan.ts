@@ -387,7 +387,8 @@ function convertedSpendingSource(plan: RetirementPlan): RetirementPlanView["spen
   if (plan.convertedAt === null || plan.reviewedAt !== null || plan.annualSpending === null) return null;
   if (plan.updatedAt.getTime() - plan.convertedAt.getTime() > CONVERSION_MS) return null;
   const fromSalary = (toNumber(plan.currentAnnualSalary) * toNumber(plan.incomeReplacementRatio)) / 100;
-  return toCents(plan.annualSpending) === toCents(fromSalary) ? "salary" : "transactions";
+  // The saved amount was rounded by the database, which can differ by a cent.
+  return Math.abs(toCents(plan.annualSpending) - toCents(fromSalary)) <= 1 ? "salary" : "transactions";
 }
 
 function buildInput({

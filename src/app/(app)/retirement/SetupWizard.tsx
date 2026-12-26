@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { finishSetupAction } from "@/actions/retirement-people";
 import { PageHeader } from "@/components/ui-bits";
@@ -37,6 +37,9 @@ import {
   type SetupDraft,
 } from "./setup-draft";
 
+// Longer than the gap within a double-click.
+const REVIEW_MIN_MS = 700;
+
 type View = Pick<RetirementPlanView, "accounts" | "members" | "settings" | "spendingSuggestion">;
 
 function startingDraft({ accounts, members, settings, spendingSuggestion }: View, viewerId: string | null, matched: string[]): SetupDraft {
@@ -70,6 +73,18 @@ export function SetupWizard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const step = STEPS[position];
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const shownPosition = useRef(position);
+  const shownAt = useRef(0);
+
+  // The button that was pressed is now below a different step, so a keyboard or
+  // screen reader user starts again from its heading.
+  useEffect(() => {
+    if (shownPosition.current === position) return;
+    shownPosition.current = position;
+    shownAt.current = performance.now();
+    headingRef.current?.focus();
+  }, [position]);
 
   function update(next: (prev: SetupDraft) => SetupDraft) {
     setError(null);
@@ -97,6 +112,8 @@ export function SetupWizard({
       goTo(position + 1);
       return;
     }
+    // Finish appears where Next was, so a double-click on Next would save unreviewed.
+    if (performance.now() - shownAt.current < REVIEW_MIN_MS) return;
     setBusy(true);
     setError(null);
     const r = await finishSetupAction(toSetupInput(draft, todayISO));
@@ -130,6 +147,9 @@ export function SetupWizard({
       </ol>
 
       <form onSubmit={submit} noValidate className="card space-y-4 p-5">
+        <h2 ref={headingRef} tabIndex={-1} className="scroll-mt-20 text-sm font-semibold outline-none">
+          {step}
+        </h2>
         {step === "People" && (
           <PeopleStep
             people={draft.people}
@@ -588,7 +608,7 @@ function ReviewStep({ draft }: { draft: SetupDraft }) {
       <p className="text-sm text-muted">Check these, then finish to see when you can retire.</p>
       {people.map((p, i) => (
         <section key={p.key}>
-          <h2 className="mb-2 text-sm font-medium">{labelOf(p, i)}</h2>
+          <h3 className="mb-2 text-sm font-medium">{labelOf(p, i)}</h3>
           <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
             <SummaryItem label="Birth year" value={p.birthYear} />
             <SummaryItem label="Retires at" value={p.retireAge} />
@@ -600,7 +620,7 @@ function ReviewStep({ draft }: { draft: SetupDraft }) {
         </section>
       ))}
       <section>
-        <h2 className="mb-2 text-sm font-medium">Accounts</h2>
+        <h3 className="mb-2 text-sm font-medium">Accounts</h3>
         {included.length === 0 && <p className="text-sm text-muted">None counted.</p>}
         <ul className="space-y-2 text-sm">
           {included.map((a) => {
@@ -618,7 +638,7 @@ function ReviewStep({ draft }: { draft: SetupDraft }) {
         </ul>
       </section>
       <section>
-        <h2 className="mb-2 text-sm font-medium">Spending</h2>
+        <h3 className="mb-2 text-sm font-medium">Spending</h3>
         <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
           <SummaryItem label="Yearly spending" value={typedMoney(draft.annualSpending)} />
           <SummaryItem label="Tax allowance" value={`${draft.taxAllowancePercent}%`} />

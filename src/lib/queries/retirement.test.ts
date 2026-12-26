@@ -818,4 +818,15 @@ describe("getRetirementPageData per person", () => {
     expect(data.projection).toBeNull();
     expect(data.people).toHaveLength(2);
   });
+
+  it("counts the employer match when the old plan has no birth year", async () => {
+    plan.findUnique.mockResolvedValue({ ...planRow, birthYear: null, annualSpending: "60000" } as never);
+    account.findMany.mockResolvedValue([accountRow("work", "K401", "sam")] as never);
+    schedule.findMany.mockResolvedValue([monthlyRow("work")] as never);
+    match.findMany.mockResolvedValue([
+      { id: "m1", financialAccountId: "work", tiers: [{ matchPercent: 100, upToPercentOfSalary: 3 }], annualCap: null },
+    ] as never);
+    // $500 a month is 6% of $100k, so the whole 3% is matched.
+    expect((await getRetirementPageData("u1", JUNE)).currentMonthlyEmployerMatch).toBe(250);
+  });
 });

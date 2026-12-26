@@ -336,6 +336,17 @@ describe("account settings", () => {
     expect(writes()).toEqual([]);
   });
 
+  it("needs an owner only while the account is included", async () => {
+    schedules.count.mockResolvedValue(1);
+    const leftOut = { ...accountSettings, personId: null, included: false };
+    expect(await saveAccountSettingsAction("a1", leftOut)).toMatchObject({ ok: true });
+    expect(await saveAccountSettingsAction("a1", { ...leftOut, included: true })).toEqual({
+      ok: false,
+      error: "This kind of account belongs to one person.",
+    });
+    expect(settings.upsert).toHaveBeenCalledTimes(1);
+  });
+
   it("lets a brokerage account be joint", async () => {
     const result = await saveAccountSettingsAction("a1", { ...accountSettings, personId: null, kind: "BROKERAGE" });
     expect(result.ok).toBe(true);

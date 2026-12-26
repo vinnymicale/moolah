@@ -6,8 +6,10 @@ import type { PlanAccountDTO, PlanSettingsDTO } from "@/lib/queries/retirement-p
 import { isWorkplacePlan, needsOwner, type AccountKind } from "@/lib/retirement-plan/account-kinds";
 import {
   accountSettingsSchema,
+  birthYearProblem,
   employerMatchSchema,
   personSchema,
+  planToAgeProblem,
   planSettingsSchema,
   scheduleSchema,
   type SetupInput,
@@ -181,8 +183,8 @@ function accountInput(a: AccountDraft, people: PersonDraft[]): SetupInput["accou
     kind: a.kind,
     isRoth: a.isRoth,
     governmental: a.governmental,
-    // Hidden for other kinds, so what was typed before must not block saving.
-    rothContributions: a.kind === "ROTH_IRA" ? a.rothContributions : 0,
+    // The field is hidden otherwise, so what was typed before must not block saving.
+    rothContributions: a.included && a.kind === "ROTH_IRA" ? a.rothContributions : 0,
   };
 }
 
@@ -245,14 +247,22 @@ const first = <T>(rows: T[], check: (row: T, index: number) => string | null): s
 export function stepProblem(step: Step, draft: SetupDraft, todayISO: string): string | null {
   const { people, accounts } = draft;
   const included = accounts.filter((a) => a.included);
+  const thisYear = Number(todayISO.slice(0, 4));
   const checkPeople = () =>
-    first(people, (p, i) =>
-      problem(personSchema, personInput(p), people.length > 1 ? p.name.trim() || `Person ${i + 1}` : undefined),
-    );
+    first(people, (p, i) => {
+      const about = people.length > 1 ? p.name.trim() || `Person ${i + 1}` : undefined;
+      const invalid = problem(personSchema, personInput(p), about);
+      if (invalid) return invalid;
+      const future = birthYearProblem(Number(p.birthYear), thisYear);
+      return future && about ? `${about}: ${future}` : future;
+    });
 
   switch (step) {
     case "People":
-      return checkPeople();
+      return (
+        checkPeople() ??
+        planToAgeProblem(people.map((p) => Number(p.birthYear)), Number(settingsOf(draft).planToAge), thisYear)
+      );
     case "Accounts":
       return first(included, (a) =>
         ownerOf(a, people) === UNCHOSEN
