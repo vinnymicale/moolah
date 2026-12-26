@@ -11,6 +11,8 @@ describe("overridesSchema", () => {
     expect(overridesSchema.safeParse({ annualSpending: 0 }).success).toBe(false);
     expect(overridesSchema.safeParse({ nope: 1 }).success).toBe(false);
     expect(overridesSchema.safeParse({ people: { a: { nope: 1 } } }).success).toBe(false);
+    expect(overridesSchema.safeParse({ expectedReturn: -21 }).success).toBe(false);
+    expect(overridesSchema.safeParse({ expectedReturn: 31 }).success).toBe(false);
   });
 
   it("accepts a full scenario", () => {

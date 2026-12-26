@@ -9,7 +9,7 @@ const long = { planToAge: 90 };
 
 describe("buildLanes", () => {
   it("shows a gap between early retirement and Medicare", () => {
-    const [lane] = buildLanes(input({ ...long, people: [person()] }), 0);
+    const [lane] = buildLanes(input({ ...long, people: [person({ ssMonthlyAtFra: 2_000 })] }), 0);
     expect(lane).toMatchObject({ personId: "a", name: "Alex" });
     expect(spans(lane.cover)).toEqual([
       ["working", 2027, 2029],
@@ -17,6 +17,28 @@ describe("buildLanes", () => {
       ["medicare", 2032, 2057],
     ]);
     expect(spans(lane.income)).toEqual([["social-security", 2034, 2057]]);
+  });
+
+  it("leaves Social Security out for someone who never gets any", () => {
+    const [lane] = buildLanes(input({ ...long, people: [person()] }), 0);
+    expect(lane.income).toEqual([]);
+    const cut = input({
+      ...long,
+      ssCutPercent: 100,
+      ssCutStartYear: 2033,
+      people: [person({ ssMonthlyAtFra: 2_000 })],
+    });
+    expect(buildLanes(cut, 0)[0].income).toEqual([]);
+  });
+
+  it("starts a spousal-only benefit once both have claimed", () => {
+    const earner = person({ ssMonthlyAtFra: 2_000 }); // claims 2034
+    const spouse = person({ id: "b", birthYear: 1969 }); // claims 2036
+    const [, lane] = buildLanes(
+      input({ ...long, filingStatus: "MARRIED_JOINT", people: [earner, spouse] }),
+      0,
+    );
+    expect(spans(lane.income)).toEqual([["social-security", 2036, 2059]]);
   });
 
   it("shows cover from a working partner before the gap", () => {

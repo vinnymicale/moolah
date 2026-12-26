@@ -16,7 +16,7 @@ const scenarioShape = z.strictObject({
   extraMonthlySavings: z.number().optional(),
   stopContributing: z.boolean().optional(),
   annualSpending: z.number().positive().optional(),
-  expectedReturn: z.number().optional(),
+  expectedReturn: z.number().min(-20).max(30).optional(),
   ssCutPercent: z.number().min(0).max(100).optional(),
   ssCutStartYear: z.number().int().optional(),
 });

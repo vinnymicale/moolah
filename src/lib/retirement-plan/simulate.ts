@@ -66,7 +66,8 @@ function itemAmount(input: SimInput, item: SimItem, retireYears: Map<string, num
   return amount / (1 + input.inflationRate / 100) ** (year - Math.max(start, input.startYear));
 }
 
-function cashFlow(input: SimInput, retireYears: Map<string, number>, year: number): number {
+/** The year's change to savings, and the part of it that lands in owners' own accounts. */
+function cashFlow(input: SimInput, retireYears: Map<string, number>, year: number): { flow: number; locked: number } {
   const { startYear, people, partnerCoverage } = input;
   const index = year - startYear;
   const fraction = index === 0 ? input.firstYearFraction : 1;
@@ -78,9 +79,11 @@ function cashFlow(input: SimInput, retireYears: Map<string, number>, year: numbe
   // What comes out of the household's own pocket, and what employers add on top.
   let saved = 0;
   let employer = 0;
+  let own = 0;
   if (!input.stopContributing) {
     for (const p of anyoneRetired ? earners : people) {
       saved += p.ownContributions[index] ?? 0;
+      own += p.ownContributions[index] ?? 0;
       employer += p.employerContributions[index] ?? 0;
     }
     if (!anyoneRetired || earners.length > 0) {
@@ -90,6 +93,7 @@ function cashFlow(input: SimInput, retireYears: Map<string, number>, year: numbe
   // Dipping into savings can cancel the household's own money, never the employer's.
   saved = Math.max(0, saved);
   const contributions = saved + employer;
+  const locked = employer + Math.min(saved, own);
 
   let itemIncome = 0;
   let itemCosts = 0;
@@ -99,7 +103,7 @@ function cashFlow(input: SimInput, retireYears: Map<string, number>, year: numbe
     if (item.kind === "income") itemIncome += amount;
     else itemCosts += amount;
   }
-  if (!anyoneRetired) return contributions + itemIncome - itemCosts;
+  if (!anyoneRetired) return { flow: contributions + itemIncome - itemCosts, locked };
 
   // At-home partners only need their own cover once no one's job can provide it.
   const needingCare = earners.length > 0 ? retired : people;
@@ -117,9 +121,9 @@ function cashFlow(input: SimInput, retireYears: Map<string, number>, year: numbe
     annualSocialSecurity(input, retireYears, year) * fraction -
     itemIncome;
 
-  if (need > 0) return contributions - need * (1 + input.taxAllowancePercent / 100);
+  if (need > 0) return { flow: contributions - need * (1 + input.taxAllowancePercent / 100), locked };
   // Spare pay is assumed spent, but a windfall or other dated income is kept.
-  return contributions + Math.min(-need, itemIncome);
+  return { flow: contributions + Math.min(-need, itemIncome), locked };
 }
 
 /**
@@ -146,10 +150,19 @@ function takeHomePay(input: SimInput, earners: SimPerson[], index: number, fract
   return (salary * (1 - PAYROLL_TAX) - tax) * fraction - saved;
 }
 
-export function yearlyCashFlows(input: SimInput, shift: number): number[] {
+function yearlyFlows(input: SimInput, shift: number) {
   const retireYears = retirementYears(input, shift);
   const count = input.people.length === 0 ? 0 : Math.max(0, lastYear(input) - input.startYear + 1);
   return Array.from({ length: count }, (_, i) => cashFlow(input, retireYears, input.startYear + i));
+}
+
+export function yearlyCashFlows(input: SimInput, shift: number): number[] {
+  return yearlyFlows(input, shift).map((y) => y.flow);
+}
+
+/** Each year's flow without owners' own and employer contributions, which are locked away. */
+export function yearlySpendableFlows(input: SimInput, shift: number): number[] {
+  return yearlyFlows(input, shift).map((y) => y.flow - y.locked);
 }
 
 let draws: Float64Array | undefined;

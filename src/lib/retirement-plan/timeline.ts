@@ -1,6 +1,7 @@
 // Who is working, covered or uncovered in each year, for the picture under the plan.
 
 import { isAtHome, retirementYears } from "./simulate";
+import { benefitAtFra } from "./social-security";
 import type { SimInput, SimPerson } from "./types";
 
 export type SegmentKind =
@@ -51,6 +52,28 @@ function coverIn(
   return input.partnerCoverage ? "covered" : "gap";
 }
 
+// The first year this person's benefit is above zero, by the same rules annualSocialSecurity pays it.
+function benefitStart(
+  input: SimInput,
+  retireYears: Map<string, number>,
+  person: SimPerson,
+): number | null {
+  const fullBenefit = (p: SimPerson) => {
+    const retires = retireYears.get(p.id);
+    return benefitAtFra(p, retires === undefined ? p.retireAge : retires - p.birthYear);
+  };
+  const claimYear = (p: SimPerson) => p.birthYear + p.claimAge;
+  if (fullBenefit(person) > 0) return claimYear(person);
+
+  // With no record of their own, a spouse draws on their partner's once both have claimed.
+  const married =
+    input.filingStatus === "MARRIED_JOINT" || input.filingStatus === "MARRIED_SEPARATE";
+  const partner =
+    input.people.length === 2 ? input.people.find((p) => p.id !== person.id) : undefined;
+  if (!married || !partner || fullBenefit(partner) <= 0) return null;
+  return Math.max(claimYear(person), claimYear(partner));
+}
+
 export function buildLanes(input: SimInput, shift: number): PersonLanes[] {
   const retireYears = retirementYears(input, shift);
   const end = Math.max(...input.people.map((p) => p.birthYear + input.planToAge));
@@ -63,8 +86,10 @@ export function buildLanes(input: SimInput, shift: number): PersonLanes[] {
       if (last?.kind === kind) last.to = year + 1;
       else cover.push(segment(kind, year, year + 1));
     }
-    const claim = Math.max(input.startYear, person.birthYear + person.claimAge);
-    const income = claim < end ? [segment("social-security", claim, end)] : [];
+    const starts = benefitStart(input, retireYears, person);
+    const claim = starts === null ? end : Math.max(input.startYear, starts);
+    const cutToNothing = input.ssCutPercent >= 100 && claim >= input.ssCutStartYear;
+    const income = claim < end && !cutToNothing ? [segment("social-security", claim, end)] : [];
     return { personId: person.id, name: person.name, cover, income };
   });
 }

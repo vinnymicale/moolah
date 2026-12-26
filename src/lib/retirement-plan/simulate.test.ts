@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { federalIncomeTax } from "@/lib/tax-brackets";
 import { input, item, person } from "./fixtures";
-import { isAtHome, lastYear, retirementYears, simulateBands, simulateOdds, yearlyCashFlows } from "./simulate";
+import { isAtHome, lastYear, retirementYears, simulateBands, simulateOdds, yearlyCashFlows, yearlySpendableFlows } from "./simulate";
 import type { SimInput, SimItem } from "./types";
 
 const p50 = (i: SimInput, shift = 0) => simulateBands(i, shift).map((b) => Math.round(b.p50));
@@ -261,5 +261,19 @@ describe("simulate", () => {
     expect(bySpending).toEqual([...bySpending].sort((a, b) => b - a));
     // Guards against the checks above passing because every case is 0 or 100.
     expect(bySpending[0]).toBeGreaterThan(bySpending[2]);
+  });
+
+  it("leaves locked contributions out of the spendable flows", () => {
+    const worker = person({ employerContributions: Array<number>(20).fill(2_000) });
+    const plan = input({
+      people: [worker],
+      jointContributions: Array<number>(20).fill(3_000),
+      extraMonthlySavings: 100,
+    });
+    expect(yearlyCashFlows(plan, 0)[0]).toBe(16_200);
+    expect(yearlySpendableFlows(plan, 0)[0]).toBe(4_200);
+    // dipping into savings stops at zero before the locked part comes out
+    const dipping = { ...plan, jointContributions: Array<number>(20).fill(-15_000), extraMonthlySavings: 0 };
+    expect(yearlySpendableFlows(dipping, 0)[0]).toBe(0);
   });
 });

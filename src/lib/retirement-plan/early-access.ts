@@ -1,7 +1,7 @@
 // A rough check that money is reachable before 60. It never changes the retirement year or the odds.
 
 import type { AccountKind } from "./account-kinds";
-import { retirementYears, simulateBands, yearlyCashFlows } from "./simulate";
+import { retirementYears, simulateBands, yearlySpendableFlows } from "./simulate";
 import type { SimInput } from "./types";
 
 export interface AccessAccount {
@@ -52,18 +52,16 @@ export function earlyAccessGap(
   shift: number,
 ): EarlyAccess | null {
   const retireYears = retirementYears(input, shift);
-  const retiresEarly = input.people.some(
-    (p) => (retireYears.get(p.id) ?? Infinity) < p.birthYear + OPEN_AGE,
-  );
   const total = accounts.reduce((sum, a) => sum + a.balance, 0);
-  if (!retiresEarly || total <= 0) return null;
-
+  if (retireYears.size === 0 || total <= 0) return null;
   const first = Math.max(input.startYear, Math.min(...retireYears.values()));
+  // A partner who never works still has locked accounts, so check everyone's age.
+  if (!input.people.some((p) => first < p.birthYear + OPEN_AGE)) return null;
   const balance =
     first > input.startYear
       ? simulateBands(input, shift)[first - 1 - input.startYear].p50
       : input.startingBalance;
-  const flows = yearlyCashFlows(input, shift);
+  const flows = yearlySpendableFlows(input, shift);
   const allOpen = Math.max(...input.people.map((p) => p.birthYear + OPEN_AGE));
 
   let withdrawn = 0;
@@ -71,7 +69,7 @@ export function earlyAccessGap(
   let fromYear: number | null = null;
   let untilYear = first;
   for (let year = first; year < allOpen && year - input.startYear < flows.length; year++) {
-    withdrawn += Math.max(0, -flows[year - input.startYear]);
+    withdrawn -= flows[year - input.startYear];
     const open = accounts.reduce(
       (sum, a) => sum + reachable(input, retireYears, a, (balance * a.balance) / total, year),
       0,
