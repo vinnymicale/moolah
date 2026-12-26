@@ -220,7 +220,7 @@ export async function getRetirementPlanView({
   const accounts: PlanAccountDTO[] = accountRows
     .filter((a) => a.isAsset)
     .map((a) => {
-      const { included, kind, ownerId } = accountSettings(a);
+      const { included, kind, isRoth, ownerId } = accountSettings(a);
       const saved = a.retirementSettings;
       return {
         id: a.id,
@@ -230,7 +230,7 @@ export async function getRetirementPlanView({
         color: a.color,
         included,
         kind,
-        isRoth: saved?.isRoth ?? false,
+        isRoth,
         governmental: saved?.governmental ?? true,
         rothContributions: toNumber(saved?.rothContributions),
         ownerId,
@@ -245,8 +245,10 @@ export async function getRetirementPlanView({
     const kind = itemKindSchema.safeParse(row.kind);
     const start = itemStartSchema.safeParse(row.start);
     const end = itemEndSchema.safeParse(row.end);
-    if (!kind.success || !start.success || !end.success) {
-      console.warn(`[retirement] skipped unreadable dated item ${row.id}`);
+    // An age or a retirement date means nothing without someone to take it from.
+    const placed = start.success && (start.data.type === "year" || row.personId !== null);
+    if (!kind.success || !placed || !end.success) {
+      console.warn(`[retirement] skipped unusable dated item ${row.id}`);
       return [];
     }
     return [{
@@ -280,7 +282,7 @@ export async function getRetirementPlanView({
   const itemNames = new Set(itemRows.map((i) => normalizedName(i.name)));
   const loanSuggestions: LoanSuggestion[] = accountRows.flatMap((a) => {
     const payment = toNumber(a.minimumPayment);
-    if (a.type !== "LOAN" || payment <= 0 || !a.termMonths || !a.originationDate) return [];
+    if (a.type !== "LOAN" || toNumber(a.currentBalance) <= 0 || payment <= 0 || !a.termMonths || !a.originationDate) return [];
     const endYear = addUTCMonths(a.originationDate, a.termMonths).getUTCFullYear();
     if (endYear <= startYear || itemNames.has(normalizedName(a.name))) return [];
     return [{ accountId: a.id, name: a.name, annualAmount: fromCents(toCents(payment) * 12), endYear }];
@@ -343,7 +345,7 @@ export async function getRetirementPlanView({
     weekday: s.weekday,
   }));
   const matches: OwnedMatch[] = matchRows.flatMap((m) => {
-    const tiers = parseMatchTiers(m.tiers);
+    const tiers = parseMatchTiers(m);
     const annualCap = m.annualCap === null ? null : toNumber(m.annualCap);
     return tiers ? [{ accountId: m.financialAccountId, tiers, annualCap }] : [];
   });

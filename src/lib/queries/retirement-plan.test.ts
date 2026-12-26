@@ -239,6 +239,15 @@ describe("accounts", () => {
     expect(view.input!.startingBalance).toBe(40_000);
   });
 
+  it("reads a workplace plan's Roth flag from its name until someone saves one", async () => {
+    rows(prisma.financialAccount.findMany, [
+      accountRow("Roth 401(k)", "RETIREMENT", "1"),
+      accountRow("Roth IRA", "RETIREMENT", "1"),
+      accountRow("Roth 403(b)", "RETIREMENT", "1", { retirementSettings: settings({ kind: "K403B" }) }),
+    ]);
+    expect((await load()).accounts.map((a) => a.isRoth)).toEqual([true, false, false]);
+  });
+
   it("never loads archived accounts, which can have settings rows too", async () => {
     await load();
     expect(vi.mocked(prisma.financialAccount.findMany).mock.calls[0][0]!.where).toEqual({
@@ -355,11 +364,14 @@ it("skips and logs unreadable items and scenarios, and keeps the rest", async ()
     itemRow(),
     itemRow({ id: "bad-start", start: { type: "someday" } }),
     itemRow({ id: "bad-end", end: null }),
+    itemRow({ id: "nobody's-age", personId: null }),
+    itemRow({ id: "nobody's-retirement", personId: null, start: { type: "retirement" } }),
   ]);
   rows(prisma.retirementScenario.findMany, [
     { id: "good", name: "Spend less", overrides: { annualSpending: 35000 }, createdBy: { name: "Sam" } },
     { id: "bad", name: "Old", overrides: { annualSpending: "lots" }, createdBy: null },
   ]);
+  rows(prisma.employerMatch.findMany, [{ id: "bad-match", financialAccountId: "401k", tiers: null, annualCap: null }]);
   const view = await load();
   expect(view.items).toMatchObject([{ id: "i1", annualAmount: 6_000, enabled: true }]);
   expect(view.input!.items).toEqual(view.items);
@@ -367,8 +379,9 @@ it("skips and logs unreadable items and scenarios, and keeps the rest", async ()
     { id: "good", name: "Spend less", overrides: { annualSpending: 35_000 }, createdByName: "Sam" },
   ]);
   const logged = warn.mock.calls.flat().join("\n");
-  for (const id of ["bad-start", "bad-end", "scenario bad"]) expect(logged).toContain(id);
-  expect(warn).toHaveBeenCalledTimes(3);
+  const skipped = ["bad-start", "bad-end", "nobody's-age", "nobody's-retirement", "scenario bad", "bad-match"];
+  for (const id of skipped) expect(logged).toContain(id);
+  expect(warn).toHaveBeenCalledTimes(skipped.length);
   warn.mockRestore();
 });
 
@@ -384,10 +397,11 @@ describe("loanSuggestions", () => {
     ]);
   });
 
-  it("leaves out loans ending this year, missing terms, or already listed", async () => {
+  it("leaves out loans ending this year, missing terms, paid off, or already listed", async () => {
     expect(await suggest(mortgage({ termMonths: 180 }))).toEqual([]); // June 2026
     expect(await suggest(mortgage({ minimumPayment: null }))).toEqual([]);
     expect(await suggest(mortgage({ originationDate: null }))).toEqual([]);
+    expect(await suggest(mortgage({ currentBalance: "0" }))).toEqual([]);
     rows(prisma.retirementItem.findMany, [itemRow({ name: " mortgage ", kind: "cost" })]);
     expect(await suggest(mortgage())).toEqual([]);
   });

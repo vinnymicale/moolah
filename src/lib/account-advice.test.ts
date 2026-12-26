@@ -5,7 +5,7 @@ import type { MatchResult } from "./contribution-limits";
 function base(over: Partial<AdviceInput> = {}): AdviceInput {
   return {
     age: 35,
-    currentAnnualSalary: 90_000,
+    currentIncome: 90_000,
     retirementIncome: 72_000,
     filingStatus: "SINGLE",
     taxYear: 2026,
@@ -50,20 +50,20 @@ describe("buildAccountAdvice", () => {
   });
 
   it("leans Roth in a low bracket regardless of the retirement rate", () => {
-    const advice = buildAccountAdvice(base({ currentAnnualSalary: 38_000, retirementIncome: 30_400, annualContribution: 2_000 }));
+    const advice = buildAccountAdvice(base({ currentIncome: 38_000, retirementIncome: 30_400, annualContribution: 2_000 }));
     expect(advice.currentMarginalRate).toBe(12);
     expect(advice.lean).toBe("ROTH");
     expect(advice.leanReason).toMatch(/tax-free growth/i);
   });
 
   it("leans traditional at a high marginal rate", () => {
-    const advice = buildAccountAdvice(base({ currentAnnualSalary: 260_000, retirementIncome: 208_000, age: 45, annualContribution: 10_000 }));
+    const advice = buildAccountAdvice(base({ currentIncome: 260_000, retirementIncome: 208_000, age: 45, annualContribution: 10_000 }));
     expect(advice.currentMarginalRate).toBeGreaterThanOrEqual(32);
     expect(advice.lean).toBe("TRADITIONAL");
   });
 
   it("splits when today's rate and the retirement rate are close", () => {
-    const advice = buildAccountAdvice(base({ currentAnnualSalary: 90_000, retirementIncome: 85_500 }));
+    const advice = buildAccountAdvice(base({ currentIncome: 90_000, retirementIncome: 85_500 }));
     expect(advice.lean).toBe("SPLIT");
     expect(advice.leanReason).toMatch(/hedge/i);
   });
@@ -77,13 +77,13 @@ describe("buildAccountAdvice", () => {
   });
 
   it("nudges a young saver off a middling traditional lean toward a split", () => {
-    const advice = buildAccountAdvice(base({ age: 26, currentAnnualSalary: 120_000, retirementIncome: 48_000 }));
+    const advice = buildAccountAdvice(base({ age: 26, currentIncome: 120_000, retirementIncome: 48_000 }));
     expect(advice.lean).toBe("SPLIT");
     expect(advice.leanReason).toMatch(/26/);
   });
 
   it("routes the IRA step to traditional once Roth is phased out", () => {
-    const advice = buildAccountAdvice(base({ currentAnnualSalary: 200_000, age: 45 }));
+    const advice = buildAccountAdvice(base({ currentIncome: 200_000, age: 45 }));
     expect(advice.rothIraPhasedOut).toBe(true);
     const ira = advice.steps.find((s) => s.key === "ira")!;
     expect(ira.lean).toBe("TRADITIONAL");
@@ -91,7 +91,7 @@ describe("buildAccountAdvice", () => {
   });
 
   it("flags a partial phase-out without forcing traditional", () => {
-    const advice = buildAccountAdvice(base({ currentAnnualSalary: 160_000, age: 45 }));
+    const advice = buildAccountAdvice(base({ currentIncome: 160_000, age: 45 }));
     expect(advice.rothIraPhasedOut).toBe(false);
     expect(advice.steps.find((s) => s.key === "ira")!.detail).toMatch(/phase-out range/i);
   });
@@ -108,6 +108,12 @@ describe("buildAccountAdvice", () => {
     expect(advice.steps.find((s) => s.key === "401k-fill")!.amount).toBe(22_500); // 32,500 - 10,000
     expect(advice.steps.some((s) => s.key === "catch-up")).toBe(true);
     expect(advice.steps.find((s) => s.key === "ira")!.amount).toBe(8_600);
+  });
+
+  it("uses the higher limit for ages 60 to 63, as the limit bars do", () => {
+    const advice = buildAccountAdvice(base({ age: 61, annualContribution: 10_000 }));
+    expect(advice.steps.find((s) => s.key === "401k-fill")!.amount).toBe(25_750); // 35,750 - 10,000
+    expect(advice.steps.find((s) => s.key === "catch-up")!.detail).toContain("35,750");
   });
 
   it("says so when the deferral is already maxed", () => {
@@ -128,7 +134,7 @@ describe("buildAccountAdvice", () => {
   });
 
   it("holds off on a verdict when salary is unknown", () => {
-    const advice = buildAccountAdvice(base({ currentAnnualSalary: 0, annualContribution: 0 }));
+    const advice = buildAccountAdvice(base({ currentIncome: 0, annualContribution: 0 }));
     expect(advice.lean).toBe("SPLIT");
     expect(advice.leanReason).toMatch(/salary/i);
   });

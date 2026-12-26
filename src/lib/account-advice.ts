@@ -14,7 +14,7 @@
 
 import type { FilingStatus } from "@/generated/prisma/enums";
 import { deferralSavings, marginalRate } from "./tax-brackets";
-import { getLimitsForYear } from "./retirement-limits";
+import { electiveDeferralLimit, getLimitsForYear, iraLimit } from "./retirement-limits";
 import type { MatchResult } from "./contribution-limits";
 
 export type ContributionLean = "TRADITIONAL" | "ROTH" | "SPLIT";
@@ -84,10 +84,11 @@ function phaseOutFor(year: number, filingStatus: FilingStatus) {
 /**
  * The tax rate we assume applies to withdrawals in retirement.
  *
- * Retirement income is this person's share of the household's planned spending,
- * bracketed with today's tables. Using today's brackets for a future year is a simplification,
- * but bracket thresholds are inflation-indexed and the projection works in
- * today's dollars, so the two are consistent with each other.
+ * Retirement income is the household's planned spending, or this person's share
+ * of it when they file their own return, bracketed with today's tables. Using
+ * today's brackets for a future year is a simplification, but bracket
+ * thresholds are inflation-indexed and the projection works in today's dollars,
+ * so the two are consistent with each other.
  */
 function retirementRate({
   retirementIncome,
@@ -103,8 +104,9 @@ function retirementRate({
 
 export interface AdviceInput {
   age: number;
-  currentAnnualSalary: number;
-  /** Their share of the household's yearly spending in retirement, in today's dollars. */
+  /** Yearly pay on their tax return. For joint filers, everyone's combined. */
+  currentIncome: number;
+  /** Yearly retirement spending in today's dollars, split up unless they file jointly. */
   retirementIncome: number;
   filingStatus: FilingStatus;
   taxYear: number;
@@ -121,7 +123,7 @@ export interface AdviceInput {
 export function buildAccountAdvice(input: AdviceInput): AccountAdvice {
   const {
     age,
-    currentAnnualSalary,
+    currentIncome,
     retirementIncome,
     filingStatus,
     taxYear,
@@ -133,11 +135,11 @@ export function buildAccountAdvice(input: AdviceInput): AccountAdvice {
 
   const { limits, isFallback: limitsFallback } = getLimitsForYear(taxYear);
   const catchUp = age >= limits.catchUpAge;
-  const deferralLimit = catchUp ? limits.electiveDeferralCatchUp : limits.electiveDeferral;
-  const iraLimit = catchUp ? limits.iraCatchUp : limits.iraContribution;
+  const deferralLimit = electiveDeferralLimit(limits, age);
+  const iraMax = iraLimit(limits, age);
 
   const savings = deferralSavings({
-    grossIncome: currentAnnualSalary,
+    grossIncome: currentIncome,
     amount: annualContribution,
     filingStatus,
     year: taxYear,
@@ -149,7 +151,7 @@ export function buildAccountAdvice(input: AdviceInput): AccountAdvice {
   // splitting hedges the risk that future rates or your own income surprise you.
   let lean: ContributionLean;
   let leanReason: string;
-  if (currentAnnualSalary <= 0) {
+  if (currentIncome <= 0) {
     lean = "SPLIT";
     leanReason = "Add your salary in assumptions and this can weigh the tax rates for you.";
   } else if (now - later >= 10) {
@@ -197,28 +199,28 @@ export function buildAccountAdvice(input: AdviceInput): AccountAdvice {
   }
 
   const phaseOut = phaseOutFor(taxYear, filingStatus);
-  const rothIraPhasedOut = phaseOut !== null && currentAnnualSalary >= phaseOut.end;
+  const rothIraPhasedOut = phaseOut !== null && currentIncome >= phaseOut.end;
   const rothIraPartial =
-    phaseOut !== null && !rothIraPhasedOut && currentAnnualSalary > phaseOut.start;
+    phaseOut !== null && !rothIraPhasedOut && currentIncome > phaseOut.start;
 
   if (hasIra || !hasWorkplacePlan) {
     if (rothIraPhasedOut) {
       steps.push({
         key: "ira",
-        title: `Fund a traditional IRA, up to ${iraLimit.toLocaleString("en-US")}`,
+        title: `Fund a traditional IRA, up to ${iraMax.toLocaleString("en-US")}`,
         detail: `At your income a direct Roth IRA contribution is phased out for ${taxYear}. A traditional IRA still takes the money; whether it's deductible depends on your workplace plan coverage.`,
-        amount: iraLimit,
+        amount: iraMax,
         lean: "TRADITIONAL",
         priority: "high",
       });
     } else {
       steps.push({
         key: "ira",
-        title: `Fund an IRA, up to ${iraLimit.toLocaleString("en-US")}`,
+        title: `Fund an IRA, up to ${iraMax.toLocaleString("en-US")}`,
         detail: rothIraPartial
           ? `An IRA usually has cheaper funds and more choice than a workplace plan. Your income is inside the ${taxYear} Roth phase-out range, so only part of the limit can go to a Roth.`
           : `An IRA usually has cheaper funds and more choice than a workplace plan, which makes it the natural next dollar after the match.`,
-        amount: iraLimit,
+        amount: iraMax,
         lean,
         priority: "high",
       });
@@ -232,7 +234,7 @@ export function buildAccountAdvice(input: AdviceInput): AccountAdvice {
         key: "401k-fill",
         title: `Keep filling your 401k, ${Math.round(headroom).toLocaleString("en-US")} of room left`,
         detail: catchUp
-          ? `You're ${age}, so the ${taxYear} limit includes the age-${limits.catchUpAge} catch-up: ${deferralLimit.toLocaleString("en-US")} total.`
+          ? `You're ${age}, so the ${taxYear} limit includes catch-up contributions: ${deferralLimit.toLocaleString("en-US")} total.`
           : `The ${taxYear} elective deferral limit is ${deferralLimit.toLocaleString("en-US")} across all 401k accounts combined.`,
         amount: headroom,
         lean,
@@ -254,7 +256,7 @@ export function buildAccountAdvice(input: AdviceInput): AccountAdvice {
     steps.push({
       key: "catch-up",
       title: "You're eligible for catch-up contributions",
-      detail: `From age ${limits.catchUpAge} the limits rise to ${deferralLimit.toLocaleString("en-US")} for a 401k and ${iraLimit.toLocaleString("en-US")} for an IRA. Worth using if there's room in the budget.`,
+      detail: `At ${age} your limits are ${deferralLimit.toLocaleString("en-US")} for a 401k and ${iraMax.toLocaleString("en-US")} for an IRA. Worth using if there's room in the budget.`,
       amount: null,
       lean: null,
       priority: "normal",

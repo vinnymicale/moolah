@@ -721,6 +721,65 @@ describe("getRetirementPageData per person", () => {
     expect(await ratesFor("0", "0")).toEqual([12, 12]);
   });
 
+  const jointAdvice = async (salary: string, annualSpending: string, filingStatus = "MARRIED_JOINT") => {
+    plan.findUnique.mockResolvedValue({ ...planRow, annualSpending, filingStatus } as never);
+    person.findMany.mockResolvedValue([
+      personRow({ salary }),
+      personRow({ id: "alex", name: "Alex", salary }),
+    ] as never);
+    return (await getRetirementPageData("u1", JUNE)).people.map((p) => p.advice);
+  };
+
+  it("taxes joint filers on their combined pay and spending", async () => {
+    for (const advice of await jointAdvice("100000", "80000")) {
+      expect(advice).toMatchObject({
+        currentMarginalRate: 22, projectedRetirementRate: 12, lean: "TRADITIONAL", rothIraPhasedOut: false,
+      });
+    }
+    for (const advice of await jointAdvice("130000", "100000")) {
+      expect(advice).toMatchObject({
+        currentMarginalRate: 24, projectedRetirementRate: 12, rothIraPhasedOut: true,
+      });
+    }
+  });
+
+  it("taxes everyone else on their own pay and share of spending", async () => {
+    // Combined, 260,000 would be past every single filer's Roth limit.
+    for (const advice of await jointAdvice("130000", "100000", "SINGLE")) {
+      expect(advice).toMatchObject({
+        currentMarginalRate: 24, projectedRetirementRate: 12, rothIraPhasedOut: false,
+      });
+    }
+  });
+
+  it("measures a joint filer's match against their own salary", async () => {
+    schedule.findMany.mockResolvedValue([monthlyRow("sam401k")] as never);
+    match.findMany.mockResolvedValue([matchRow("sam401k", 6)] as never);
+    plan.findUnique.mockResolvedValue({ ...planRow, filingStatus: "MARRIED_JOINT" } as never);
+    const [sam] = (await getRetirementPageData("u1", JUNE)).people;
+    expect(sam.matches[0].result).toMatchObject({ currentDeferralPercent: 6, forfeited: 0 });
+  });
+
+  it("leaves an archived account's schedule off the lists", async () => {
+    account.findMany.mockResolvedValue([
+      accountRow("sam401k", "K401", "sam"),
+      accountRow("Old job", "K401", "sam", { archived: true }),
+    ] as never);
+    schedule.findMany.mockResolvedValue([monthlyRow("sam401k"), monthlyRow("Old job")] as never);
+    const data = await getRetirementPageData("u1", JUNE);
+    expect(data.contributionSchedules.map((s) => s.accountName)).toEqual(["sam401k"]);
+    expect(data.people[0].schedules.map((s) => s.accountName)).toEqual(["sam401k"]);
+  });
+
+  it("skips and logs a match it can't read", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    match.findMany.mockResolvedValue([{ ...matchRow("sam401k", 6), id: "bad-match", tiers: "100%" }] as never);
+    const data = await getRetirementPageData("u1", JUNE);
+    expect(data.employerMatches).toEqual([]);
+    expect(warn.mock.calls.flat().join()).toContain("bad-match");
+    warn.mockRestore();
+  });
+
   it("only advises on a workplace plan someone can defer into", async () => {
     account.findMany.mockResolvedValue([
       accountRow("Taxable", "BROKERAGE", "sam"),

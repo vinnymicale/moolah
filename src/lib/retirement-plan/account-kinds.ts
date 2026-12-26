@@ -89,6 +89,11 @@ export function defaultKind(type: string, name: string): AccountKind {
   return kind ?? "BROKERAGE";
 }
 
+/** Whether a workplace plan holds Roth money, judging by its name. */
+export function defaultIsRoth(kind: AccountKind, name: string): boolean {
+  return isWorkplacePlan(kind) && /roth/i.test(name);
+}
+
 export function defaultIncluded(type: string): boolean {
   return type === "RETIREMENT" || type === "INVESTMENT";
 }

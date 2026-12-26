@@ -38,6 +38,7 @@ import { buildAccountAdvice, type AccountAdvice } from "@/lib/account-advice";
 import { isDemoMode } from "@/lib/demo-guard";
 import {
   defaultIncluded,
+  defaultIsRoth,
   defaultKind,
   isWorkplacePlan,
   limitGroup,
@@ -179,20 +180,29 @@ export function isActiveOn(s: { startDate: Date; endDate: Date | null }, day: Da
 export function accountSettings(account: {
   type: string;
   name: string;
-  retirementSettings?: { included: boolean; kind: AccountKind; personId: string | null } | null;
-}): { included: boolean; kind: AccountKind; ownerId: string | null } {
+  retirementSettings?: {
+    included: boolean;
+    kind: AccountKind;
+    isRoth: boolean;
+    personId: string | null;
+  } | null;
+}): { included: boolean; kind: AccountKind; isRoth: boolean; ownerId: string | null } {
   const saved = account.retirementSettings;
+  const kind = saved?.kind ?? defaultKind(account.type, account.name);
   return {
     included: saved?.included ?? defaultIncluded(account.type),
-    kind: saved?.kind ?? defaultKind(account.type, account.name),
+    kind,
+    isRoth: saved?.isRoth ?? defaultIsRoth(kind, account.name),
     ownerId: saved?.personId ?? null,
   };
 }
 
-/** The tiers of a saved match, or null when they no longer parse. */
-export function parseMatchTiers(tiers: Prisma.JsonValue): MatchTier[] | null {
-  const parsed = matchTiersSchema.safeParse(tiers);
-  return parsed.success ? parsed.data : null;
+/** The tiers of a saved match, or null, logged, when they no longer parse. */
+export function parseMatchTiers(match: { id: string; tiers: Prisma.JsonValue }): MatchTier[] | null {
+  const parsed = matchTiersSchema.safeParse(match.tiers);
+  if (parsed.success) return parsed.data;
+  console.warn(`[retirement] skipped unreadable employer match ${match.id}`);
+  return null;
 }
 
 /** The person fields the Details panels calculate from. */
@@ -236,7 +246,7 @@ export async function getRetirementPageData(
         currentBalance: true,
         color: true,
         archived: true,
-        retirementSettings: { select: { included: true, kind: true, personId: true } },
+        retirementSettings: { select: { included: true, kind: true, isRoth: true, personId: true } },
       },
       orderBy: { name: "asc" },
     }),
@@ -285,6 +295,7 @@ export async function getRetirementPageData(
   const ownerOf = (accountId: string) =>
     owners.find((o) => o.id === accountById.get(accountId)?.ownerId) ?? null;
   const openAccounts = settledAccounts.filter((a) => !a.archived);
+  const openIds = new Set(openAccounts.map((a) => a.id));
   const includedAccounts = openAccounts.filter((a) => a.included);
   const includedIds = new Set(includedAccounts.map((a) => a.id));
 
@@ -358,7 +369,7 @@ export async function getRetirementPageData(
 
   const contributionSchedules: ContributionScheduleDTO[] = scheduleRows.flatMap((row, i) => {
     const s = schedules[i];
-    if (!isActiveOn(s, today)) return [];
+    if (!isActiveOn(s, today) || !openIds.has(s.financialAccountId)) return [];
     // Dollar schedules get their rate derived too, so a $258 biweekly deferral
     // reads as the 5.8% it actually is rather than the 6% the user intended.
     const salary = ownerOf(s.financialAccountId)?.salary ?? 0;
@@ -396,8 +407,8 @@ export async function getRetirementPageData(
     );
 
   const employerMatches: EmployerMatchDTO[] = matchRows.flatMap((row) => {
-    const tiers = parseMatchTiers(row.tiers);
-    if (!tiers || !openAccounts.some((a) => a.id === row.financialAccountId)) return [];
+    const tiers = parseMatchTiers(row);
+    if (!tiers || !openIds.has(row.financialAccountId)) return [];
     return [{
       financialAccountId: row.financialAccountId,
       tiers,
@@ -685,6 +696,10 @@ function personDetails({
     ),
   );
 
+  const filesJointly = filingStatus === "MARRIED_JOINT";
+  const shareOfSpending = (salary: number) =>
+    householdSalary > 0 ? (annualSpending * salary) / householdSalary : annualSpending / owners.length;
+
   return owners.map((owner) => {
     const owned = accounts.filter((a) => a.ownerId === owner.id);
     const ownedIds = new Set(owned.map((a) => a.id));
@@ -736,11 +751,9 @@ function personDetails({
       matches,
       advice: buildAccountAdvice({
         age,
-        currentAnnualSalary: owner.salary,
-        retirementIncome:
-          householdSalary > 0
-            ? (annualSpending * owner.salary) / householdSalary
-            : annualSpending / owners.length,
+        // A joint return taxes the household's money together.
+        currentIncome: filesJointly ? householdSalary : owner.salary,
+        retirementIncome: filesJointly ? annualSpending : shareOfSpending(owner.salary),
         filingStatus,
         taxYear,
         annualContribution: annualDeferralInto(new Set(workplacePlans.map((a) => a.id))),

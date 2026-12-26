@@ -6,7 +6,7 @@ import { recordAudit } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
 import { toNumber } from "@/lib/money";
 import { loadSpendingTxns } from "@/lib/queries/retirement-spending";
-import { defaultIncluded, defaultKind, isWorkplacePlan } from "./account-kinds";
+import { defaultIncluded, defaultIsRoth, defaultKind } from "./account-kinds";
 import { suggestSpending, totalFor } from "./spending";
 
 /** Creates the household's first person from its old plan. Safe to call on every load. */
@@ -68,7 +68,7 @@ export async function ensurePeople(householdId: string, todayISO: string): Promi
             personId: person.id,
             included: true,
             kind,
-            isRoth: isWorkplacePlan(kind) && /roth/i.test(a.name),
+            isRoth: defaultIsRoth(kind, a.name),
           };
         }),
       skipDuplicates: true,
