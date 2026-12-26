@@ -124,9 +124,13 @@ export function ownerOf(account: AccountDraft, people: PersonDraft[]): string {
 }
 
 export function sourceOf(account: AccountDraft): OwnSource {
-  if (account.source) return account.source;
-  if (account.kind === "ROTH_IRA" || (isWorkplacePlan(account.kind) && account.isRoth)) return "EMPLOYEE_ROTH";
-  return needsOwner(account.kind) ? "EMPLOYEE_PRETAX" : "AFTER_TAX";
+  return account.source ?? usualSource(account);
+}
+
+/** The kind of money that normally goes into an account like this. */
+export function usualSource({ kind, isRoth }: { kind: AccountKind; isRoth: boolean }): OwnSource {
+  if (kind === "ROTH_IRA" || (isWorkplacePlan(kind) && isRoth)) return "EMPLOYEE_ROTH";
+  return needsOwner(kind) ? "EMPLOYEE_PRETAX" : "AFTER_TAX";
 }
 
 export function filingStatusOf(draft: SetupDraft): FilingStatus {

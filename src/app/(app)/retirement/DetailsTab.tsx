@@ -83,7 +83,7 @@ export function DetailsTab({
         <ContributionSchedules
           people={data.people}
           schedules={data.contributionSchedules}
-          accounts={data.accounts}
+          accounts={view.accounts}
           canManage={canManage}
         />
         <ContributionLog

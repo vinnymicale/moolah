@@ -1,8 +1,9 @@
 import { test, expect, type Page } from "@playwright/test";
 
-// Refunds, merging categories, saved filters and reconciling, through the UI on
-// the server that allows writes (see playwright.config.ts). Names carry a stamp
-// so the tests can run again on the same database.
+// Refunds, merging categories, saved filters, reconciling and contribution
+// schedules, through the UI on the server that allows writes (see
+// playwright.config.ts). Names carry a stamp so the tests can run again on the
+// same database.
 const STAMP = Date.now();
 
 test.beforeEach(async ({ page }) => {
@@ -102,4 +103,25 @@ test("an account is reconciled against a statement, then reopened", async ({ pag
   await main.getByRole("button", { name: "Undo" }).click();
   await main.getByRole("button", { name: "Click to confirm" }).click();
   await expect(main.getByLabel(/^Starting balance/)).toBeVisible();
+});
+
+// Here rather than in retirement.spec.ts, whose demo server never saves. The other
+// server reads the same database, so the amount is too small to move its answer.
+test("a contribution schedule can be added and is still there after a reload", async ({ page }) => {
+  await page.goto("/retirement?tab=details#contributions");
+  const card = page.getByRole("main").locator("#contributions");
+  const amount = `1.${(STAMP % 90) + 10}`;
+  const edit = card.getByRole("button", { name: `Edit Roth IRA, Roth, $${amount} monthly` });
+
+  await card.getByRole("button", { name: "Add a schedule" }).click();
+  await card.getByLabel("Account").selectOption("Roth IRA");
+  await card.getByLabel("Amount").fill(amount);
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(edit).toBeVisible();
+  await page.reload();
+  await expect(edit).toBeVisible();
+
+  await edit.click();
+  await card.getByRole("button", { name: "Delete" }).click();
+  await expect(edit).toHaveCount(0);
 });

@@ -2,11 +2,16 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { deleteScheduleAction, updateScheduleAction } from "@/actions/retirement";
+import { createScheduleAction, deleteScheduleAction, updateScheduleAction } from "@/actions/retirement";
+import { localTodayISO } from "@/lib/dates";
 import { formatUSD } from "@/lib/money";
 import { distinctLabels, useCardForms, useRequest } from "./card-forms";
 import { Field } from "./SettingsFields";
-import type { ContributionScheduleDTO, PersonDetails, RetirementAccountDTO } from "@/lib/queries/retirement";
+import { usualSource } from "./setup-draft";
+import type { ContributionScheduleDTO, PersonDetails } from "@/lib/queries/retirement";
+import type { PlanAccountDTO } from "@/lib/queries/retirement-plan";
+
+const NEW = "new";
 
 const FREQUENCY_LABEL: Record<ContributionScheduleDTO["frequency"], string> = {
   DAILY: "daily",
@@ -43,11 +48,12 @@ export function ContributionSchedules({
 }: {
   people: PersonDetails[];
   schedules: ContributionScheduleDTO[];
-  accounts: RetirementAccountDTO[];
+  /** Every account, included in the plan or not. */
+  accounts: PlanAccountDTO[];
   canManage: boolean;
 }) {
   const { cardRef, headingRef, isOpen, openForm, closeForm, focusHeading, findRow } = useCardForms();
-  if (schedules.length === 0) return null;
+  if (schedules.length === 0 && !canManage) return null;
 
   const owned = new Set(people.flatMap((p) => p.schedules.map((s) => s.id)));
   const groups = [
@@ -64,6 +70,16 @@ export function ContributionSchedules({
     ),
   );
 
+  const accountLabels = distinctLabels(
+    accounts.map((a) => ({
+      id: a.id,
+      label: a.name,
+      detail: people.find((p) => p.personId === a.ownerId)?.name ?? "no owner",
+    })),
+  );
+  const choices = accounts.map((a) => ({ ...a, name: accountLabels.get(a.id)! }));
+  const canAdd = canManage && accounts.some((a) => a.included);
+
   return (
     <div id="contributions" ref={cardRef} className="card mb-5 scroll-mt-20 p-4">
       <h2 ref={headingRef} tabIndex={-1} className="mb-3 text-sm font-semibold">
@@ -75,7 +91,7 @@ export function ContributionSchedules({
             {people.length > 1 && <h3 className="mb-2 text-sm font-medium">{g.name}</h3>}
             <ScheduleList
               schedules={g.schedules}
-              accounts={accounts}
+              accounts={choices}
               canManage={canManage}
               labels={labels}
               forms={{ isOpen, openForm, closeForm, focusHeading, findRow }}
@@ -83,10 +99,36 @@ export function ContributionSchedules({
           </section>
         ))}
       </div>
-      <p className="mt-3 text-xs text-muted">
-        Percent-based schedules rise with salary. Fixed-dollar ones stay flat, so their share of pay
-        shrinks with each raise.
-      </p>
+      {schedules.length > 0 ? (
+        <p className="mt-3 text-xs text-muted">
+          Percent-based schedules rise with salary. Fixed-dollar ones stay flat, so their share of pay
+          shrinks with each raise.
+        </p>
+      ) : (
+        <p className="text-sm text-muted">
+          No schedules yet.{" "}
+          {canAdd
+            ? "Add what you put in regularly, so the plan counts it."
+            : "Include an account in the plan first, under Accounts."}
+        </p>
+      )}
+
+      {isOpen(NEW) && (
+        <section className="mt-4 border-t border-line pt-3" data-form={NEW}>
+          <h3 className="mb-3 text-sm font-medium">New schedule</h3>
+          <ScheduleForm schedule={null} accounts={choices} onDone={() => closeForm(NEW)} />
+        </section>
+      )}
+      {canAdd && !isOpen(NEW) && (
+        <button
+          type="button"
+          className="btn-ghost mt-4 text-xs"
+          data-opens={NEW}
+          onClick={() => openForm(NEW)}
+        >
+          Add a schedule
+        </button>
+      )}
     </div>
   );
 }
@@ -99,7 +141,7 @@ function ScheduleList({
   forms: { isOpen, openForm, closeForm, focusHeading, findRow },
 }: {
   schedules: ContributionScheduleDTO[];
-  accounts: RetirementAccountDTO[];
+  accounts: PlanAccountDTO[];
   canManage: boolean;
   labels: Map<string, string>;
   forms: Omit<ReturnType<typeof useCardForms>, "cardRef" | "headingRef">;
@@ -161,24 +203,32 @@ function ScheduleForm({
   onDone,
   onDeleted,
 }: {
-  schedule: ContributionScheduleDTO;
-  accounts: RetirementAccountDTO[];
+  /** Null to add one. */
+  schedule: ContributionScheduleDTO | null;
+  accounts: PlanAccountDTO[];
   onDone: () => void;
-  onDeleted: () => void;
+  onDeleted?: () => void;
 }) {
   const router = useRouter();
-  const [accountId, setAccountId] = useState(schedule.financialAccountId);
-  const [basis, setBasis] = useState(schedule.basis);
+  // An existing schedule keeps its account even if that has since left the plan.
+  const choices = accounts.filter((a) => a.included || a.id === schedule?.financialAccountId);
+  const [accountId, setAccountId] = useState(schedule?.financialAccountId ?? choices[0].id);
+  const [basis, setBasis] = useState(schedule?.basis ?? "AMOUNT");
   // Seeded from whichever field the current basis uses, so opening the form on a
   // dollar row and switching to percent starts from the rate it already implies.
-  const [amount, setAmount] = useState(String(schedule.amount));
+  const [amount, setAmount] = useState(schedule ? String(schedule.amount) : "");
   const [percent, setPercent] = useState(
-    schedule.percentOfSalary !== null ? schedule.percentOfSalary.toFixed(2) : "",
+    schedule?.percentOfSalary != null ? schedule.percentOfSalary.toFixed(2) : "",
   );
-  const [source, setSource] = useState(schedule.source);
-  const [frequency, setFrequency] = useState(schedule.frequency);
-  const [interval, setInterval] = useState(String(schedule.interval));
+  const [chosenSource, setChosenSource] = useState(schedule?.source ?? null);
+  const [frequency, setFrequency] = useState(schedule?.frequency ?? "MONTHLY");
+  const [interval, setInterval] = useState(String(schedule?.interval ?? 1));
   const { busy, error, send } = useRequest();
+
+  const account = choices.find((a) => a.id === accountId);
+  const source = chosenSource ?? (account ? usualSource(account) : "EMPLOYEE_PRETAX");
+  const byPercent = basis === "PERCENT_OF_SALARY";
+  const hasOwner = (a: PlanAccountDTO | undefined) => a !== undefined && a.ownerId !== null;
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -190,21 +240,22 @@ function ScheduleForm({
       source,
       frequency,
       interval,
-      // Timing isn't editable here, so it round-trips untouched.
-      startDate: schedule.startDate,
-      endDate: schedule.endDate,
-      dayOfMonth: schedule.dayOfMonth,
-      weekday: schedule.weekday,
+      // Timing isn't editable here. An existing schedule keeps its own, and a new
+      // one repeats from today.
+      startDate: schedule?.startDate ?? localTodayISO(),
+      endDate: schedule?.endDate ?? null,
+      dayOfMonth: schedule?.dayOfMonth ?? null,
+      weekday: schedule?.weekday ?? null,
     };
-    await send(() => updateScheduleAction(schedule.id, input), () => {
+    await send(() => (schedule ? updateScheduleAction(schedule.id, input) : createScheduleAction(input)), () => {
       onDone();
       router.refresh();
     });
   }
 
-  const remove = () =>
-    send(() => deleteScheduleAction(schedule.id), () => {
-      onDeleted();
+  const remove = (id: string) =>
+    send(() => deleteScheduleAction(id), () => {
+      onDeleted?.();
       router.refresh();
     });
 
@@ -216,8 +267,8 @@ function ScheduleForm({
           value={accountId}
           onChange={(e) => setAccountId(e.target.value)}
         >
-          {accounts.map((a) => (
-            <option key={a.id} value={a.id}>
+          {choices.map((a) => (
+            <option key={a.id} value={a.id} disabled={byPercent && !hasOwner(a)}>
               {a.name}
             </option>
           ))}
@@ -230,7 +281,9 @@ function ScheduleForm({
           onChange={(e) => setBasis(e.target.value as ContributionScheduleDTO["basis"])}
         >
           <option value="AMOUNT">Dollars</option>
-          <option value="PERCENT_OF_SALARY">% of salary</option>
+          <option value="PERCENT_OF_SALARY" disabled={!hasOwner(account)}>
+            % of salary
+          </option>
         </select>
       </Field>
       {basis === "AMOUNT" ? (
@@ -258,7 +311,7 @@ function ScheduleForm({
         <select
           className="input w-full"
           value={source}
-          onChange={(e) => setSource(e.target.value as ContributionScheduleDTO["source"])}
+          onChange={(e) => setChosenSource(e.target.value as ContributionScheduleDTO["source"])}
         >
           {Object.entries(SOURCE_LABEL).map(([value, label]) => (
             <option key={value} value={value}>
@@ -290,6 +343,9 @@ function ScheduleForm({
         />
       </Field>
 
+      {!(byPercent ? choices : [account]).every(hasOwner) && (
+        <p className="text-xs text-muted sm:col-span-3">A percent of salary needs an account with one owner.</p>
+      )}
       {error && <p role="alert" className="text-sm text-expense sm:col-span-3">{error}</p>}
 
       <div className="flex gap-2 sm:col-span-3">
@@ -299,14 +355,16 @@ function ScheduleForm({
         <button type="button" className="btn-ghost text-xs" onClick={onDone} disabled={busy}>
           Cancel
         </button>
-        <button
-          type="button"
-          className="btn-ghost ml-auto text-xs text-expense"
-          onClick={remove}
-          disabled={busy}
-        >
-          Delete
-        </button>
+        {schedule && (
+          <button
+            type="button"
+            className="btn-ghost ml-auto text-xs text-expense"
+            onClick={() => remove(schedule.id)}
+            disabled={busy}
+          >
+            Delete
+          </button>
+        )}
       </div>
     </form>
   );
