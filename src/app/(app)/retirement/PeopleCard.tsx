@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { deletePersonAction, savePersonAction } from "@/actions/retirement-people";
 import ConfirmDeleteButton from "@/components/ConfirmDeleteButton";
 import { Modal } from "@/components/Modal";
+import type { FilingStatus } from "@/generated/prisma/enums";
 import { formatUSDWhole } from "@/lib/money";
 import type { PersonDTO, RetirementPlanView } from "@/lib/queries/retirement-plan";
 import { PLAN_DEFAULTS, type SimItem } from "@/lib/retirement-plan/types";
@@ -20,12 +21,14 @@ export function PeopleCard({
   people,
   items,
   members,
+  filingStatus,
   canManage,
 }: {
   people: PersonDTO[];
   /** Every dated item. Deleting a person deletes theirs. */
   items: SimItem[];
   members: Members;
+  filingStatus?: FilingStatus;
   canManage: boolean;
 }) {
   const router = useRouter();
@@ -115,6 +118,12 @@ export function PeopleCard({
         {isOpen(NEW) && (
           <section>
             <h3 className="mb-3 text-sm font-medium">New person</h3>
+            {people.length === 1 && filingStatus === "SINGLE" && (
+              <p className="mb-3 text-xs text-muted">
+                Adding a second person changes the filing status to married filing jointly. You can change it back
+                under Plan settings.
+              </p>
+            )}
             {formFor(null)}
           </section>
         )}

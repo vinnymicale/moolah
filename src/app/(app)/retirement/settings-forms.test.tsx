@@ -3,7 +3,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { PersonDTO, PlanSettingsDTO } from "@/lib/queries/retirement-plan";
 import { item } from "@/lib/retirement-plan/fixtures";
 import { PeopleCard } from "./PeopleCard";
@@ -80,6 +80,22 @@ describe("PeopleCard", () => {
       "sam",
       expect.objectContaining({ userId: "u1", ssStopWorkAge: null, ssStopWorkMonthly: null }),
     );
+  });
+
+  it("says that adding a second person switches a single plan to joint", () => {
+    const note = /changes the filing status to married filing jointly/;
+    const open = (people: (typeof sam)[], filingStatus: "SINGLE" | "HEAD_OF_HOUSEHOLD") => {
+      render(<PeopleCard items={[]} people={people} members={members} filingStatus={filingStatus} canManage />);
+      press("Add a person");
+    };
+    open([sam], "SINGLE");
+    expect(screen.getByText(note)).toBeTruthy();
+    cleanup();
+    open([sam], "HEAD_OF_HOUSEHOLD");
+    expect(screen.queryByText(note)).toBeNull();
+    cleanup();
+    open([sam, alex], "SINGLE");
+    expect(screen.queryByText(note)).toBeNull();
   });
 
   it("offers only logins nobody else has", () => {

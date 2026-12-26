@@ -215,6 +215,26 @@ describe("people", () => {
     });
   });
 
+  describe("filing status", () => {
+    const switched = {
+      where: { householdId: "h1", filingStatus: "SINGLE" },
+      data: { filingStatus: "MARRIED_JOINT" },
+    };
+
+    it("goes from single to joint when a second person joins", async () => {
+      people.findMany.mockResolvedValue([{ id: "p1", birthYear: 1980, sortOrder: 0 }] as never);
+      expect((await savePersonAction(null, person)).ok).toBe(true);
+      expect(plan.updateMany).toHaveBeenCalledWith(switched);
+    });
+
+    it("stays as chosen when a third person joins or someone is edited", async () => {
+      await savePersonAction(null, person);
+      people.findMany.mockResolvedValue([{ id: "p1", birthYear: 1980, sortOrder: 0 }] as never);
+      await savePersonAction("p1", person);
+      expect(plan.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
   it("rejects a login already linked to someone else", async () => {
     people.findFirst.mockResolvedValue({ id: "p2" } as never);
     expect(await savePersonAction(null, { ...person, userId: "u2" })).toEqual({

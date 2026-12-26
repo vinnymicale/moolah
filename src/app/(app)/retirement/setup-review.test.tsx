@@ -174,6 +174,7 @@ describe("ReviewCard", () => {
     show();
     expect(screen.getByText(/came from your salary/)).toBeTruthy();
     expect(screen.getByText(/401\(k\), Sam/)).toBeTruthy();
+    expect(screen.getByText("Filing status").parentElement?.textContent).toContain("Single");
     expect(screen.getByRole("link", { name: "Add your partner" }).getAttribute("href")).toBe(
       "/retirement?tab=details#people",
     );

@@ -47,7 +47,13 @@ export function DetailsTab({
       </div>
 
       <div className="card-columns">
-        <PeopleCard people={view.people} items={view.items} members={view.members} canManage={canManage} />
+        <PeopleCard
+          people={view.people}
+          items={view.items}
+          members={view.members}
+          filingStatus={view.settings?.filingStatus}
+          canManage={canManage}
+        />
         <AccountSettingsCard
           accounts={view.accounts}
           people={view.people}

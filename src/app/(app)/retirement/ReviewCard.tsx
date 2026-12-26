@@ -7,6 +7,7 @@ import { confirmReviewAction } from "@/actions/retirement-people";
 import { formatUSDWhole } from "@/lib/money";
 import type { RetirementPlanView } from "@/lib/queries/retirement-plan";
 import { KIND_LABELS } from "@/lib/retirement-plan/account-kinds";
+import { FILING_STATUS_LABELS } from "./PlanSettingsCard";
 import { SummaryItem } from "./SettingsFields";
 
 const SPENDING_SOURCES = {
@@ -58,6 +59,7 @@ export function ReviewCard({
           value={settings?.annualSpending ? formatUSDWhole(settings.annualSpending) : "Not set"}
         />
         {settings && <SummaryItem label="Tax allowance" value={`${settings.taxAllowancePercent}%`} />}
+        {settings && <SummaryItem label="Filing status" value={FILING_STATUS_LABELS[settings.filingStatus]} />}
       </dl>
       {spendingSource && <p className="mt-2 text-xs text-muted">{SPENDING_SOURCES[spendingSource]}</p>}
 

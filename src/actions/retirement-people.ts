@@ -129,9 +129,18 @@ export async function savePersonAction(
 
     const saved = id
       ? await prisma.retirementPerson.update({ where: { id, householdId }, data, select: { id: true } })
-      : await prisma.retirementPerson.create({
-          data: { ...data, householdId, sortOrder: Math.max(-1, ...people.map((p) => p.sortOrder)) + 1 },
-          select: { id: true },
+      : await prisma.$transaction(async (tx) => {
+          // A plan made for one person is single by default, so assume a couple files jointly, as setup does.
+          if (people.length === 1) {
+            await tx.retirementPlan.updateMany({
+              where: { householdId, filingStatus: "SINGLE" },
+              data: { filingStatus: "MARRIED_JOINT" },
+            });
+          }
+          return tx.retirementPerson.create({
+            data: { ...data, householdId, sortOrder: Math.max(-1, ...people.map((p) => p.sortOrder)) + 1 },
+            select: { id: true },
+          });
         });
     await recordAudit({
       householdId,
