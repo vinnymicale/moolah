@@ -26,10 +26,10 @@ export function GrowthAttribution({ growth }: { growth: GrowthAttributionData })
         </div>
         <div>
           <p className="text-xs uppercase tracking-wide text-muted">Market return</p>
-          <p className="money mt-1 text-lg font-semibold">
+          <p className="money mt-1 flex flex-wrap items-baseline gap-x-1 text-lg font-semibold">
             {formatSigned(growth.marketReturn)}
             {growth.marketReturnPercent !== null && (
-              <span className="ml-1 text-sm text-muted">
+              <span className="text-sm text-muted">
                 ({growth.marketReturnPercent >= 0 ? "+" : ""}
                 {growth.marketReturnPercent.toFixed(1)}%)
               </span>

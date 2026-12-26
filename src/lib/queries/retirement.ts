@@ -19,10 +19,8 @@ import {
 } from "@/lib/retirement-types";
 import { monthlyEmployerMatch } from "@/lib/employer-match-monthly";
 import {
-  computeContributionLimits,
   computeMatch,
   taxYearOf,
-  type ContributionLimitReport,
   type MatchResult,
 } from "@/lib/contribution-limits";
 import { attributeGrowth, type GrowthAttribution } from "@/lib/retirement-growth";
@@ -68,8 +66,6 @@ export interface ContributionDTO {
 export interface PersonDetails {
   personId: string;
   name: string;
-  /** Its `match` is always null: a person can have several, so see `matches`. */
-  limits: ContributionLimitReport;
   matches: { accountId: string; accountName: string; result: MatchResult }[];
   advice: AccountAdvice;
   schedules: ContributionScheduleDTO[];
@@ -78,15 +74,13 @@ export interface PersonDetails {
 export interface RetirementPageData {
   accounts: RetirementAccountDTO[];
   totalBalance: number;
-  /** Limits, matches and advice, one entry per person. Empty until a plan is complete. */
+  /** Matches and advice, one entry per person. Empty until a plan is complete. */
   people: PersonDetails[];
   growth: GrowthAttribution | null;
   recentContributions: ContributionDTO[];
-  /** Hand-entered YTD totals for the current tax year. Empty when none are set. */
-  ytdContributions: YtdContributionDTO[];
-  /** The tax year the limit bars and YTD totals cover. */
+  /** The tax year the contribution log and the advice cover. */
   currentTaxYear: number;
-  /** Tax years that have contributions or YTD totals, newest first, always including the current one. */
+  /** Tax years that have contributions, newest first, always including the current one. */
   availableTaxYears: number[];
   /** Monthly total of the user's own scheduled contributions, match excluded. */
   currentMonthlyContribution: number;
@@ -125,12 +119,6 @@ export interface ContributionScheduleDTO {
   endDate: string | null;
   dayOfMonth: number | null;
   weekday: number | null;
-}
-
-export interface YtdContributionDTO {
-  financialAccountId: string;
-  source: ContributionSource;
-  amount: number;
 }
 
 /** Average occurrences per month for each frequency, for normalising a schedule to monthly. */
@@ -219,14 +207,13 @@ export async function getRetirementPageData(
 ): Promise<RetirementPageData> {
   const today = parseISODay(todayISO);
   const thisYear = today.getUTCFullYear();
-  // A future year has no limits to report against, so anything past this one
-  // falls back rather than rendering an empty set of bars.
+  // Nothing can count toward a future year, so anything past this one falls back.
   const currentTaxYear =
     selectedTaxYear != null && selectedTaxYear <= thisYear ? selectedTaxYear : thisYear;
 
   if (!isDemoMode()) await ensurePeople(householdId, todayISO);
 
-  const [planRow, accountRows, contributionRows, scheduleRows, ytdRows, personRows, matchRows] = await Promise.all([
+  const [planRow, accountRows, contributionRows, scheduleRows, personRows, matchRows] = await Promise.all([
     prisma.retirementPlan.findUnique({ where: { householdId } }),
     prisma.financialAccount.findMany({
       where: { householdId, isAsset: true },
@@ -247,7 +234,6 @@ export async function getRetirementPageData(
       include: { financialAccount: { select: { name: true } } },
     }),
     prisma.contributionSchedule.findMany({ where: { householdId, archived: false } }),
-    prisma.ytdContribution.findMany({ where: { householdId } }),
     prisma.retirementPerson.findMany({
       where: { householdId },
       orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
@@ -292,14 +278,6 @@ export async function getRetirementPageData(
   const maySend = (row: { financialAccountId: string }) =>
     seesLeftOutAccounts(access) || includedIds.has(row.financialAccountId);
 
-  const ytdRowsForYear = ytdRows.filter((y) => y.year === currentTaxYear);
-
-  const ytdContributions: YtdContributionDTO[] = ytdRowsForYear.map((y) => ({
-    financialAccountId: y.financialAccountId,
-    source: y.source,
-    amount: toNumber(y.amount),
-  }));
-
   const accounts: RetirementAccountDTO[] = includedAccounts.map((a) => ({
     id: a.id,
     name: a.name,
@@ -324,7 +302,6 @@ export async function getRetirementPageData(
     ...new Set([
       thisYear,
       ...contributions.map(taxYearOf),
-      ...ytdRows.map((y) => y.year),
       currentTaxYear,
     ]),
   ]
@@ -409,8 +386,8 @@ export async function getRetirementPageData(
     }];
   });
 
-  // Scoped to the selected year so the log lines up with the limit bars above
-  // it; a deposit backdated to a prior year shows under that year, not this one.
+  // Scoped to the selected year so the log follows the year picker;
+  // a deposit backdated to a prior year shows under that year, not this one.
   const recentContributions: ContributionDTO[] = contributionRows
     .filter((c) => (c.taxYear ?? c.date.getUTCFullYear()) === currentTaxYear && maySend(c))
     .slice(0, 10)
@@ -430,7 +407,6 @@ export async function getRetirementPageData(
     people: [],
     growth: null,
     recentContributions,
-    ytdContributions: ytdContributions.filter(maySend),
     currentTaxYear,
     availableTaxYears,
     currentMonthlyContribution,
@@ -450,8 +426,6 @@ export async function getRetirementPageData(
     filingStatus: planRow.filingStatus,
     taxYear: currentTaxYear,
     accounts: settledAccounts,
-    contributions,
-    ytdContributions,
     contributionSchedules,
     employerMatches,
     annualDeferralInto: (accountIds) => monthlyDeferralInto(accountIds) * 12,
@@ -528,8 +502,6 @@ function personDetails({
   filingStatus,
   taxYear,
   accounts,
-  contributions,
-  ytdContributions,
   contributionSchedules,
   employerMatches,
   annualDeferralInto,
@@ -539,19 +511,11 @@ function personDetails({
   filingStatus: FilingStatus;
   taxYear: number;
   accounts: { id: string; name: string; archived: boolean; kind: AccountKind; ownerId: string | null }[];
-  contributions: ContributionRecord[];
-  ytdContributions: YtdContributionDTO[];
   contributionSchedules: ContributionScheduleDTO[];
   employerMatches: EmployerMatchDTO[];
   annualDeferralInto: (accountIds: Set<string>) => number;
 }): PersonDetails[] {
   const householdSalary = owners.reduce((sum, o) => sum + o.salary, 0);
-  const paidInto = new Set(
-    [...contributions.filter((c) => taxYearOf(c) === taxYear), ...ytdContributions].map(
-      (c) => c.financialAccountId,
-    ),
-  );
-
   const filesJointly = filingStatus === "MARRIED_JOINT";
   const shareOfSpending = (salary: number) =>
     householdSalary > 0 ? (annualSpending * salary) / householdSalary : annualSpending / owners.length;
@@ -563,22 +527,6 @@ function personDetails({
       rows.filter((row) => ownedIds.has(row.financialAccountId));
     const open = owned.filter((a) => !a.archived);
     const age = taxYear - owner.birthYear;
-
-    const limits = computeContributionLimits({
-      contributions: mine(contributions),
-      ytdContributions: mine(ytdContributions),
-      year: taxYear,
-      age,
-      // An archived account still uses up a limit in a year money went into it.
-      accountKinds: new Map(
-        owned.filter((a) => !a.archived || paidInto.has(a.id)).map((a) => [a.id, a.kind]),
-      ),
-      hsaFamily: owner.hsaFamily,
-      annualSalary: owner.salary,
-      matchTiers: null,
-      matchAnnualCap: null,
-      annualDeferralPace: 0,
-    });
 
     const matches = mine(employerMatches).map(({ financialAccountId, tiers, annualCap }) => ({
       accountId: financialAccountId,
@@ -603,7 +551,6 @@ function personDetails({
     return {
       personId: owner.id,
       name: owner.name,
-      limits,
       matches,
       advice: buildAccountAdvice({
         age,

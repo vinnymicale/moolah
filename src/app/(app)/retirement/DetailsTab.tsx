@@ -4,7 +4,6 @@ import type { RetirementPageData } from "@/lib/queries/retirement";
 import type { PlanSettingsDTO, RetirementPlanView } from "@/lib/queries/retirement-plan";
 import { AccountAdvice } from "./AccountAdvice";
 import { AccountSettingsCard } from "./AccountSettingsCard";
-import { ContributionLimits } from "./ContributionLimits";
 import { ContributionLog } from "./ContributionLog";
 import { ContributionSchedules } from "./ContributionSchedules";
 import { DatedItemsCard } from "./DatedItemsCard";
@@ -52,6 +51,7 @@ export function DetailsTab({
           items={view.items}
           members={view.members}
           filingStatus={view.settings?.filingStatus}
+          thisYear={thisYear}
           canManage={canManage}
         />
         <AccountSettingsCard
@@ -70,14 +70,6 @@ export function DetailsTab({
         <PlanSettingsCard
           settings={settings}
           spendingSuggestion={view.spendingSuggestion}
-          canManage={canManage}
-        />
-        <ContributionLimits
-          people={data.people}
-          taxYear={data.currentTaxYear}
-          accounts={data.accounts}
-          ytdContributions={data.ytdContributions}
-          availableTaxYears={data.availableTaxYears}
           canManage={canManage}
         />
         {data.people.map((p) => (
@@ -100,8 +92,8 @@ export function DetailsTab({
           accounts={data.accounts}
           recentContributions={data.recentContributions}
           currentMonthlyContribution={data.currentMonthlyContribution}
-          people={data.people}
           taxYear={data.currentTaxYear}
+          availableTaxYears={data.availableTaxYears}
           canManage={canManage}
         />
       </div>

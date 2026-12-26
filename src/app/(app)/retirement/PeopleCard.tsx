@@ -9,9 +9,11 @@ import { Modal } from "@/components/Modal";
 import type { FilingStatus } from "@/generated/prisma/enums";
 import { formatUSDWhole } from "@/lib/money";
 import type { PersonDTO, RetirementPlanView } from "@/lib/queries/retirement-plan";
+import { withEstimate } from "@/lib/retirement-plan/ss-estimate";
 import { PLAN_DEFAULTS, type SimItem } from "@/lib/retirement-plan/types";
 import { distinctLabels, useCardForms, useRequest } from "./card-forms";
 import { CheckboxField, Field, FormButtons, InputField, SummaryItem } from "./SettingsFields";
+import { SocialSecurityField } from "./SocialSecurityField";
 
 type Members = RetirementPlanView["members"];
 
@@ -22,6 +24,7 @@ export function PeopleCard({
   items,
   members,
   filingStatus,
+  thisYear,
   canManage,
 }: {
   people: PersonDTO[];
@@ -29,6 +32,7 @@ export function PeopleCard({
   items: SimItem[];
   members: Members;
   filingStatus?: FilingStatus;
+  thisYear: number;
   canManage: boolean;
 }) {
   const router = useRouter();
@@ -55,6 +59,7 @@ export function PeopleCard({
         person={person}
         // A login can label one person, so leave out the ones already taken.
         members={members.filter((m) => !people.some((p) => p.id !== person?.id && p.userId === m.userId))}
+        thisYear={thisYear}
         onDone={() => closeForm(person?.id ?? NEW)}
       />
     </div>
@@ -207,10 +212,12 @@ const orNull = (value: string) => (value.trim() === "" ? null : value);
 function PersonForm({
   person,
   members,
+  thisYear,
   onDone,
 }: {
   person: PersonDTO | null;
   members: Members;
+  thisYear: number;
   onDone: () => void;
 }) {
   const router = useRouter();
@@ -235,7 +242,7 @@ function PersonForm({
   const change =
     <K extends keyof typeof draft>(key: K) =>
     (value: (typeof draft)[K]) =>
-      setDraft((prev) => ({ ...prev, [key]: value }));
+      setDraft((prev) => withEstimate(prev, { [key]: value } as Partial<typeof draft>, thisYear));
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -290,11 +297,11 @@ function PersonForm({
         <legend className="float-left mb-3 w-full text-xs font-semibold uppercase tracking-wide text-muted">
           Social Security
         </legend>
-        <div className="clear-both grid items-end gap-3 sm:grid-cols-2">
-          <InputField
-            type="money"
-            label="Monthly benefit at full retirement age, from your SSA statement"
-            value={draft.ssMonthlyAtFra}
+        <div className="clear-both grid gap-3 sm:grid-cols-2">
+          <SocialSecurityField
+            label="Monthly benefit at full retirement age"
+            fields={draft}
+            thisYear={thisYear}
             onChange={change("ssMonthlyAtFra")}
           />
           <InputField

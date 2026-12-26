@@ -16,8 +16,10 @@ import {
 } from "@/lib/retirement-plan/account-kinds";
 import { withLoans } from "@/lib/retirement-plan/spending";
 import { PLAN_DEFAULTS } from "@/lib/retirement-plan/types";
+import { withEstimate } from "@/lib/retirement-plan/ss-estimate";
 import { FILING_STATUS_LABELS } from "./PlanSettingsCard";
 import { CheckboxField, Field, InputField, SummaryItem } from "./SettingsFields";
+import { SocialSecurityField } from "./SocialSecurityField";
 import {
   canHaveMatch,
   filingStatusOf,
@@ -68,6 +70,7 @@ export function SetupWizard({
   todayISO: string;
 }) {
   const router = useRouter();
+  const thisYear = Number(todayISO.slice(0, 4));
   const [draft, setDraft] = useState(() => startingDraft(view, viewerId, matchedAccountIds));
   const [position, setPosition] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -92,7 +95,7 @@ export function SetupWizard({
   }
   const change = (patch: Partial<SetupDraft>) => update((prev) => ({ ...prev, ...patch }));
   const changePerson = (key: string, patch: Partial<PersonDraft>) =>
-    update((prev) => ({ ...prev, people: prev.people.map((p) => (p.key === key ? { ...p, ...patch } : p)) }));
+    update((prev) => ({ ...prev, people: prev.people.map((p) => (p.key === key ? withEstimate(p, patch, thisYear) : p)) }));
   const changeAccount = (id: string, patch: Partial<AccountDraft>) =>
     update((prev) => ({ ...prev, accounts: prev.accounts.map((a) => (a.id === id ? { ...a, ...patch } : a)) }));
 
@@ -154,6 +157,7 @@ export function SetupWizard({
           <PeopleStep
             people={draft.people}
             members={view.members}
+            thisYear={thisYear}
             onChange={changePerson}
             onAdd={() => {
               const key = String(Math.max(...draft.people.map((p) => Number(p.key))) + 1);
@@ -202,12 +206,14 @@ const labelOf = (person: PersonDraft, index: number) => person.name.trim() || `P
 function PeopleStep({
   people,
   members,
+  thisYear,
   onChange,
   onAdd,
   onRemove,
 }: {
   people: PersonDraft[];
   members: View["members"];
+  thisYear: number;
   onChange: (key: string, patch: Partial<PersonDraft>) => void;
   onAdd: () => void;
   onRemove: (key: string) => void;
@@ -266,11 +272,10 @@ function PeopleStep({
               />
             </div>
             <div className="mt-3">
-              <InputField
-                type="money"
-                label="Monthly Social Security at full retirement age, from the SSA statement"
-                hint="Already in today's dollars. Enter 0 to leave it out for now."
-                value={p.ssMonthlyAtFra}
+              <SocialSecurityField
+                label="Monthly Social Security at full retirement age"
+                fields={p}
+                thisYear={thisYear}
                 onChange={set("ssMonthlyAtFra")}
               />
             </div>

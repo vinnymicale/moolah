@@ -1,29 +1,6 @@
-// Year-to-date contribution usage against IRS limits, plus employer match
-// capture.
-//
-// Limits are per person per year across all accounts, so everything here
-// aggregates by source. Which limit a contribution counts against depends on
-// the kind of account it lands in, which the caller passes in.
+// Employer match capture, and which year a contribution counts toward.
 
-import { sumMoney } from "./money";
-import {
-  electiveDeferralLimit,
-  getLimitsForYear,
-  hsaLimit,
-  iraLimit,
-  simpleDeferralLimit,
-  type YearLimits,
-} from "./retirement-limits";
-import { limitGroup, type AccountKind, type LimitGroup } from "./retirement-plan/account-kinds";
-import type { ContributionRecord, MatchTier, YtdContributionRecord } from "./retirement-types";
-
-export interface LimitUsage {
-  label: string;
-  used: number;
-  limit: number;
-  remaining: number;
-  percentUsed: number;
-}
+import type { ContributionRecord, MatchTier } from "./retirement-types";
 
 export interface MatchResult {
   /** Match ceiling for the year: what fully filling every tier would earn, capped by annualCap if set. */
@@ -48,38 +25,12 @@ export interface MatchResult {
   tiers: MatchTier[];
 }
 
-export interface ContributionLimitReport {
-  year: number;
-  isFallbackYear: boolean;
-  catchUpEligible: boolean;
-  electiveDeferral: LimitUsage;
-  totalAdditions: LimitUsage;
-  ira: LimitUsage;
-  deferral457: LimitUsage | null;
-  simple: LimitUsage | null;
-  hsa: LimitUsage | null;
-  match: MatchResult | null;
-  /** True when hand-entered YTD totals drove these figures instead of logged contributions. */
-  usesYtdOverride: boolean;
-}
-
 /**
  * Which year a contribution counts toward: its explicit designation when set,
  * otherwise the year it was deposited.
  */
 export function taxYearOf(c: ContributionRecord): number {
   return c.taxYear ?? c.date.getUTCFullYear();
-}
-
-function usage(label: string, used: number, limit: number): LimitUsage {
-  const remaining = Math.max(0, limit - used);
-  return {
-    label,
-    used: Math.round(used * 100) / 100,
-    limit,
-    remaining: Math.round(remaining * 100) / 100,
-    percentUsed: limit > 0 ? Math.min(100, (used / limit) * 100) : 0,
-  };
 }
 
 /**
@@ -152,100 +103,5 @@ export function computeMatch({
     deferralPercentToMaxMatch: salaryPercentConsumed,
     currentDeferralPercent: (annualDeferral / annualSalary) * 100,
     tiers,
-  };
-}
-
-/** The 415(c) limit plus whatever catch-up deferral the age allows on top. */
-export function totalAdditionsLimit(limits: YearLimits, age: number): number {
-  return limits.totalAdditions + electiveDeferralLimit(limits, age) - limits.electiveDeferral;
-}
-
-export function computeContributionLimits({
-  contributions,
-  ytdContributions = [],
-  year,
-  age,
-  accountKinds,
-  hsaFamily,
-  annualSalary,
-  matchTiers,
-  matchAnnualCap,
-  annualDeferralPace,
-}: {
-  contributions: ContributionRecord[];
-  /**
-   * Hand-entered YTD totals for `year`. When non-empty these replace the logged
-   * contributions entirely rather than adding to them, so a deposit that was
-   * both logged and included in a statement total is not counted twice.
-   */
-  ytdContributions?: YtdContributionRecord[];
-  year: number;
-  age: number;
-  accountKinds: Map<string, AccountKind>;
-  hsaFamily: boolean;
-  annualSalary: number;
-  matchTiers: MatchTier[] | null;
-  matchAnnualCap: number | null;
-  /** Annualized deferral at the current payroll pace, for the match projection - not YTD dollars. */
-  annualDeferralPace: number;
-}): ContributionLimitReport {
-  const { limits, isFallback } = getLimitsForYear(year);
-  const catchUpEligible = age >= limits.catchUpAge;
-
-  const usesYtdOverride = ytdContributions.length > 0;
-  const thisYear: YtdContributionRecord[] = usesYtdOverride
-    ? ytdContributions
-    : contributions.filter((c) => taxYearOf(c) === year);
-
-  // A contribution to an account no longer listed (an archived plan, say) still
-  // counts as workplace money.
-  const kindOf = (c: YtdContributionRecord) => accountKinds.get(c.financialAccountId) ?? "K401";
-  const owned = new Set([...accountKinds.values()].map(limitGroup));
-
-  // Rollovers are transfers of already-contributed money, not new contributions.
-  const added = thisYear.filter((c) => c.source !== "ROLLOVER");
-  const usedBy = (counts: (c: YtdContributionRecord) => boolean) =>
-    sumMoney(added.filter(counts).map((c) => c.amount));
-  const inGroup = (group: LimitGroup) => usedBy((c) => limitGroup(kindOf(c)) === group);
-  // Pre-tax and Roth share a deferral limit. Employer match and after-tax do not count.
-  const deferralsIn = (group: LimitGroup) =>
-    usedBy(
-      (c) =>
-        limitGroup(kindOf(c)) === group &&
-        (c.source === "EMPLOYEE_PRETAX" || c.source === "EMPLOYEE_ROTH"),
-    );
-
-  // A 457(b) sits outside 415(c).
-  const additionsUsed = usedBy((c) => ["deferral", "employer"].includes(limitGroup(kindOf(c))));
-
-  return {
-    year,
-    isFallbackYear: isFallback,
-    catchUpEligible,
-    usesYtdOverride,
-    electiveDeferral: usage(
-      "Employee contributions",
-      deferralsIn("deferral"),
-      electiveDeferralLimit(limits, age),
-    ),
-    deferral457: owned.has("deferral457")
-      ? usage("457(b) contributions", deferralsIn("deferral457"), electiveDeferralLimit(limits, age))
-      : null,
-    simple: owned.has("simple")
-      ? usage("SIMPLE IRA contributions", deferralsIn("simple"), simpleDeferralLimit(limits, age))
-      : null,
-    totalAdditions: usage("Total additions", additionsUsed, totalAdditionsLimit(limits, age)),
-    ira: usage("IRA contributions", inGroup("ira"), iraLimit(limits, age)),
-    hsa: owned.has("hsa")
-      ? usage("HSA contributions", inGroup("hsa"), hsaLimit(limits, age, hsaFamily))
-      : null,
-    match: matchTiers
-      ? computeMatch({
-          annualSalary,
-          annualDeferral: annualDeferralPace,
-          tiers: matchTiers,
-          annualCap: matchAnnualCap,
-        })
-      : null,
   };
 }
