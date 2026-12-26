@@ -7,8 +7,8 @@ import ConfirmDeleteButton from "@/components/ConfirmDeleteButton";
 import { formatUSDWhole } from "@/lib/money";
 import type { PersonDTO, RetirementPlanView } from "@/lib/queries/retirement-plan";
 import { PLAN_DEFAULTS } from "@/lib/retirement-plan/types";
-import { useCardForms, useRequest } from "./card-forms";
-import { CheckboxField, Field, InputField, SummaryItem } from "./SettingsFields";
+import { distinctLabels, useCardForms, useRequest } from "./card-forms";
+import { CheckboxField, Field, FormButtons, InputField, SummaryItem } from "./SettingsFields";
 
 type Members = RetirementPlanView["members"];
 
@@ -24,19 +24,19 @@ export function PeopleCard({
   canManage: boolean;
 }) {
   const router = useRouter();
-  const { cardRef, headingRef, isOpen, openForm, closeForm, focusHeading } = useCardForms();
+  const { cardRef, headingRef, isOpen, openForm, closeForm, focusHeading, findRow } = useCardForms();
   const { error, send } = useRequest();
 
-  const remove = (id: string) => {
-    const pressed = document.activeElement;
-    return send(
+  const labels = distinctLabels(people.map((p) => ({ id: p.id, label: p.name, detail: `born ${p.birthYear}` })));
+
+  const remove = (id: string) =>
+    send(
       () => deletePersonAction(id),
       () => {
-        focusHeading(pressed);
+        focusHeading(findRow(id));
         router.refresh();
       },
     );
-  };
 
   const formFor = (person: PersonDTO | null) => (
     <div data-form={person?.id ?? NEW}>
@@ -60,7 +60,7 @@ export function PeopleCard({
 
       <div className="mt-4 space-y-5 divide-y divide-line *:not-last:pb-5">
         {people.map((p) => (
-          <section key={p.id}>
+          <section key={p.id} data-row={p.id}>
             <div className="mb-3 flex items-center justify-between gap-2">
               <h3 className="flex min-w-0 items-center gap-2 text-sm font-medium">
                 <span className="truncate">{p.name}</span>
@@ -71,12 +71,12 @@ export function PeopleCard({
               {canManage && !isOpen(p.id) && (
                 <div className="flex items-center gap-2">
                   {people.length > 1 && (
-                    <ConfirmDeleteButton onConfirm={() => remove(p.id)} label={p.name} size="sm" />
+                    <ConfirmDeleteButton onConfirm={() => remove(p.id)} label={labels.get(p.id)!} size="sm" />
                   )}
                   <button
                     type="button"
                     className="btn-ghost text-xs"
-                    aria-label={`Edit ${p.name}`}
+                    aria-label={`Edit ${labels.get(p.id)}`}
                     data-opens={p.id}
                     onClick={() => openForm(p.id)}
                   >
@@ -297,19 +297,7 @@ function PersonForm({
         </div>
       </fieldset>
 
-      {error && (
-        <p role="alert" className="text-sm text-expense">
-          {error}
-        </p>
-      )}
-      <div className="flex gap-2">
-        <button type="submit" className="btn-primary" disabled={busy}>
-          {busy ? "Saving..." : "Save"}
-        </button>
-        <button type="button" className="btn-ghost" onClick={onDone} disabled={busy}>
-          Cancel
-        </button>
-      </div>
+      <FormButtons error={error} busy={busy} onCancel={onDone} />
     </form>
   );
 }

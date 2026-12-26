@@ -14,8 +14,8 @@ import {
   needsOwner,
   type AccountKind,
 } from "@/lib/retirement-plan/account-kinds";
-import { useCardForms, useRequest } from "./card-forms";
-import { CheckboxField, Field, InputField } from "./SettingsFields";
+import { distinctLabels, useCardForms, useRequest } from "./card-forms";
+import { CheckboxField, Field, FormButtons, InputField } from "./SettingsFields";
 import { canHaveMatch } from "./setup-draft";
 
 const CASH_NOTE = "Include only money meant for retirement, not your emergency fund.";
@@ -42,6 +42,13 @@ export function AccountSettingsCard({
     focusHeading();
   }, [accounts, focusHeading]);
 
+  const labels = distinctLabels(
+    accounts.map((a) => ({
+      id: a.id,
+      label: `${a.name} (${ownerName(a, people)})`,
+      detail: `${KIND_LABELS[a.kind]}, ${formatUSDWhole(a.balance)}`,
+    })),
+  );
   const ownerless = accounts.filter((a) => a.needsOwner);
   const inPlan = [...ownerless, ...accounts.filter((a) => a.included && !a.needsOwner)];
   const leftOut = accounts.filter((a) => !a.included);
@@ -50,6 +57,7 @@ export function AccountSettingsCard({
     <AccountRow
       key={a.id}
       account={a}
+      label={labels.get(a.id)!}
       people={people}
       match={employerMatches.find((m) => m.financialAccountId === a.id) ?? null}
       canManage={canManage}
@@ -88,6 +96,11 @@ export function AccountSettingsCard({
   );
 }
 
+function ownerName(account: PlanAccountDTO, people: PersonDTO[]): string {
+  const owner = people.find((p) => p.id === account.ownerId);
+  return owner?.name ?? (needsOwner(account.kind) ? "No owner" : "Joint");
+}
+
 function OwnerNotice({ names }: { names: string[] }) {
   const one = names.length === 1;
   return (
@@ -114,6 +127,7 @@ function matchText(match: EmployerMatchDTO | null): string {
 
 function AccountRow({
   account: a,
+  label,
   people,
   match,
   canManage,
@@ -123,6 +137,8 @@ function AccountRow({
   onMove,
 }: {
   account: PlanAccountDTO;
+  /** What buttons call this row, since two people can each have a "Roth IRA". */
+  label: string;
   people: PersonDTO[];
   match: EmployerMatchDTO | null;
   canManage: boolean;
@@ -135,10 +151,7 @@ function AccountRow({
   const settingsKey = `settings:${a.id}`;
   const matchKey = `match:${a.id}`;
   const editingSettings = isOpen(settingsKey);
-  const owner = people.find((p) => p.id === a.ownerId)?.name ?? (needsOwner(a.kind) ? "No owner" : "Joint");
-  // Two people can each have a "Roth IRA".
-  const label = `${a.name} (${owner})`;
-  const details = [KIND_LABELS[a.kind], owner];
+  const details = [KIND_LABELS[a.kind], ownerName(a, people)];
   if (isWorkplacePlan(a.kind) && a.isRoth) details.push("Holds Roth money");
   if (a.kind === "K457B") details.push(a.governmental ? "Government employer" : "Not a government employer");
   if (a.kind === "ROTH_IRA") details.push(`${formatUSDWhole(a.rothContributions)} contributed so far`);
@@ -177,7 +190,7 @@ function AccountRow({
       {canHaveMatch(a.kind) &&
         (isOpen(matchKey) ? (
           <div data-form={matchKey}>
-            <MatchForm account={a} match={match} onDone={() => onClose(matchKey)} />
+            <MatchForm accountId={a.id} label={label} match={match} onDone={() => onClose(matchKey)} />
           </div>
         ) : (
           <div className="mt-2 flex items-start justify-between gap-3">
@@ -290,11 +303,13 @@ function SettingsForm({
 }
 
 function MatchForm({
-  account,
+  accountId,
+  label,
   match,
   onDone,
 }: {
-  account: PlanAccountDTO;
+  accountId: string;
+  label: string;
   match: EmployerMatchDTO | null;
   onDone: () => void;
 }) {
@@ -318,7 +333,7 @@ function MatchForm({
     await send(
       () =>
         saveEmployerMatchAction({
-          financialAccountId: account.id,
+          financialAccountId: accountId,
           tiers,
           annualCap: annualCap.trim() === "" ? null : annualCap,
         }),
@@ -330,10 +345,11 @@ function MatchForm({
   }
 
   return (
-    <form onSubmit={save} aria-label={`Employer match for ${account.name}`} className="mt-3 space-y-3">
+    <form onSubmit={save} aria-label={`Employer match for ${label}`} className="mt-3 space-y-3">
       <p className="text-xs text-muted">
         Tiers apply in order: &ldquo;100% of the first 3%, then 50% of the next 2%&rdquo; is two tiers. Only
-        pre-tax and Roth contributions earn a match. If there&apos;s no match, enter 0%.
+        pre-tax and Roth contributions earn a match. If there&apos;s no match, enter one tier: 0% of the first
+        1%.
       </p>
       {tiers.map((t, i) => (
         <div key={i} role="group" aria-label={`Tier ${i + 1}`}>
@@ -375,25 +391,5 @@ function MatchForm({
       <InputField type="money" label="Yearly cap (optional)" value={annualCap} onChange={setAnnualCap} />
       <FormButtons error={error} busy={busy} onCancel={onDone} />
     </form>
-  );
-}
-
-function FormButtons({ error, busy, onCancel }: { error: string | null; busy: boolean; onCancel: () => void }) {
-  return (
-    <>
-      {error && (
-        <p role="alert" className="text-sm text-expense">
-          {error}
-        </p>
-      )}
-      <div className="flex gap-2">
-        <button type="submit" className="btn-primary" disabled={busy}>
-          {busy ? "Saving..." : "Save"}
-        </button>
-        <button type="button" className="btn-ghost" onClick={onCancel} disabled={busy}>
-          Cancel
-        </button>
-      </div>
-    </>
   );
 }

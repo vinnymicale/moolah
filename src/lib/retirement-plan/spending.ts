@@ -32,7 +32,8 @@ const ONE_OFF_MIN = 1000;
 const ONE_OFF_SHARE = 0.03;
 const ONE_OFF_REPEAT = 0.5;
 const QUIET_MONTH_SHARE = 0.25;
-const TOTAL_STEP = 500;
+/** Totals are rounded to this, because they are only estimates. */
+export const TOTAL_STEP = 500;
 
 // The plan covers tax and healthcare separately, loans usually end before retirement
 // and saving stops there.

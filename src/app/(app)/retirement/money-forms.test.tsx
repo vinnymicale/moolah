@@ -3,7 +3,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { LoanSuggestion, PersonDTO, PlanAccountDTO } from "@/lib/queries/retirement-plan";
 import type { SpendingLine } from "@/lib/retirement-plan/spending";
 import type { SimItem } from "@/lib/retirement-plan/types";
@@ -162,6 +162,19 @@ describe("AccountSettingsCard", () => {
     );
   });
 
+  it("names rows apart when the account and owner names match", () => {
+    show([k401, { ...k401, id: "b", balance: 5 }, { ...k401, id: "c", balance: 5 }]);
+    const names = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"));
+    expect(names).toContain("Edit Work plan (Sam), 401(k), $100,000");
+    expect(new Set(names).size).toBe(names.length);
+  });
+
+  it("names the owner in the match form", () => {
+    show([k401]);
+    press("Edit match for Work plan (Sam)");
+    expect(screen.getByRole("form", { name: "Employer match for Work plan (Sam)" })).toBeTruthy();
+  });
+
   it("saves every match tier, and no cap when it is cleared", async () => {
     show([k401]);
     press("Edit match for Work plan (Sam)");
@@ -266,6 +279,34 @@ describe("DatedItemsCard", () => {
     expect(checked("Affects savings now")).toBe(false);
   });
 
+  it("leaves focus alone after a delete that finishes once someone has moved on", async () => {
+    let finish: (result: unknown) => void = () => {};
+    actions.deleteItemAction.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    show([pension]);
+    press("Delete Pension (Alex)");
+    press("Confirm delete Pension (Alex)");
+    press("Add income or a cost");
+    const typing = document.activeElement;
+    expect(typing).toBe(screen.getByLabelText("Income or cost"));
+    await act(async () => finish({ ok: true }));
+    expect(document.activeElement).toBe(typing);
+  });
+
+  it("names rows apart when the item and person names match", () => {
+    show([pension, { ...pension, id: "b", annualAmount: 9_000 }]);
+    expect(screen.getByRole("button", { name: "Edit Pension (Alex), $6,000 a year" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit Pension (Alex), $9,000 a year" })).toBeTruthy();
+  });
+
+  // A loan stops being offered once an item has its name.
+  it("keeps a loan's name fixed while adding it, unless it is too long to save", () => {
+    show([], [mortgage, { ...mortgage, accountId: "long", name: "L".repeat(61) }]);
+    press("Add as a cost: Mortgage");
+    expect(screen.queryByLabelText("Name")).toBeNull();
+    press(`Add as a cost: ${"L".repeat(61)}`);
+    expect(screen.getByLabelText("Name")).toBeTruthy();
+  });
+
   it("opens a loan as a filled-in cost whose payment stays fixed", async () => {
     show([], [mortgage]);
     expect(screen.getByText("Mortgage: $24,000 a year until 2041")).toBeTruthy();
@@ -308,6 +349,11 @@ describe("SpendingPicker", () => {
     expect(within(left).getAllByRole("checkbox")).toHaveLength(1);
     const large = screen.getByRole("group", { name: "Large one-off purchases" });
     expect(within(large).getAllByRole("checkbox")).toHaveLength(1);
+  });
+
+  it("says the total is rounded", () => {
+    open();
+    expect(screen.getByText("Rounded to the nearest $500.")).toBeTruthy();
   });
 
   it("hands back the total of the ticked lines", () => {

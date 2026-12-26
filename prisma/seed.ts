@@ -216,18 +216,20 @@ async function main() {
   });
 
   // Six earlier months, because the retirement page only suggests a spending
-  // figure once there are six full ones. Merchants rotate so that the Recurring
-  // page doesn't take the everyday spending for a repeating charge.
+  // figure once there are six full ones. Each everyday merchant appears twice at
+  // most, and nowhere else in the seed, or the Recurring page suggests a rule for it.
   await prisma.transaction.createMany({
     data: [2, 3, 4, 5, 6, 7].flatMap((k) =>
       [
+        tx(2, "INCOME", 2600, "Paycheck", "Salary", checking.id, true, rulePaycheck),
+        tx(16, "INCOME", 2600, "Paycheck", "Salary", checking.id, true, rulePaycheck),
         tx(1, "EXPENSE", 2150, "Mortgage", "Rent / Mortgage", checking.id, true, ruleMortgage),
         tx(5, "EXPENSE", 500, "Auto-transfer to savings", "Savings / Investing", checking.id, true, ruleSavings),
-        tx(7, "EXPENSE", 380 + k * 15, ["Costco run", "Whole Foods", "Trader Joe's"][k % 3], "Groceries", creditCard.id),
-        tx(11, "EXPENSE", 40 + k * 6, ["Pharmacy", "Dentist", "Eye exam"][k % 3], "Health", creditCard.id),
+        tx(7, "EXPENSE", 380 + k * 15, ["Trader Joe's", "Kroger", "Aldi"][k % 3], "Groceries", creditCard.id),
+        tx(11, "EXPENSE", 40 + k * 6, ["Dentist", "Eye exam", "Urgent care"][k % 3], "Health", creditCard.id),
         tx(12, "EXPENSE", 180, "Electric & Gas", "Utilities", checking.id, true, ruleElectric),
-        tx(14, "EXPENSE", 250 - k * 10, ["Dinner - Tavola", "Date night", "Brunch"][k % 3], "Dining Out", creditCard.id),
-        tx(21, "EXPENSE", 55 + k * 2, ["Shell gas", "Exxon", "BP"][k % 3], "Gas / Fuel", creditCard.id),
+        tx(14, "EXPENSE", 250 - k * 10, ["Brunch", "Thai takeout", "Pizza night"][k % 3], "Dining Out", creditCard.id),
+        tx(21, "EXPENSE", 55 + k * 2, ["Exxon", "Chevron", "Sunoco"][k % 3], "Gas / Fuel", creditCard.id),
       ].map((t) => ({ ...t, date: day(t.date.getUTCDate(), -k) })),
     ),
   });

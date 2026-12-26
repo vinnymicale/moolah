@@ -2,7 +2,7 @@
 
 import { useId, useRef, useState } from "react";
 import { formatUSDWhole } from "@/lib/money";
-import { totalFor, type SpendingLine, type SpendingSuggestion } from "@/lib/retirement-plan/spending";
+import { TOTAL_STEP, totalFor, type SpendingLine, type SpendingSuggestion } from "@/lib/retirement-plan/spending";
 
 /** Works out yearly spending from past transactions. Only hands the total back, never saves it. */
 export function SpendingPicker({
@@ -69,9 +69,12 @@ export function SpendingPicker({
           />
           <LineGroup title="Large one-off purchases" lines={oneOffs} ticked={ticked} onToggle={toggle} />
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
-            <p className="text-sm" role="status">
-              Total: <span className="money font-medium">{formatUSDWhole(total)}</span> a year
-            </p>
+            <div>
+              <p className="text-sm" role="status">
+                Total: <span className="money font-medium">{formatUSDWhole(total)}</span> a year
+              </p>
+              <p className="text-xs text-muted">Rounded to the nearest {formatUSDWhole(TOTAL_STEP)}.</p>
+            </div>
             <button
               type="button"
               className="btn-primary text-xs"

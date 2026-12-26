@@ -9,7 +9,7 @@ import type { PlanSettingsDTO } from "@/lib/queries/retirement-plan";
 import type { SpendingSuggestion } from "@/lib/retirement-plan/spending";
 import { SS_CUT_PRESET } from "@/lib/retirement-plan/types";
 import { useCardForms, useRequest } from "./card-forms";
-import { CheckboxField, Field, InputField, SummaryItem } from "./SettingsFields";
+import { CheckboxField, Field, FormButtons, InputField, SummaryItem } from "./SettingsFields";
 import { SpendingPicker } from "./SpendingPicker";
 
 export const FILING_STATUS_LABELS: Record<FilingStatus, string> = {
@@ -246,19 +246,7 @@ function SettingsForm({
         )}
       </div>
 
-      {error && (
-        <p role="alert" className="text-sm text-expense">
-          {error}
-        </p>
-      )}
-      <div className="flex gap-2">
-        <button type="submit" className="btn-primary" disabled={busy}>
-          {busy ? "Saving..." : "Save"}
-        </button>
-        <button type="button" className="btn-ghost" onClick={onDone} disabled={busy}>
-          Cancel
-        </button>
-      </div>
+      <FormButtons error={error} busy={busy} onCancel={onDone} />
     </form>
   );
 }

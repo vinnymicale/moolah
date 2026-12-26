@@ -149,6 +149,39 @@ describe("PeopleCard", () => {
     expect(document.activeElement).toBe(screen.getByLabelText("Birth year"));
   });
 
+  // Safari doesn't focus a clicked button, so nothing on the page has focus when the delete is sent.
+  it("leaves focus alone after a delete that started with nothing focused", async () => {
+    let finishDelete: (result: unknown) => void = () => {};
+    actions.deletePersonAction.mockReturnValue(new Promise((resolve) => (finishDelete = resolve)));
+    render(<PeopleCard people={[sam, alex]} members={members} canManage />);
+    press("Delete Alex");
+    press("Confirm delete Alex");
+    expect(document.activeElement).toBe(document.body);
+    press("Edit Sam");
+    const typing = document.activeElement;
+    expect(typing).toBe(screen.getByLabelText("Name"));
+    await act(async () => finishDelete({ ok: true }));
+    expect(document.activeElement).toBe(typing);
+  });
+
+  it("goes to the heading when focus is elsewhere in the row being deleted", async () => {
+    let finishDelete: (result: unknown) => void = () => {};
+    actions.deletePersonAction.mockReturnValue(new Promise((resolve) => (finishDelete = resolve)));
+    render(<PeopleCard people={[sam, alex]} members={members} canManage />);
+    screen.getByRole("button", { name: "Delete Alex" }).focus();
+    press("Delete Alex");
+    press("Confirm delete Alex");
+    screen.getByRole("button", { name: "Edit Alex" }).focus();
+    await act(async () => finishDelete({ ok: true }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "People" }));
+  });
+
+  it("names two people apart when they share a name", () => {
+    render(<PeopleCard people={[sam, { ...alex, name: "Sam", birthYear: 1962 }]} members={members} canManage />);
+    expect(screen.getByRole("button", { name: "Edit Sam, born 1990" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit Sam, born 1962" })).toBeTruthy();
+  });
+
   it("keeps what was typed for one person when another's form opens", () => {
     render(<PeopleCard people={[sam, alex]} members={members} canManage />);
     press("Edit Sam");

@@ -73,3 +73,23 @@ export function CheckboxField({
     </label>
   );
 }
+
+export function FormButtons({ error, busy, onCancel }: { error: string | null; busy: boolean; onCancel: () => void }) {
+  return (
+    <>
+      {error && (
+        <p role="alert" className="text-sm text-expense">
+          {error}
+        </p>
+      )}
+      <div className="flex gap-2">
+        <button type="submit" className="btn-primary" disabled={busy}>
+          {busy ? "Saving..." : "Save"}
+        </button>
+        <button type="button" className="btn-ghost" onClick={onCancel} disabled={busy}>
+          Cancel
+        </button>
+      </div>
+    </>
+  );
+}

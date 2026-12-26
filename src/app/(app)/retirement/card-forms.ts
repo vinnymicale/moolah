@@ -9,39 +9,43 @@ function focusIsLeaving(removed: Element | null | undefined): boolean {
   return active === null || active === document.body || removed?.contains(active) === true;
 }
 
+type Marker = "form" | "opens" | "row";
+
+function findMarked(card: HTMLElement | null, marker: Marker, key: string): HTMLElement | undefined {
+  return [...(card?.querySelectorAll<HTMLElement>(`[data-${marker}]`) ?? [])].find(
+    (el) => el.dataset[marker] === key,
+  );
+}
+
 /**
  * Which forms are open in a card, and where keyboard focus goes as they open
  * and close. The button that opens a form carries `data-opens={key}`, and an
- * element around the form carries `data-form={key}`. Several can be open at
+ * element around the form carries `data-form={key}`. A row that can be deleted
+ * carries `data-row={key}`. Several can be open at
  * once, so opening one never discards what was typed in another.
  */
 export function useCardForms() {
   const cardRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const pending = useRef<{ attribute: "form" | "opens"; key: string } | null>(null);
+  const pending = useRef<{ marker: Marker; key: string } | null>(null);
   const [openKeys, setOpenKeys] = useState<readonly string[]>([]);
-
-  const find = (attribute: "form" | "opens", key: string) =>
-    [...(cardRef.current?.querySelectorAll<HTMLElement>(`[data-${attribute}]`) ?? [])].find(
-      (el) => el.dataset[attribute] === key,
-    );
 
   // The form or button only exists once the change has rendered.
   useEffect(() => {
     if (!pending.current) return;
-    const { attribute, key } = pending.current;
+    const { marker, key } = pending.current;
     pending.current = null;
-    const found = find(attribute, key);
-    const target = attribute === "form" ? found?.querySelector<HTMLElement>("input, select, textarea") : found;
+    const found = findMarked(cardRef.current, marker, key);
+    const target = marker === "form" ? found?.querySelector<HTMLElement>("input, select, textarea") : found;
     target?.focus();
   }, [openKeys]);
 
   /**
-   * For when a row is about to go, or has gone. `pressed` is what had focus when
-   * the delete was sent; if focus has moved on since, it stays where it is.
+   * For when a row is about to go, or has gone. Pass the row rather than whatever
+   * was pressed: Safari doesn't focus a clicked button, so that can be the body.
    */
-  const focusHeading = useCallback((pressed?: Element | null) => {
-    if (focusIsLeaving(pressed)) headingRef.current?.focus();
+  const focusHeading = useCallback((row?: Element | null) => {
+    if (focusIsLeaving(row)) headingRef.current?.focus();
   }, []);
 
   return {
@@ -50,15 +54,35 @@ export function useCardForms() {
     headingRef,
     isOpen: (key: string) => openKeys.includes(key),
     openForm: (key: string) => {
-      pending.current = { attribute: "form", key };
+      pending.current = { marker: "form", key };
       setOpenKeys((keys) => [...keys.filter((k) => k !== key), key]);
     },
     closeForm: (key: string) => {
-      if (focusIsLeaving(find("form", key))) pending.current = { attribute: "opens", key };
+      if (focusIsLeaving(findMarked(cardRef.current, "form", key))) {
+        pending.current = { marker: "opens", key };
+      }
       setOpenKeys((keys) => keys.filter((k) => k !== key));
     },
     focusHeading,
+    findRow: (key: string) => findMarked(cardRef.current, "row", key),
   };
+}
+
+/**
+ * What to call each row in its buttons' names. Rows whose label is the same get
+ * their detail added, and a number when that matches too.
+ */
+export function distinctLabels(rows: { id: string; label: string; detail: string }[]): Map<string, string> {
+  const labels = rows.map(({ label, detail }) =>
+    rows.filter((r) => r.label === label).length > 1 ? `${label}, ${detail}` : label,
+  );
+  return new Map(
+    rows.map(({ id }, i) => {
+      const same = labels.filter((l) => l === labels[i]).length;
+      const position = labels.slice(0, i + 1).filter((l) => l === labels[i]).length;
+      return [id, same > 1 ? `${labels[i]}, ${position} of ${same}` : labels[i]];
+    }),
+  );
 }
 
 /** Runs a form's action, turning a refusal or a lost connection into a message. */

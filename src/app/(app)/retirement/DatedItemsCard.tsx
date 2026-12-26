@@ -7,10 +7,12 @@ import ConfirmDeleteButton from "@/components/ConfirmDeleteButton";
 import { formatUSDWhole } from "@/lib/money";
 import type { LoanSuggestion, PersonDTO } from "@/lib/queries/retirement-plan";
 import type { ItemEnd, ItemStart, SimItem } from "@/lib/retirement-plan/types";
-import { useCardForms, useRequest } from "./card-forms";
-import { CheckboxField, Field, InputField } from "./SettingsFields";
+import { distinctLabels, useCardForms, useRequest } from "./card-forms";
+import { CheckboxField, Field, FormButtons, InputField } from "./SettingsFields";
 
 const NEW = "new";
+/** The longest name an item can be saved with. Account names can be longer. */
+const MAX_NAME = 60;
 
 /** The first year an item counts, or null when it moves with someone's retirement. */
 function fixedStartYear(start: ItemStart, person: PersonDTO | undefined): number | null {
@@ -54,7 +56,7 @@ export function DatedItemsCard({
   canManage: boolean;
 }) {
   const router = useRouter();
-  const { cardRef, headingRef, isOpen, openForm, closeForm, focusHeading } = useCardForms();
+  const { cardRef, headingRef, isOpen, openForm, closeForm, focusHeading, findRow } = useCardForms();
   const { error, send } = useRequest();
   const loanAdded = useRef(false);
   const loans = canManage ? loanSuggestions : [];
@@ -66,16 +68,32 @@ export function DatedItemsCard({
     focusHeading();
   }, [loanSuggestions, focusHeading]);
 
-  const remove = (id: string) => {
-    const pressed = document.activeElement;
-    return send(
+  const itemLabels = distinctLabels(
+    items.map((item) => {
+      const person = people.find((p) => p.id === item.personId);
+      return {
+        id: item.id,
+        label: person ? `${item.name} (${person.name})` : item.name,
+        detail: `${formatUSDWhole(item.annualAmount)} a year`,
+      };
+    }),
+  );
+  const loanLabels = distinctLabels(
+    loans.map((loan) => ({
+      id: loan.accountId,
+      label: loan.name,
+      detail: `${formatUSDWhole(loan.annualAmount)} a year`,
+    })),
+  );
+
+  const remove = (id: string) =>
+    send(
       () => deleteItemAction(id),
       () => {
-        focusHeading(pressed);
+        focusHeading(findRow(id));
         router.refresh();
       },
     );
-  };
 
   const formFor = (key: string, source: { item?: SimItem; loan?: LoanSuggestion }) => (
     <div data-form={key}>
@@ -104,12 +122,13 @@ export function DatedItemsCard({
       {items.length > 0 && (
         <ul className="mt-4 space-y-4 divide-y divide-line *:not-last:pb-4">
           {items.map((item) => (
-            <li key={item.id}>
+            <li key={item.id} data-row={item.id}>
               {isOpen(item.id) ? (
                 formFor(item.id, { item })
               ) : (
                 <ItemRow
                   item={item}
+                  label={itemLabels.get(item.id)!}
                   person={people.find((p) => p.id === item.personId)}
                   thisYear={thisYear}
                   canManage={canManage}
@@ -138,7 +157,11 @@ export function DatedItemsCard({
                 {isOpen(loan.accountId) ? (
                   formFor(loan.accountId, { loan })
                 ) : (
-                  <LoanRow loan={loan} onAdd={() => openForm(loan.accountId)} />
+                  <LoanRow
+                    loan={loan}
+                    label={loanLabels.get(loan.accountId)!}
+                    onAdd={() => openForm(loan.accountId)}
+                  />
                 )}
               </li>
             ))}
@@ -168,6 +191,7 @@ export function DatedItemsCard({
 
 function ItemRow({
   item,
+  label,
   person,
   thisYear,
   canManage,
@@ -175,6 +199,8 @@ function ItemRow({
   onDelete,
 }: {
   item: SimItem;
+  /** What buttons call this row, since two people can each have a "Pension". */
+  label: string;
   person: PersonDTO | undefined;
   thisYear: number;
   canManage: boolean;
@@ -182,8 +208,6 @@ function ItemRow({
   onDelete: () => void;
 }) {
   const kind = item.kind === "income" ? "Income" : "Cost";
-  // Two people can each have a "Pension".
-  const label = person ? `${item.name} (${person.name})` : item.name;
   return (
     <>
       <div className="flex items-start justify-between gap-2">
@@ -216,7 +240,7 @@ function ItemRow({
   );
 }
 
-function LoanRow({ loan, onAdd }: { loan: LoanSuggestion; onAdd: () => void }) {
+function LoanRow({ loan, label, onAdd }: { loan: LoanSuggestion; label: string; onAdd: () => void }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
       <span className="min-w-0 wrap-break-word">
@@ -225,7 +249,7 @@ function LoanRow({ loan, onAdd }: { loan: LoanSuggestion; onAdd: () => void }) {
       <button
         type="button"
         className="btn-ghost text-xs"
-        aria-label={`Add as a cost: ${loan.name}`}
+        aria-label={`Add as a cost: ${label}`}
         data-opens={loan.accountId}
         onClick={onAdd}
       >
@@ -337,7 +361,16 @@ function ItemForm({
             <option value="cost">Cost</option>
           </select>
         </Field>
-        <InputField type="text" label="Name" value={draft.name} onChange={change("name")} />
+        {loan && loan.name.length <= MAX_NAME ? (
+          // A loan stops being offered once an item has its name, so it can't be changed here.
+          <div>
+            <span className="label">Name</span>
+            <p className="text-sm font-medium wrap-break-word">{loan.name}</p>
+            <p className="mt-1 text-xs text-muted">Matches the loan&apos;s name in Accounts.</p>
+          </div>
+        ) : (
+          <InputField type="text" label="Name" value={draft.name} onChange={change("name")} />
+        )}
         <InputField
           type="money"
           label="Yearly amount"
@@ -416,19 +449,7 @@ function ItemForm({
         </p>
       </div>
 
-      {error && (
-        <p role="alert" className="text-sm text-expense">
-          {error}
-        </p>
-      )}
-      <div className="flex gap-2">
-        <button type="submit" className="btn-primary" disabled={busy}>
-          {busy ? "Saving..." : "Save"}
-        </button>
-        <button type="button" className="btn-ghost" onClick={onDone} disabled={busy}>
-          Cancel
-        </button>
-      </div>
+      <FormButtons error={error} busy={busy} onCancel={onDone} />
     </form>
   );
 }

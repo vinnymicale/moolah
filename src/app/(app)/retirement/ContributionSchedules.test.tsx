@@ -3,7 +3,7 @@
  */
 
 import { expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ContributionScheduleDTO, RetirementAccountDTO } from "@/lib/queries/retirement";
 import { ContributionSchedules } from "./ContributionSchedules";
 
@@ -46,6 +46,33 @@ it("gives each Edit button its own name", () => {
     "Edit 401(k), Pre-tax, $550.00 monthly",
     "Edit 401(k), Pre-tax, $100.00 monthly",
   ]);
+});
+
+it("names schedules apart when they are otherwise the same", () => {
+  render(
+    <ContributionSchedules
+      people={[]}
+      schedules={[schedule, { ...schedule, id: "s2" }]}
+      accounts={[account]}
+      canManage
+    />,
+  );
+  const names = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"));
+  expect(new Set(names).size).toBe(2);
+});
+
+it("leaves focus alone after a delete that finishes once someone has moved on", async () => {
+  let finish: (result: unknown) => void = () => {};
+  actions.deleteScheduleAction.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+  const [first, second] = show();
+  fireEvent.click(first);
+  (document.activeElement as HTMLElement).blur();
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  fireEvent.click(second);
+  const typing = document.activeElement;
+  expect(typing?.tagName).toBe("SELECT");
+  await act(async () => finish({ ok: true }));
+  expect(document.activeElement).toBe(typing);
 });
 
 it("labels every field in the form", () => {
