@@ -47,7 +47,7 @@ export default async function RetirementPage({
   const [view, data] = await Promise.all([
     getRetirementPlanView({ householdId, todayISO: today, viewerId, ...access }),
     tab === "details"
-      ? getRetirementPageData(householdId, today, Number.isInteger(yearParam) ? yearParam : undefined)
+      ? getRetirementPageData(householdId, today, access, Number.isInteger(yearParam) ? yearParam : undefined)
       : null,
   ]);
 
@@ -76,7 +76,7 @@ export default async function RetirementPage({
         </div>
       );
     }
-    const { employerMatches } = data ?? (await getRetirementPageData(householdId, today));
+    const { employerMatches } = data ?? (await getRetirementPageData(householdId, today, access));
     return (
       <SetupWizard
         view={view}
@@ -86,13 +86,6 @@ export default async function RetirementPage({
       />
     );
   }
-
-  // The saved matches cover left-out accounts too, which this viewer may not have been sent.
-  const sentIds = new Set(view.accounts.map((a) => a.id));
-  const details = data && {
-    ...data,
-    employerMatches: data.employerMatches.filter((m) => sentIds.has(m.financialAccountId)),
-  };
 
   return (
     // The scenario panel is fixed, so the page leaves space for it: beside it on desktop, below on a phone.
@@ -118,13 +111,13 @@ export default async function RetirementPage({
 
       {view.needsReview && <ReviewCard view={view} canManage={canManage} />}
 
-      {details ? (
+      {data ? (
         <DetailsTab
           view={view}
           settings={settings}
           thisYear={input.startYear}
           todayISO={today}
-          data={details}
+          data={data}
           canManage={canManage}
         />
       ) : (

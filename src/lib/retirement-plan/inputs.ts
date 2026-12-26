@@ -61,7 +61,7 @@ const nameSchema = z
   .min(1, "Enter a name.")
   .max(60, "Names can be up to 60 characters.");
 
-// The schemas can't know today's date, so whoever does calls these two as well.
+// The schemas can't know today's date, so whoever does calls these as well.
 
 export function birthYearProblem(birthYear: number, thisYear: number): string | null {
   return birthYear > thisYear ? "Birth year can't be in the future." : null;

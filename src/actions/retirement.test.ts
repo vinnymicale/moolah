@@ -34,6 +34,7 @@ import {
   clearYtdContributionsAction,
 } from "./retirement";
 import { recordAudit } from "@/lib/audit";
+import { ForbiddenError } from "@/lib/forbidden";
 import { prisma } from "@/lib/prisma";
 import { requireCapability } from "@/lib/household";
 
@@ -59,6 +60,7 @@ beforeEach(() => {
   contribution.create.mockResolvedValue({ id: "c1" } as never);
   schedule.create.mockResolvedValue({ id: "s1" } as never);
   match.upsert.mockResolvedValue({ id: "m1" } as never);
+  ytd.deleteMany.mockResolvedValue({ count: 1 } as never);
   vi.mocked(prisma.retirementPerson.count).mockResolvedValue(0);
 });
 
@@ -501,13 +503,35 @@ describe("audit trail", () => {
     expect(recordAudit).not.toHaveBeenCalled();
   });
 
-  it("records nothing when a write is refused", async () => {
-    account.findFirst.mockResolvedValue(null);
-    contribution.findFirst.mockResolvedValue(null);
-    schedule.findFirst.mockResolvedValue(null);
-    for (const [name, write] of writes) {
-      if (name !== "clearing year-to-date totals") expect((await write()).ok).toBe(false);
-    }
+  it("records nothing when there were no year-to-date totals to clear", async () => {
+    ytd.deleteMany.mockResolvedValue({ count: 0 } as never);
+    expect(await clearYtdContributionsAction(2026)).toEqual({ ok: true });
+    expect(recordAudit).not.toHaveBeenCalled();
+  });
+
+  it.each(writes)("records nothing for %s without permission", async (_, write) => {
+    householdMock.mockRejectedValue(new ForbiddenError("You can't edit the retirement plan."));
+    expect((await write()).ok).toBe(false);
+    expect(recordAudit).not.toHaveBeenCalled();
+  });
+
+  // Clearing names no account or row, so permission is all that can refuse it.
+  it.each(writes.filter(([name]) => name !== "clearing year-to-date totals"))(
+    "records nothing for %s that belongs to someone else",
+    async (_, write) => {
+      account.findFirst.mockResolvedValue(null);
+      contribution.findFirst.mockResolvedValue(null);
+      schedule.findFirst.mockResolvedValue(null);
+      expect((await write()).ok).toBe(false);
+      expect(recordAudit).not.toHaveBeenCalled();
+    },
+  );
+
+  it("records nothing when the database refuses to clear the totals", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    ytd.deleteMany.mockRejectedValue(new Error("offline"));
+    expect((await clearYtdContributionsAction(2026)).ok).toBe(false);
+    logged.mockRestore();
     expect(recordAudit).not.toHaveBeenCalled();
   });
 });

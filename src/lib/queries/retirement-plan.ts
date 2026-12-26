@@ -26,7 +26,7 @@ import { suggestSpending, type SpendingSuggestion } from "@/lib/retirement-plan/
 import type { ItemEnd, ItemStart, SimInput, SimItem } from "@/lib/retirement-plan/types";
 import type { RetirementPlan } from "@/generated/prisma/client";
 import type { FilingStatus } from "@/generated/prisma/enums";
-import { accountSettings, isActiveOn, parseMatchTiers } from "./retirement";
+import { accountSettings, isActiveOn, parseMatchTiers, seesLeftOutAccounts } from "./retirement";
 import { loadSpendingTxns } from "./retirement-spending";
 
 export interface PersonDTO {
@@ -330,7 +330,7 @@ export async function getRetirementPlanView({
     settings,
     items,
     // The status above still counts the ones held back.
-    accounts: canManage || canViewAccounts ? accounts : included,
+    accounts: seesLeftOutAccounts({ canManage, canViewAccounts }) ? accounts : included,
     members: memberRows.map((m) => ({ userId: m.userId, name: m.user.name ?? "Unnamed" })),
     spendingSuggestion: spendingTxns && suggestSpending(spendingTxns, todayISO),
     loanSuggestions,

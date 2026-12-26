@@ -203,9 +203,18 @@ const isElectiveDeferral = (s: { source: ContributionSource }) =>
 const monthlyTotal = (schedules: ScheduledContribution[]) =>
   Math.round(schedules.reduce((sum, s) => sum + scheduleToMonthly(s), 0) * 100) / 100;
 
+/** What decides whether someone is sent anything about accounts outside the plan. */
+export interface AccountAccess {
+  canManage: boolean;
+  canViewAccounts: boolean;
+}
+
+export const seesLeftOutAccounts = (access: AccountAccess) => access.canManage || access.canViewAccounts;
+
 export async function getRetirementPageData(
   householdId: string,
   todayISO: string,
+  access: AccountAccess,
   selectedTaxYear?: number,
 ): Promise<RetirementPageData> {
   const today = parseISODay(todayISO);
@@ -278,6 +287,10 @@ export async function getRetirementPageData(
   const openIds = new Set(openAccounts.map((a) => a.id));
   const includedAccounts = openAccounts.filter((a) => a.included);
   const includedIds = new Set(includedAccounts.map((a) => a.id));
+
+  // Figures are worked out from every row. Only the rows sent for display are cut down.
+  const maySend = (row: { financialAccountId: string }) =>
+    seesLeftOutAccounts(access) || includedIds.has(row.financialAccountId);
 
   const ytdRowsForYear = ytdRows.filter((y) => y.year === currentTaxYear);
 
@@ -399,7 +412,7 @@ export async function getRetirementPageData(
   // Scoped to the selected year so the log lines up with the limit bars above
   // it; a deposit backdated to a prior year shows under that year, not this one.
   const recentContributions: ContributionDTO[] = contributionRows
-    .filter((c) => (c.taxYear ?? c.date.getUTCFullYear()) === currentTaxYear)
+    .filter((c) => (c.taxYear ?? c.date.getUTCFullYear()) === currentTaxYear && maySend(c))
     .slice(0, 10)
     .map((c) => ({
       id: c.id,
@@ -417,13 +430,13 @@ export async function getRetirementPageData(
     people: [],
     growth: null,
     recentContributions,
-    ytdContributions,
+    ytdContributions: ytdContributions.filter(maySend),
     currentTaxYear,
     availableTaxYears,
     currentMonthlyContribution,
-    contributionSchedules,
+    contributionSchedules: contributionSchedules.filter(maySend),
     currentMonthlyEmployerMatch: 0,
-    employerMatches,
+    employerMatches: employerMatches.filter(maySend),
   };
   if (planRow === null || planRow.completedAt === null) return unplanned;
 
@@ -442,7 +455,11 @@ export async function getRetirementPageData(
     contributionSchedules,
     employerMatches,
     annualDeferralInto: (accountIds) => monthlyDeferralInto(accountIds) * 12,
-  });
+  }).map((p) => ({
+    ...p,
+    matches: p.matches.filter((m) => maySend({ financialAccountId: m.accountId })),
+    schedules: p.schedules.filter(maySend),
+  }));
 
   // Growth attribution over the last year of snapshot history, restricted to
   // the accounts in the plan. endBalance is totalBalance, which sums

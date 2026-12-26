@@ -35,6 +35,10 @@ const ytd = vi.mocked(prisma.ytdContribution);
 
 const TODAY = "2026-01-01";
 
+const EDITOR = { canManage: true, canViewAccounts: true };
+const load = (todayISO: string, taxYear?: number, access = EDITOR) =>
+  getRetirementPageData("u1", todayISO, access, taxYear);
+
 const planRow = {
   id: "p1",
   householdId: "u1",
@@ -60,9 +64,9 @@ beforeEach(() => {
 
 describe("getRetirementPageData", () => {
   it("gives nobody details until the plan is complete", async () => {
-    expect((await getRetirementPageData("u1", TODAY)).people).toEqual([]);
+    expect((await load(TODAY)).people).toEqual([]);
     plan.findUnique.mockResolvedValue({ ...planRow, completedAt: null } as never);
-    expect((await getRetirementPageData("u1", TODAY)).people).toEqual([]);
+    expect((await load(TODAY)).people).toEqual([]);
   });
 
   it("sums balances across retirement and investment accounts", async () => {
@@ -71,7 +75,7 @@ describe("getRetirementPageData", () => {
       { id: "a1", name: "401k", type: "RETIREMENT", currentBalance: "100000", color: "#000" },
       { id: "a2", name: "Brokerage", type: "INVESTMENT", currentBalance: "50000", color: "#111" },
     ] as never);
-    const data = await getRetirementPageData("u1", TODAY);
+    const data = await load(TODAY);
     expect(data.totalBalance).toBe(150_000);
   });
 
@@ -94,7 +98,7 @@ describe("getRetirementPageData", () => {
         weekday: 5,
       },
     ] as never);
-    const data = await getRetirementPageData("u1", TODAY);
+    const data = await load(TODAY);
     // $500 biweekly is 26 payments a year: 500 * 26 / 12 = 1083.333..., rounded to cents.
     expect(data.currentMonthlyContribution).toBe(1_083.33);
   });
@@ -126,7 +130,7 @@ describe("getRetirementPageData", () => {
       schedule.findMany.mockResolvedValue([
         { ...scheduleRow, startDate: new Date("2027-06-01T00:00:00.000Z") },
       ] as never);
-      const data = await getRetirementPageData("u1", TODAY);
+      const data = await load(TODAY);
       expect(data.currentMonthlyContribution).toBe(0);
       expect(data.contributionSchedules).toHaveLength(0);
     });
@@ -135,7 +139,7 @@ describe("getRetirementPageData", () => {
       schedule.findMany.mockResolvedValue([
         { ...scheduleRow, endDate: new Date("2025-06-01T00:00:00.000Z") },
       ] as never);
-      const data = await getRetirementPageData("u1", TODAY);
+      const data = await load(TODAY);
       expect(data.currentMonthlyContribution).toBe(0);
       expect(data.contributionSchedules).toHaveLength(0);
     });
@@ -144,7 +148,7 @@ describe("getRetirementPageData", () => {
       schedule.findMany.mockResolvedValue([
         { ...scheduleRow, endDate: new Date("2026-01-01T00:00:00.000Z") },
       ] as never);
-      const data = await getRetirementPageData("u1", TODAY);
+      const data = await load(TODAY);
       expect(data.currentMonthlyContribution).toBe(1_083.33);
     });
 
@@ -159,7 +163,7 @@ describe("getRetirementPageData", () => {
         tiers: [{ matchPercent: 100, upToPercentOfSalary: 6 }],
         annualCap: null,
       }] as never);
-      const data = await getRetirementPageData("u1", TODAY);
+      const data = await load(TODAY);
       expect(data.currentMonthlyEmployerMatch).toBe(0);
     });
   });
@@ -184,7 +188,7 @@ describe("getRetirementPageData", () => {
       { year: 2026, financialAccountId: "a1", source: "EMPLOYEE_PRETAX", amount: "18000" },
     ] as never);
 
-    const data = await getRetirementPageData("u1", TODAY);
+    const data = await load(TODAY);
     // The $1,000 logged contribution is replaced, not added to.
     expect(data.people[0].limits.electiveDeferral.used).toBe(18_000);
     expect(data.people[0].limits.usesYtdOverride).toBe(true);
@@ -211,7 +215,7 @@ describe("getRetirementPageData", () => {
       },
     ] as never);
 
-    const data = await getRetirementPageData("u1", TODAY);
+    const data = await load(TODAY);
     expect(data.people[0].limits.electiveDeferral.used).toBe(1_000);
     expect(data.people[0].limits.usesYtdOverride).toBe(false);
   });
@@ -229,7 +233,7 @@ describe("getRetirementPageData", () => {
       { accountId: "a1", balance: "70000" },
     ] as never);
 
-    const data = await getRetirementPageData("u1", TODAY);
+    const data = await load(TODAY);
 
     // A whole-portfolio start balance would have dragged non-retirement assets
     // into the subtraction; 120000 - 108000 is the retirement-only delta.
@@ -267,7 +271,7 @@ describe("getRetirementPageData", () => {
       annualCap: null,
     }] as never);
 
-    const data = await getRetirementPageData("u1", TODAY);
+    const data = await load(TODAY);
 
     // $12k/yr deferral clears the 3%-of-$100k tier, so the match is the full
     // $3000/yr: $250/month on top of the user's own $1000.
@@ -307,7 +311,7 @@ describe("getRetirementPageData", () => {
       annualCap: null,
     }] as never);
 
-    const data = await getRetirementPageData("u1", TODAY);
+    const data = await load(TODAY);
 
     expect(data.currentMonthlyContribution).toBe(1_000);
     expect(data.currentMonthlyEmployerMatch).toBe(0);
@@ -318,7 +322,7 @@ describe("getRetirementPageData", () => {
     account.findMany.mockResolvedValue([
       { id: "a1", name: "401k", type: "RETIREMENT", currentBalance: "0", color: "#000" },
     ] as never);
-    const data = await getRetirementPageData("u1", TODAY);
+    const data = await load(TODAY);
     expect(data.currentMonthlyEmployerMatch).toBe(0);
     expect(data.employerMatches).toEqual([]);
   });
@@ -328,7 +332,7 @@ describe("getRetirementPageData", () => {
     account.findMany.mockResolvedValue([
       { id: "a1", name: "401k", type: "RETIREMENT", currentBalance: "100000", color: "#000" },
     ] as never);
-    const data = await getRetirementPageData("u1", TODAY);
+    const data = await load(TODAY);
     expect(data.growth).toBeNull();
   });
 });
@@ -361,7 +365,7 @@ describe("getRetirementPageData tax year selection", () => {
   });
 
   it("defaults to the current year when none is selected", async () => {
-    const data = await getRetirementPageData("u1", TODAY);
+    const data = await load(TODAY);
     expect(data.currentTaxYear).toBe(2026);
   });
 
@@ -370,7 +374,7 @@ describe("getRetirementPageData tax year selection", () => {
       contributionRow("c1", "2025-06-01", "5000", null),
       contributionRow("c2", "2026-06-01", "1000", null),
     ] as never);
-    const data = await getRetirementPageData("u1", TODAY, 2025);
+    const data = await load(TODAY, 2025);
     expect(data.currentTaxYear).toBe(2025);
     expect(data.people[0].limits.electiveDeferral.used).toBe(5_000);
   });
@@ -380,7 +384,7 @@ describe("getRetirementPageData tax year selection", () => {
       contributionRow("c1", "2025-06-01", "5000", null),
       contributionRow("c2", "2026-06-01", "1000", null),
     ] as never);
-    const data = await getRetirementPageData("u1", TODAY, 2025);
+    const data = await load(TODAY, 2025);
     expect(data.recentContributions.map((c) => c.id)).toEqual(["c1"]);
   });
 
@@ -388,11 +392,11 @@ describe("getRetirementPageData tax year selection", () => {
     contribution.findMany.mockResolvedValue([
       contributionRow("c1", "2026-03-01", "6000", 2025),
     ] as never);
-    const forPrior = await getRetirementPageData("u1", TODAY, 2025);
+    const forPrior = await load(TODAY, 2025);
     expect(forPrior.recentContributions.map((c) => c.id)).toEqual(["c1"]);
     expect(forPrior.people[0].limits.ira.used).toBe(0);
 
-    const forCurrent = await getRetirementPageData("u1", TODAY, 2026);
+    const forCurrent = await load(TODAY, 2026);
     expect(forCurrent.recentContributions).toEqual([]);
   });
 
@@ -401,7 +405,7 @@ describe("getRetirementPageData tax year selection", () => {
       { year: 2025, financialAccountId: "a1", source: "EMPLOYEE_PRETAX", amount: "18000" },
       { year: 2026, financialAccountId: "a1", source: "EMPLOYEE_PRETAX", amount: "9000" },
     ] as never);
-    const data = await getRetirementPageData("u1", TODAY, 2025);
+    const data = await load(TODAY, 2025);
     expect(data.ytdContributions).toEqual([
       { financialAccountId: "a1", source: "EMPLOYEE_PRETAX", amount: 18_000 },
     ]);
@@ -413,12 +417,12 @@ describe("getRetirementPageData tax year selection", () => {
       contributionRow("c1", "2024-06-01", "1000", null),
       contributionRow("c2", "2026-03-01", "1000", 2025),
     ] as never);
-    const data = await getRetirementPageData("u1", TODAY);
+    const data = await load(TODAY);
     expect(data.availableTaxYears).toEqual([2026, 2025, 2024]);
   });
 
   it("ignores a future year and falls back to the current one", async () => {
-    const data = await getRetirementPageData("u1", TODAY, 2030);
+    const data = await load(TODAY, 2030);
     expect(data.currentTaxYear).toBe(2026);
     expect(data.availableTaxYears).toEqual([2026]);
   });
@@ -491,11 +495,11 @@ describe("getRetirementPageData per person", () => {
   });
 
   it("converts an old plan first, except in demo mode", async () => {
-    await getRetirementPageData("u1", JUNE);
+    await load(JUNE);
     expect(ensurePeople).toHaveBeenCalledWith("u1", JUNE);
     vi.mocked(ensurePeople).mockClear();
     vi.stubEnv("DEMO_MODE", "true");
-    await getRetirementPageData("u1", JUNE);
+    await load(JUNE);
     vi.unstubAllEnvs();
     expect(ensurePeople).not.toHaveBeenCalled();
   });
@@ -505,7 +509,7 @@ describe("getRetirementPageData per person", () => {
       paidIn("sam401k", "20000"),
       paidIn("alex401k", "15000"),
     ] as never);
-    const { people } = await getRetirementPageData("u1", JUNE);
+    const { people } = await load(JUNE);
     expect(people.map((p) => p.name)).toEqual(["Sam", "Alex"]);
     expect(people.map((p) => p.limits.electiveDeferral.limit)).toEqual([24_500, 24_500]);
     expect(people.map((p) => p.limits.electiveDeferral.remaining)).toEqual([4_500, 9_500]);
@@ -519,7 +523,7 @@ describe("getRetirementPageData per person", () => {
     ytd.findMany.mockResolvedValue([
       { year: 2026, financialAccountId: "sam401k", source: "EMPLOYEE_PRETAX", amount: "18000" },
     ] as never);
-    const [sam, alex] = (await getRetirementPageData("u1", JUNE)).people;
+    const [sam, alex] = (await load(JUNE)).people;
     expect(sam.limits.electiveDeferral.used).toBe(18_000);
     expect(sam.limits.usesYtdOverride).toBe(true);
     expect(alex.limits.electiveDeferral.used).toBe(15_000);
@@ -535,7 +539,7 @@ describe("getRetirementPageData per person", () => {
       accountRow("samHsa", "HSA", "sam"),
       accountRow("alexHsa", "HSA", "alex"),
     ] as never);
-    const [sam, alex] = (await getRetirementPageData("u1", JUNE)).people;
+    const [sam, alex] = (await load(JUNE)).people;
     expect(sam.limits.hsa!.limit).toBe(8_750);
     expect(alex.limits.hsa!.limit).toBe(4_400);
   });
@@ -549,7 +553,7 @@ describe("getRetirementPageData per person", () => {
       paidIn("Vanguard", "2000", { source: "EMPLOYEE_ROTH" }),
       paidIn("Old account", "1000"),
     ] as never);
-    const data = await getRetirementPageData("u1", JUNE);
+    const data = await load(JUNE);
     expect(data.accounts.map((a) => [a.id, a.isIra])).toEqual([["Vanguard", true]]);
     expect(data.totalBalance).toBe(1_000);
     expect(data.people[0].limits.ira.used).toBe(3_000);
@@ -563,8 +567,8 @@ describe("getRetirementPageData per person", () => {
     contribution.findMany.mockResolvedValue([
       paidIn("Old HSA", "500", { date: new Date("2025-02-01T00:00:00.000Z") }),
     ] as never);
-    const now = await getRetirementPageData("u1", JUNE);
-    const before = await getRetirementPageData("u1", JUNE, 2025);
+    const now = await load(JUNE);
+    const before = await load(JUNE, 2025);
     expect(now.people[0].limits.hsa).toBeNull();
     expect(before.people[0].limits.hsa!.used).toBe(500);
   });
@@ -585,7 +589,7 @@ describe("getRetirementPageData per person", () => {
       matchRow("jobB", 4),
       matchRow("alex401k", 6),
     ] as never);
-    const data = await getRetirementPageData("u1", JUNE);
+    const data = await load(JUNE);
     const [sam, alex] = data.people;
     // 6,000 of 7,000 earned at one job, 1,200 of 4,000 at the other.
     expect(sam.matches.map((m) => [m.accountName, m.result.forfeited])).toEqual([
@@ -605,7 +609,7 @@ describe("getRetirementPageData per person", () => {
         personRow({ salary: sam }),
         personRow({ id: "alex", name: "Alex", salary: alex }),
       ] as never);
-      const { people } = await getRetirementPageData("u1", JUNE);
+      const { people } = await load(JUNE);
       return people.map((p) => p.advice.projectedRetirementRate);
     };
     // 45,000 and 15,000 of the 60,000, then 30,000 each.
@@ -619,7 +623,7 @@ describe("getRetirementPageData per person", () => {
       personRow({ salary }),
       personRow({ id: "alex", name: "Alex", salary }),
     ] as never);
-    return (await getRetirementPageData("u1", JUNE)).people.map((p) => p.advice);
+    return (await load(JUNE)).people.map((p) => p.advice);
   };
 
   it("taxes joint filers on their combined pay and spending", async () => {
@@ -648,7 +652,7 @@ describe("getRetirementPageData per person", () => {
     schedule.findMany.mockResolvedValue([monthlyRow("sam401k")] as never);
     match.findMany.mockResolvedValue([matchRow("sam401k", 6)] as never);
     plan.findUnique.mockResolvedValue({ ...planRow, filingStatus: "MARRIED_JOINT" } as never);
-    const [sam] = (await getRetirementPageData("u1", JUNE)).people;
+    const [sam] = (await load(JUNE)).people;
     expect(sam.matches[0].result).toMatchObject({ currentDeferralPercent: 6, forfeited: 0 });
   });
 
@@ -658,7 +662,7 @@ describe("getRetirementPageData per person", () => {
       accountRow("Old job", "K401", "sam", { archived: true }),
     ] as never);
     schedule.findMany.mockResolvedValue([monthlyRow("sam401k"), monthlyRow("Old job")] as never);
-    const data = await getRetirementPageData("u1", JUNE);
+    const data = await load(JUNE);
     expect(data.contributionSchedules.map((s) => s.accountName)).toEqual(["sam401k"]);
     expect(data.people[0].schedules.map((s) => s.accountName)).toEqual(["sam401k"]);
   });
@@ -666,7 +670,7 @@ describe("getRetirementPageData per person", () => {
   it("skips and logs a match it can't read", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     match.findMany.mockResolvedValue([{ ...matchRow("sam401k", 6), id: "bad-match", tiers: "100%" }] as never);
-    const data = await getRetirementPageData("u1", JUNE);
+    const data = await load(JUNE);
     expect(data.employerMatches).toEqual([]);
     expect(warn.mock.calls.flat().join()).toContain("bad-match");
     warn.mockRestore();
@@ -678,7 +682,7 @@ describe("getRetirementPageData per person", () => {
       accountRow("State", "K457B", "alex"),
     ] as never);
     schedule.findMany.mockResolvedValue([monthlyRow("State")] as never);
-    const [sam, alex] = (await getRetirementPageData("u1", JUNE)).people;
+    const [sam, alex] = (await load(JUNE)).people;
     expect(sam.advice.steps.map((s) => s.key)).toEqual(["ira"]);
     expect(alex.advice.steps).toMatchObject([{ key: "401k-fill", amount: 18_500 }]);
   });
@@ -696,7 +700,7 @@ describe("getRetirementPageData per person", () => {
     schedule.findMany.mockResolvedValue([monthlyRow("in"), monthlyRow("out")] as never);
     contribution.findMany.mockResolvedValue([paidIn("in", "700"), paidIn("out", "900")] as never);
     snapshot.findMany.mockResolvedValue([{ accountId: "in", balance: "9000" }] as never);
-    const data = await getRetirementPageData("u1", JUNE);
+    const data = await load(JUNE);
     expect(data.accounts.map((a) => a.id)).toEqual(["in"]);
     expect(data.totalBalance).toBe(10_000);
     expect(data.currentMonthlyContribution).toBe(500);
@@ -705,7 +709,7 @@ describe("getRetirementPageData per person", () => {
 
   it("still gives each person their details when the old plan has no birth year", async () => {
     plan.findUnique.mockResolvedValue({ ...planRow, birthYear: null, annualSpending: "60000" } as never);
-    const data = await getRetirementPageData("u1", JUNE);
+    const data = await load(JUNE);
     expect(data.people).toHaveLength(2);
   });
 
@@ -717,6 +721,87 @@ describe("getRetirementPageData per person", () => {
       { id: "m1", financialAccountId: "work", tiers: [{ matchPercent: 100, upToPercentOfSalary: 3 }], annualCap: null },
     ] as never);
     // $500 a month is 6% of $100k, so the whole 3% is matched.
-    expect((await getRetirementPageData("u1", JUNE)).currentMonthlyEmployerMatch).toBe(250);
+    expect((await load(JUNE)).currentMonthlyEmployerMatch).toBe(250);
+  });
+
+  describe("for each viewer", () => {
+    const viewer = { canManage: false, canViewAccounts: false };
+    const held = { retirementSettings: { included: false, kind: "K401", personId: "sam" } };
+
+    // Sam owns one account in the plan and two left out of it; one of those is also archived.
+    beforeEach(() => {
+      account.findMany.mockResolvedValue([
+        accountRow("sam401k", "K401", "sam"),
+        accountRow("Secret plan", "K401", "sam", held),
+        accountRow("Archived plan", "K401", "sam", { archived: true }),
+      ] as never);
+      schedule.findMany.mockResolvedValue([
+        monthlyRow("sam401k"),
+        monthlyRow("Secret plan", { amount: "137" }),
+      ] as never);
+      match.findMany.mockResolvedValue([
+        matchRow("sam401k", 6),
+        { ...matchRow("Secret plan", 6), annualCap: "2345.67" },
+      ] as never);
+      contribution.findMany.mockResolvedValue([
+        ...Array.from({ length: 10 }, (_, i) => paidIn("Secret plan", "111.11", { id: `held-${i}`, note: "Secret note" })),
+        paidIn("Archived plan", "222.22"),
+        paidIn("sam401k", "700"),
+      ] as never);
+      ytd.findMany.mockResolvedValue([
+        { year: 2026, financialAccountId: "sam401k", source: "EMPLOYEE_PRETAX", amount: "4000" },
+        { year: 2026, financialAccountId: "Secret plan", source: "EMPLOYEE_PRETAX", amount: "3333.33" },
+      ] as never);
+    });
+
+    it("sends no rows for accounts outside the plan to someone who may not see them", async () => {
+      const data = await load(JUNE, undefined, viewer);
+      const [sam] = data.people;
+      expect(data.contributionSchedules.map((r) => r.accountName)).toEqual(["sam401k"]);
+      expect(sam.schedules.map((r) => r.accountName)).toEqual(["sam401k"]);
+      expect(sam.matches.map((r) => r.accountName)).toEqual(["sam401k"]);
+      expect(data.employerMatches.map((r) => r.financialAccountId)).toEqual(["sam401k"]);
+      expect(data.ytdContributions.map((r) => r.financialAccountId)).toEqual(["sam401k"]);
+      // Ten newer deposits are held back, and they don't use up the ten the log shows.
+      expect(data.recentContributions.map((r) => r.accountName)).toEqual(["sam401k"]);
+      expect(JSON.stringify(data)).not.toMatch(/Secret|Archived|held-|137|2345\.67|111\.11|222\.22|3333\.33/);
+    });
+
+    it("works out the same figures for everyone", async () => {
+      const figures = ({ people, ...data }: Awaited<ReturnType<typeof load>>) => ({
+        people: people.map(({ limits, advice }) => ({ limits, advice })),
+        totalBalance: data.totalBalance,
+        growth: data.growth,
+        monthly: [data.currentMonthlyContribution, data.currentMonthlyEmployerMatch],
+        years: data.availableTaxYears,
+      });
+      const full = figures(await load(JUNE));
+      // The held-back total still counts: 4,000 and 3,333.33.
+      expect(full.people[0].limits.electiveDeferral.used).toBe(7_333.33);
+      expect(figures(await load(JUNE, undefined, viewer))).toEqual(full);
+    });
+
+    it.each([
+      ["edit the plan", { ...viewer, canManage: true }],
+      ["view accounts", { ...viewer, canViewAccounts: true }],
+    ])("sends every row to someone who can %s", async (_, access) => {
+      const data = await load(JUNE, undefined, access);
+      const both = ["sam401k", "Secret plan"];
+      expect(data.contributionSchedules.map((r) => r.accountName)).toEqual(both);
+      expect(data.people[0].schedules.map((r) => r.accountName)).toEqual(both);
+      expect(data.people[0].matches.map((r) => r.accountName)).toEqual(both);
+      expect(data.employerMatches.map((r) => r.financialAccountId)).toEqual(both);
+      expect(data.ytdContributions.map((r) => r.financialAccountId)).toEqual(both);
+      expect(data.recentContributions).toHaveLength(10);
+
+      contribution.findMany.mockResolvedValue([paidIn("Archived plan", "222.22")] as never);
+      const log = (await load(JUNE, undefined, access)).recentContributions;
+      expect(log.map((r) => r.accountName)).toEqual(["Archived plan"]);
+    });
+
+    it("holds rows back before the plan is set up too", async () => {
+      plan.findUnique.mockResolvedValue(null);
+      expect(JSON.stringify(await load(JUNE, undefined, viewer))).not.toMatch(/Secret|Archived/);
+    });
   });
 });

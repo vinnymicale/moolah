@@ -273,14 +273,16 @@ export async function clearYtdContributionsAction(year: number): Promise<ActionR
   if (isDemoMode()) return { ok: true };
   return run(async () => {
     const { householdId, userId } = await requireCapability("MANAGE_RETIREMENT");
-    await prisma.ytdContribution.deleteMany({ where: { householdId, year } });
-    await recordAudit({
-      householdId,
-      actorId: userId,
-      action: "retirement.ytd.delete",
-      entityType: "YtdContribution",
-      summary: `All accounts for ${year}`,
-    });
+    const { count } = await prisma.ytdContribution.deleteMany({ where: { householdId, year } });
+    if (count > 0) {
+      await recordAudit({
+        householdId,
+        actorId: userId,
+        action: "retirement.ytd.delete",
+        entityType: "YtdContribution",
+        summary: `All accounts for ${year}`,
+      });
+    }
     revalidatePaths();
   });
 }
