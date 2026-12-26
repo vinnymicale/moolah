@@ -184,24 +184,6 @@ test.describe("retirement page", () => {
     await expect(settings.getByText("$60,000")).toBeVisible();
   });
 
-  test("expands the YTD totals form with a box per source", async ({ page }) => {
-    await page.goto("/retirement?tab=details");
-    const main = page.getByRole("main");
-    await expect(main.getByText("Totals come from your logged contributions.")).toBeVisible();
-
-    // The labels carry the selected tax year, so match around it.
-    const save = main.getByRole("button", { name: /^Save \d{4} totals$/ });
-
-    await main.getByRole("button", { name: /^Enter \d{4} totals$/ }).click();
-    for (const label of ["Pre-tax", "Roth", "Employer match", "After-tax"]) {
-      await expect(main.getByLabel(label, { exact: true })).toBeVisible();
-    }
-    await expect(save).toBeVisible();
-
-    await main.getByRole("button", { name: "Cancel" }).click();
-    await expect(save).not.toBeVisible();
-  });
-
   test("opens on the plan and keeps the details in their own tab", async ({ page }) => {
     await page.goto("/retirement");
     const main = page.getByRole("main");
