@@ -369,6 +369,28 @@ test.describe("retirement page", () => {
       await expect(main.locator("#contributions")).toBeInViewport();
     });
 
+    test("asks before discarding changes, which the demo doesn't save", async ({ page }) => {
+      await page.goto("/retirement");
+      const { main, trigger, panel } = parts(page);
+      const ask = main.getByRole("dialog", { name: "Discard unsaved changes?" });
+      const spending = panel.getByRole("textbox", { name: "Yearly spending" });
+      const saved = main.getByRole("button", { name: "Spend $5,000 less a year", exact: true });
+      await trigger.click();
+      await spending.fill("45000");
+      await panel.getByRole("textbox", { name: "Scenario name" }).fill("Mine");
+      await panel.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(panel.getByText("This is a demo, so nothing is saved.")).toBeVisible();
+
+      await saved.click();
+      await ask.getByRole("button", { name: "Keep editing" }).click();
+      await expect(spending).toHaveValue("$45,000");
+      await expect(panel.getByRole("textbox", { name: "Scenario name" })).toHaveValue("Mine");
+      await saved.click();
+      await ask.getByRole("button", { name: "Discard" }).click();
+      await expect(ask).toHaveCount(0);
+      await expect(spending).toHaveValue("$55,000");
+    });
+
     test("Escape in the command palette leaves the panel open", async ({ page }) => {
       await page.goto("/retirement");
       const { trigger, panel } = parts(page);

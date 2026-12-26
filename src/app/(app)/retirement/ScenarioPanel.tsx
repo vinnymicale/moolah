@@ -14,7 +14,7 @@ import { CheckboxField, Field } from "./SettingsFields";
 
 const LAST_CUT_YEAR = 2100;
 
-export type OpenScenario = Pick<ScenarioDTO, "id" | "name">;
+export type OpenScenario = Pick<ScenarioDTO, "id" | "name" | "updatedAt">;
 
 interface Range {
   min: number;
@@ -133,32 +133,35 @@ function SaveForm({
   plan: SimInput;
   overrides: ScenarioOverrides;
   open: OpenScenario | null;
-  onSaved: (saved: OpenScenario) => void;
+  onSaved: (saved: OpenScenario, overrides: ScenarioOverrides) => void;
 }) {
   const router = useRouter();
   const { busy, error, send } = useRequest();
   /** Null shows the open scenario's own name. */
   const [draft, setDraft] = useState<string | null>(null);
-  const [lastSaved, setLastSaved] = useState<{ name: string; overrides: ScenarioOverrides } | null>(null);
+  /** Says how the last save went, for as long as what it saved is still what's here. */
+  const [last, setLast] = useState<{ name: string; overrides: ScenarioOverrides; note: string } | null>(null);
   const name = draft ?? open?.name ?? "";
-  const isSaved = lastSaved !== null && lastSaved.name === name && lastSaved.overrides === overrides;
+  const note = last?.name === name.trim() && last.overrides === overrides ? last.note : null;
 
-  function save(id: string | null) {
+  function save(replacing: OpenScenario | null) {
     const saving = { name: name.trim(), overrides };
-    let savedId = "";
+    // The server refuses ids of people and items that have since been deleted.
+    const pruned = pruneOverrides(plan, overrides);
     return send(
-      async () => {
-        // The server refuses ids of people and items that have since been deleted.
-        const r = await saveScenarioAction(id, { name: saving.name, overrides: pruneOverrides(plan, overrides) });
-        if (r.ok) savedId = r.data.id;
-        return r;
-      },
-      () => {
+      () =>
+        saveScenarioAction(replacing && { id: replacing.id, updatedAt: replacing.updatedAt }, {
+          name: saving.name,
+          overrides: pruned,
+        }),
+      (version) => {
+        setLast({ ...saving, note: version ? "Saved." : "This is a demo, so nothing is saved." });
+        if (!version) return;
         setDraft((now) => (now === draft ? null : now));
-        setLastSaved(saving);
-        onSaved({ id: savedId, name: saving.name });
+        onSaved({ ...version, name: saving.name }, pruned);
         router.refresh();
       },
+      () => router.refresh(),
     );
   }
 
@@ -166,7 +169,7 @@ function SaveForm({
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        void save(open?.id ?? null);
+        void save(open);
       }}
     >
       <div className="flex gap-2">
@@ -194,7 +197,7 @@ function SaveForm({
         </p>
       )}
       <p role="status" className="text-xs text-muted not-empty:mt-1">
-        {isSaved && "Saved."}
+        {note}
       </p>
     </form>
   );
@@ -211,10 +214,13 @@ export function ScenarioPanel({
   onClose,
   saved,
   open,
+  start,
   onOpen,
+  onReset,
   canManage,
   onSaved,
   onApply,
+  applyRef,
 }: {
   plan: SimInput;
   overrides: ScenarioOverrides;
@@ -223,17 +229,20 @@ export function ScenarioPanel({
   saved: ScenarioDTO[];
   /** The saved scenario these changes started from, which Save writes over. */
   open: OpenScenario | null;
-  /** Null starts again from the plan. */
+  /** Goes up with each new starting point, which drops anything half done in here. */
+  start: number;
+  /** Asks to start from a saved scenario, or from the plan for null. It may be turned down. */
   onOpen: (scenario: ScenarioDTO | null) => void;
+  onReset: () => void;
   canManage: boolean;
-  onSaved: (saved: OpenScenario) => void;
+  onSaved: (saved: OpenScenario, overrides: ScenarioOverrides) => void;
   onApply: () => void;
+  applyRef?: React.Ref<HTMLButtonElement>;
 }) {
   const headingId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
   /** Dragging the cut to 0% would otherwise pull the slider out from under the pointer. */
-  const [cutHeldOpen, setCutHeldOpen] = useState(false);
-  const [formKey, setFormKey] = useState(0);
+  const [cutHeldAt, setCutHeldAt] = useState<number | null>(null);
 
   useEffect(() => headingRef.current?.focus({ preventScroll: true }), []);
 
@@ -252,23 +261,16 @@ export function ScenarioPanel({
   const stopped = scenario.stopContributing;
   // Judged on the plan, like the ages below. People at home aren't in the map.
   const anyoneWorks = [...retirementYears(plan, 0).values()].some((year) => year > plan.startYear);
-  const cutOn = scenario.ssCutPercent > 0 || cutHeldOpen;
+  const cutOn = scenario.ssCutPercent > 0 || cutHeldAt === start;
 
   const change = (next: ScenarioOverrides) => onChange(pruneOverrides(plan, { ...overrides, ...next }));
-
-  function startFrom(start: ScenarioDTO | null) {
-    setCutHeldOpen(false);
-    // Drops a half-typed name along with the changes it was for.
-    setFormKey((key) => key + 1);
-    onOpen(start);
-  }
 
   function changePerson(id: string, next: Partial<Pick<SimPerson, "retireAge" | "claimAge" | "healthcarePre65">>) {
     change({ people: { ...overrides.people, [id]: { ...overrides.people?.[id], ...next } } });
   }
 
   function switchCut(on: boolean) {
-    setCutHeldOpen(false);
+    setCutHeldAt(null);
     if (!on) change({ ssCutPercent: 0, ssCutStartYear: undefined });
     else if (plan.ssCutPercent > 0) change({ ssCutPercent: undefined, ssCutStartYear: undefined });
     else change({ ssCutPercent: SS_CUT_PRESET.percent, ssCutStartYear: SS_CUT_PRESET.startYear });
@@ -301,7 +303,7 @@ export function ScenarioPanel({
               className="input"
               // A scenario just saved isn't in the list until the page refreshes.
               value={saved.some((s) => s.id === open?.id) ? open?.id : ""}
-              onChange={(e) => startFrom(saved.find((s) => s.id === e.target.value) ?? null)}
+              onChange={(e) => onOpen(saved.find((s) => s.id === e.target.value) ?? null)}
             >
               <option value="">Current plan</option>
               {saved.map((s) => (
@@ -401,7 +403,7 @@ export function ScenarioPanel({
                 range={{ min: 0, max: 100, step: 1 }}
                 format={percent}
                 onChange={(ssCutPercent) => {
-                  setCutHeldOpen(true);
+                  setCutHeldAt(start);
                   // At 0% the year is dropped, and the plan's own may be long past.
                   const startsAgain = plan.ssCutPercent === 0 && scenario.ssCutPercent === 0;
                   change({ ssCutPercent, ...(startsAgain && { ssCutStartYear: SS_CUT_PRESET.startYear }) });
@@ -435,13 +437,13 @@ export function ScenarioPanel({
       </div>
 
       <div className="space-y-2 border-t border-line px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
-        {canManage && <SaveForm key={formKey} plan={plan} overrides={overrides} open={open} onSaved={onSaved} />}
+        {canManage && <SaveForm key={start} plan={plan} overrides={overrides} open={open} onSaved={onSaved} />}
         <div className="flex flex-wrap gap-2">
-          <button type="button" className="btn-ghost" onClick={() => startFrom(null)}>
+          <button type="button" className="btn-ghost" onClick={onReset}>
             Reset
           </button>
           {canManage && (
-            <button type="button" className="btn-primary" onClick={onApply}>
+            <button ref={applyRef} type="button" className="btn-primary" onClick={onApply}>
               Make this the plan
             </button>
           )}

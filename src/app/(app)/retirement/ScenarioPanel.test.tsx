@@ -9,7 +9,7 @@ import type { ScenarioDTO } from "@/lib/queries/retirement-plan";
 import { input, item, person } from "@/lib/retirement-plan/fixtures";
 import type { ScenarioOverrides } from "@/lib/retirement-plan/scenario";
 import type { SimInput } from "@/lib/retirement-plan/types";
-import { ScenarioPanel } from "./ScenarioPanel";
+import { ScenarioPanel, type OpenScenario } from "./ScenarioPanel";
 
 const actions = vi.hoisted(() => ({ saveScenarioAction: vi.fn() }));
 const refresh = vi.hoisted(() => vi.fn());
@@ -18,7 +18,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
 
 beforeEach(() => {
   vi.clearAllMocks();
-  actions.saveScenarioAction.mockResolvedValue({ ok: true, data: { id: "new" } });
+  actions.saveScenarioAction.mockResolvedValue({ ok: true, data: { id: "new", updatedAt: "v2" } });
 });
 
 const alex = person({ healthcarePre65: 18_000 });
@@ -38,7 +38,14 @@ function show(
   const onSaved = vi.fn();
   function Page() {
     const [overrides, setOverrides] = useState(initial);
-    const [open, setOpen] = useState<{ id: string; name: string } | null>(over.open ?? null);
+    const [open, setOpen] = useState<OpenScenario | null>(over.open ?? null);
+    const [start, setStart] = useState(0);
+    const startFrom = (next: ScenarioDTO | null) => {
+      setOpen(next);
+      setStart((n) => n + 1);
+      onChange(next?.overrides ?? {});
+      setOverrides(next?.overrides ?? {});
+    };
     return (
       <ScenarioPanel
         plan={basePlan}
@@ -50,14 +57,12 @@ function show(
         onClose={onClose}
         saved={over.saved ?? []}
         open={open}
-        onOpen={(next) => {
-          setOpen(next);
-          onChange(next?.overrides ?? {});
-          setOverrides(next?.overrides ?? {});
-        }}
+        start={start}
+        onOpen={startFrom}
+        onReset={() => startFrom(null)}
         canManage={over.canManage ?? true}
-        onSaved={(next) => {
-          onSaved(next);
+        onSaved={(next, savedOverrides) => {
+          onSaved(next, savedOverrides);
           setOpen(next);
         }}
         onApply={onApply}
@@ -68,7 +73,7 @@ function show(
   return { onChange, onClose, onApply, onSaved, rerender: () => rerender(<Page />) };
 }
 
-const unused = { saved: [], open: null, onOpen: vi.fn(), canManage: true, onSaved: vi.fn(), onApply: vi.fn() };
+const unused = { saved: [], open: null, start: 0, onOpen: vi.fn(), onReset: vi.fn(), canManage: true, onSaved: vi.fn(), onApply: vi.fn() };
 const group = (name: string) => within(screen.getByRole("group", { name }));
 type Scope = Pick<ReturnType<typeof within>, "getByRole">;
 const slider = (name: string, scope: Scope = screen) => scope.getByRole("slider", { name }) as HTMLInputElement;
@@ -306,14 +311,17 @@ describe("ScenarioPanel", () => {
 });
 
 describe("saving from ScenarioPanel", () => {
-  const cheap: ScenarioDTO = { id: "s1", name: "Cheap", overrides: { annualSpending: 50_000 }, createdByName: null };
+  const cheap: ScenarioDTO = { id: "s1", name: "Cheap", overrides: { annualSpending: 50_000 }, createdByName: null, updatedAt: "v1" };
   const name = () => field("Scenario name");
 
   it("saves a new scenario without what the plan already has or has lost", async () => {
     const { onSaved } = show(plan(), { annualSpending: 50_000, expectedReturn: 7, items: { gone: false } });
     type(name(), "  Cheap  ");
     press("Save");
-    await waitFor(() => expect(onSaved).toHaveBeenCalledExactlyOnceWith({ id: "new", name: "Cheap" }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledExactlyOnceWith(
+        { id: "new", name: "Cheap", updatedAt: "v2" },
+        { annualSpending: 50_000 },
+      ));
     expect(actions.saveScenarioAction).toHaveBeenCalledExactlyOnceWith(null, {
       name: "Cheap",
       overrides: { annualSpending: 50_000 },
@@ -331,7 +339,7 @@ describe("saving from ScenarioPanel", () => {
     expect(name().value).toBe("Cheap");
     press("Save");
     await screen.findByText("Saved.");
-    expect(actions.saveScenarioAction).toHaveBeenLastCalledWith("s1", { name: "Cheap", overrides: cheap.overrides });
+    expect(actions.saveScenarioAction).toHaveBeenLastCalledWith({ id: "s1", updatedAt: "v1" }, { name: "Cheap", overrides: cheap.overrides });
 
     type(name(), "Cheaper");
     press("Save as new");
@@ -345,6 +353,27 @@ describe("saving from ScenarioPanel", () => {
     type(name(), "Cheap");
     press("Save");
     expect((await screen.findByRole("alert")).textContent).toBe("You already have a scenario with that name.");
+    expect(name().value).toBe("Cheap");
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends the version it was last given, so two saves in a row both work", async () => {
+    show(plan(), cheap.overrides, { saved: [cheap], open: cheap });
+    press("Save");
+    await screen.findByText("Saved.");
+    press("Save");
+    await waitFor(() => expect(actions.saveScenarioAction).toHaveBeenCalledTimes(2));
+    expect(actions.saveScenarioAction.mock.lastCall![0]).toEqual({ id: "new", updatedAt: "v2" });
+  });
+
+  it("says the demo saves nothing", async () => {
+    actions.saveScenarioAction.mockResolvedValue({ ok: true, data: null });
+    const { onSaved } = show(plan(), { annualSpending: 50_000 });
+    type(name(), "Cheap");
+    press("Save");
+    expect(await screen.findByText("This is a demo, so nothing is saved.")).toBeTruthy();
+    expect(screen.queryByText("Saved.")).toBeNull();
     expect(name().value).toBe("Cheap");
     expect(onSaved).not.toHaveBeenCalled();
   });

@@ -1,8 +1,8 @@
 // A scenario holds only what differs from the plan, so later edits to the plan flow through.
 
 import { z } from "zod";
-import { formatUSDWhole } from "@/lib/money";
-import type { SimInput, SimPerson } from "./types";
+import { formatUSD, formatUSDWhole } from "@/lib/money";
+import type { SimInput, SimItem, SimPerson } from "./types";
 
 const personSchema = z.strictObject({
   retireAge: z.number().int().min(30).max(100).optional(),
@@ -27,9 +27,9 @@ export const overridesSchema: z.ZodType<ScenarioOverrides> = scenarioShape;
 type PersonOverride = z.infer<typeof personSchema>;
 
 const PERSON_FIELDS = [
-  { key: "retireAge", label: "retirement age", format: String },
-  { key: "claimAge", label: "Social Security claiming age", format: String },
-  { key: "healthcarePre65", label: "healthcare before 65", format: formatUSDWhole },
+  { key: "retireAge", label: "retirement age", format: String, exact: String },
+  { key: "claimAge", label: "Social Security claiming age", format: String, exact: String },
+  { key: "healthcarePre65", label: "healthcare before 65", format: formatUSDWhole, exact: formatUSD },
 ] as const;
 
 const PLAN_FIELDS = [
@@ -62,7 +62,7 @@ export function applyOverrides(input: SimInput, o: ScenarioOverrides): SimInput 
 
 /**
  * Drops anything matching the plan, pointing at people and items it no longer has,
- * or with no effect: a claiming age already passed, or a first year for no cut.
+ * or with no effect: a claiming age already passed, or a first year for a cut that ends up off.
  */
 export function pruneOverrides(input: SimInput, o: ScenarioOverrides): ScenarioOverrides {
   const people: Record<string, PersonOverride> = {};
@@ -82,7 +82,7 @@ export function pruneOverrides(input: SimInput, o: ScenarioOverrides): ScenarioO
     if (enabled !== undefined && enabled !== item.enabled) items[item.id] = enabled;
   }
 
-  const noCut = input.ssCutPercent === 0 && !o.ssCutPercent;
+  const noCut = (o.ssCutPercent ?? input.ssCutPercent) === 0;
   const rest = PLAN_FIELDS.flatMap((key) =>
     o[key] === undefined || o[key] === input[key] || (key === "ssCutStartYear" && noCut) ? [] : [[key, o[key]]],
   );
@@ -91,6 +91,43 @@ export function pruneOverrides(input: SimInput, o: ScenarioOverrides): ScenarioO
     ...(Object.keys(people).length > 0 && { people }),
     ...(Object.keys(items).length > 0 && { items }),
     ...Object.fromEntries(rest),
+  };
+}
+
+type PlanValues = Pick<SimInput, "annualSpending" | "expectedReturn" | "ssCutPercent" | "ssCutStartYear"> & {
+  people: Pick<SimPerson, "id" | "name" | (typeof PERSON_FIELDS)[number]["key"]>[];
+  items: SimItem[];
+};
+
+/** What the plan said when someone was asked to confirm changes to it. */
+export interface PlanBasis {
+  people: Record<string, { name: string } & PersonOverride>;
+  /** Items the changes would remove, in full. */
+  items: Record<string, SimItem>;
+  settings: Partial<Pick<SimInput, "annualSpending" | "expectedReturn" | "ssCutPercent" | "ssCutStartYear">>;
+}
+
+/**
+ * The plan's side of everything applying `o` would write. The page sends it and the
+ * server works it out again, so a change made in between is noticed.
+ */
+export function planBasis(plan: PlanValues, o: ScenarioOverrides): PlanBasis {
+  const people = plan.people.flatMap((person) => {
+    const own = o.people?.[person.id];
+    if (!own) return [];
+    const touched = PERSON_FIELDS.flatMap(({ key }) => (own[key] === undefined ? [] : [[key, person[key]]]));
+    return [[person.id, { name: person.name, ...Object.fromEntries(touched) }] as const];
+  });
+  const { annualSpending, expectedReturn, ssCutPercent, ssCutStartYear } = plan;
+  return {
+    people: Object.fromEntries(people),
+    items: Object.fromEntries(plan.items.flatMap((item) => (o.items?.[item.id] === false ? [[item.id, item]] : []))),
+    settings: {
+      ...(o.annualSpending !== undefined && { annualSpending }),
+      ...(o.expectedReturn !== undefined && { expectedReturn }),
+      // Neither means much alone: a new percentage starts from whichever year is saved.
+      ...((o.ssCutPercent !== undefined || o.ssCutStartYear !== undefined) && { ssCutPercent, ssCutStartYear }),
+    },
   };
 }
 
@@ -106,19 +143,22 @@ export function describeChanges(
   const changes = pruneOverrides(input, o);
   const after = applyOverrides(input, changes);
   const rows: { label: string; from: string; to: string }[] = [];
-  const add = (label: string, format: (i: SimInput) => string) => {
-    const from = format(input);
-    const to = format(after);
+  /** `exact` is for amounts that differ but read the same in whole dollars. */
+  const add = (label: string, format: (i: SimInput) => string, exact = format) => {
+    const shown = format(input) === format(after) ? exact : format;
+    const from = shown(input);
+    const to = shown(after);
     if (from !== to) rows.push({ label, from, to });
   };
 
   input.people.forEach((person, index) => {
-    for (const { key, label, format } of PERSON_FIELDS) {
-      add(`${person.name} ${label}`, (i) => format(i.people[index][key]));
+    for (const { key, label, format, exact } of PERSON_FIELDS) {
+      const value = (i: SimInput) => i.people[index][key];
+      add(`${person.name} ${label}`, (i) => format(value(i)), (i) => exact(value(i)));
     }
   });
-  add("Yearly spending", (i) => formatUSDWhole(i.annualSpending));
-  add("Extra saved per month", (i) => formatUSDWhole(i.extraMonthlySavings));
+  add("Yearly spending", (i) => formatUSDWhole(i.annualSpending), (i) => formatUSD(i.annualSpending));
+  add("Extra saved per month", (i) => formatUSDWhole(i.extraMonthlySavings), (i) => formatUSD(i.extraMonthlySavings));
   add("Stop contributing today", (i) => (i.stopContributing ? "Yes" : "No"));
   add("Expected return", (i) => percent(i.expectedReturn));
   add("Social Security cut", socialSecurityCut);

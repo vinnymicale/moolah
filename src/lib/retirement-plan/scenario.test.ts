@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { answerPlan } from "./answer";
 import { input, item, person } from "./fixtures";
-import { applyOverrides, describeChanges, overridesSchema, pruneOverrides } from "./scenario";
+import { applyOverrides, describeChanges, overridesSchema, planBasis, pruneOverrides } from "./scenario";
 
 const base = () => input({ people: [person()], items: [item({ id: "car", name: "Car loan" })] });
 
@@ -95,7 +95,9 @@ describe("pruneOverrides, for values that can't apply", () => {
     expect(pruneOverrides(plan, { ssCutStartYear: 2040 })).toEqual({});
     expect(pruneOverrides(plan, { ssCutPercent: 0, ssCutStartYear: 2040 })).toEqual({});
     expect(pruneOverrides(plan, { ssCutPercent: 10, ssCutStartYear: 2040 })).toEqual({ ssCutPercent: 10, ssCutStartYear: 2040 });
-    expect(pruneOverrides(input({ ssCutPercent: 22 }), { ssCutStartYear: 2040 })).toEqual({ ssCutStartYear: 2040 });
+    const cut = input({ ssCutPercent: 22 });
+    expect(pruneOverrides(cut, { ssCutStartYear: 2040 })).toEqual({ ssCutStartYear: 2040 });
+    expect(pruneOverrides(cut, { ssCutPercent: 0, ssCutStartYear: 2040 })).toEqual({ ssCutPercent: 0 });
   });
 
   it("drops a claiming age that has passed since the scenario was saved", () => {
@@ -131,7 +133,45 @@ describe("describeChanges", () => {
     ]);
   });
 
+  it("shows cents only when whole dollars would look the same", () => {
+    const plan = input({ annualSpending: 40_000.25, people: [person({ healthcarePre65: 1_000 })] });
+    expect(describeChanges(plan, { annualSpending: 40_000, people: { a: { healthcarePre65: 1_000.4 } } })).toEqual([
+      { label: "Alex healthcare before 65", from: "$1,000.00", to: "$1,000.40" },
+      { label: "Yearly spending", from: "$40,000.25", to: "$40,000.00" },
+    ]);
+    expect(describeChanges(plan, { annualSpending: 45_000 })).toEqual([
+      { label: "Yearly spending", from: "$40,000", to: "$45,000" },
+    ]);
+  });
+
   it("lists nothing for values equal to the plan", () => {
     expect(describeChanges(base(), { annualSpending: 30_000 })).toEqual([]);
+  });
+});
+
+describe("planBasis", () => {
+  const boat = item({ id: "boat", name: "Boat" });
+  const plan = input({ people: [person(), person({ id: "b", name: "Sam" })], items: [boat, item({ id: "rent" })] });
+
+  it("holds the plan's side of each change, and the whole of a removed item", () => {
+    expect(planBasis(plan, { annualSpending: 1, people: { a: { retireAge: 60 } }, items: { boat: false } })).toEqual({
+      people: { a: { name: "Alex", retireAge: 62 } },
+      items: { boat },
+      settings: { annualSpending: 30_000 },
+    });
+  });
+
+  it("takes both cut fields when either one changes", () => {
+    const both = { people: {}, items: {}, settings: { ssCutPercent: 0, ssCutStartYear: 2033 } };
+    expect(planBasis(plan, { ssCutPercent: 22 })).toEqual(both);
+    expect(planBasis(plan, { ssCutStartYear: 2040 })).toEqual(both);
+  });
+
+  it("leaves out what applying ignores", () => {
+    expect(planBasis(plan, { extraMonthlySavings: 500, stopContributing: true, items: { rent: true } })).toEqual({
+      people: {},
+      items: {},
+      settings: {},
+    });
   });
 });

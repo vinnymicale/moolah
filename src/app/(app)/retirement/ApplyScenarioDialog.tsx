@@ -1,11 +1,12 @@
 "use client";
 
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { applyScenarioAction } from "@/actions/retirement-scenarios";
 import { Modal } from "@/components/Modal";
 import { formatUSDWhole } from "@/lib/money";
-import { describeChanges, pruneOverrides, type ScenarioOverrides } from "@/lib/retirement-plan/scenario";
+import { describeChanges, planBasis, pruneOverrides, type ScenarioOverrides } from "@/lib/retirement-plan/scenario";
 import type { SimInput } from "@/lib/retirement-plan/types";
 import { useRequest } from "./card-forms";
 
@@ -15,18 +16,40 @@ import { useRequest } from "./card-forms";
  * to its first button whenever that changes.
  */
 export function ApplyScenarioDialog({
-  plan,
-  overrides,
+  plan: currentPlan,
+  overrides: currentOverrides,
+  unsaved,
   onClose,
   onApplied,
 }: {
   plan: SimInput;
   overrides: ScenarioOverrides;
+  /** Whether leaving the page would lose changes. */
+  unsaved: boolean;
   onClose: () => void;
+  /** Called once the page has the new plan. */
   onApplied: () => void;
 }) {
   const router = useRouter();
-  const { busy, error, send } = useRequest();
+  const { error, send } = useRequest();
+  const [refreshing, startRefresh] = useTransition();
+  /**
+   * What was confirmed, from the press until it's refused or the new plan arrives.
+   * The page can change underneath first, and would then list nothing.
+   */
+  const [confirmed, setConfirmed] = useState<{ plan: SimInput; overrides: ScenarioOverrides } | null>(null);
+  const [done, setDone] = useState(false);
+  const { plan, overrides } = confirmed ?? { plan: currentPlan, overrides: currentOverrides };
+
+  // Read through a ref because Modal's onClose has to stay the same function.
+  const working = useRef(false);
+  const close = useCallback(() => {
+    if (!working.current) onClose();
+  }, [onClose]);
+
+  useEffect(() => {
+    if (done && !refreshing) onApplied();
+  }, [done, refreshing, onApplied]);
 
   // The server refuses ids of people and items that have since been deleted.
   const applied = pruneOverrides(plan, overrides);
@@ -36,17 +59,25 @@ export function ApplyScenarioDialog({
   const removed = plan.items.filter((item) => items[item.id] === false);
   const changesPlan = changes.length > 0 || removed.length > 0;
 
-  const apply = () =>
-    send(
-      () => applyScenarioAction(applied),
+  function apply() {
+    working.current = true;
+    setConfirmed({ plan, overrides });
+    return send(
+      () => applyScenarioAction(applied, planBasis(plan, applied)),
       () => {
-        onApplied();
-        router.refresh();
+        setDone(true);
+        startRefresh(() => router.refresh());
+      },
+      () => {
+        working.current = false;
+        setConfirmed(null);
+        startRefresh(() => router.refresh());
       },
     );
+  }
 
   return (
-    <Modal open onClose={onClose} title="Make this the plan" widthClass="max-w-md">
+    <Modal open onClose={close} title="Make this the plan" widthClass="max-w-md">
       <div className="space-y-4 text-sm">
         {changesPlan ? (
           <>
@@ -79,7 +110,7 @@ export function ApplyScenarioDialog({
               <Link href="/retirement?tab=details#contributions" className="underline underline-offset-4">
                 change your contributions
               </Link>
-              .
+              .{unsaved && " Save this scenario first if you want to keep it."}
             </p>
           )
         )}
@@ -91,12 +122,12 @@ export function ApplyScenarioDialog({
         )}
 
         <div className="flex justify-end gap-2">
-          <button type="button" className="btn-ghost" onClick={onClose}>
+          <button type="button" className="btn-ghost" disabled={confirmed !== null} onClick={close}>
             {changesPlan ? "Cancel" : "Close"}
           </button>
           {changesPlan && (
-            <button type="button" className="btn-primary" disabled={busy} onClick={apply}>
-              {busy ? "Saving..." : "Make this the plan"}
+            <button type="button" className="btn-primary" disabled={confirmed !== null || refreshing} onClick={apply}>
+              {confirmed ? "Saving..." : "Make this the plan"}
             </button>
           )}
         </div>

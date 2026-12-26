@@ -177,12 +177,45 @@ test("a scenario that removes an item can be saved and applied again", async ({ 
     await expect(dialog).toHaveCount(0);
     await expect(panel).toHaveCount(0);
   };
-  await apply(first);
 
-  // The saved scenario still names the item that is now gone.
+  // Someone else renames the item while the changes are waiting to be confirmed.
+  const renamed = `E2E Renamed ${stamp}`;
+  await panel.getByRole("button", { name: "Make this the plan" }).click();
+  await expect(dialog.getByRole("listitem")).toHaveText(`${first} will be removed`);
+  const elsewhere = await page.context().newPage();
+  await elsewhere.goto("/retirement?tab=details");
+  const theirItems = elsewhere.getByRole("main").locator("#dated-items");
+  await theirItems.getByRole("button", { name: `Edit ${first}` }).click();
+  await theirItems.getByLabel("Name", { exact: true }).fill(renamed);
+  await theirItems.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(theirItems.getByRole("heading", { name: renamed })).toBeVisible();
+
+  await dialog.getByRole("button", { name: "Make this the plan" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("The plan has changed. Check the changes again.");
+  await expect(dialog.getByRole("listitem")).toHaveText(`${renamed} will be removed`);
+  await theirItems.page().reload();
+  await expect(theirItems.getByRole("heading", { name: renamed })).toBeVisible();
+  await dialog.getByRole("button", { name: "Make this the plan" }).click();
+  await expect(panel).toHaveCount(0);
+  await expect(main.getByRole("button", { name: "Try a scenario" })).toBeFocused();
+
+  // They also save over the scenario, after it has been opened here.
+  await main.getByRole("button", { name: scenario, exact: true }).click();
+  await elsewhere.goto("/retirement");
+  const theirMain = elsewhere.getByRole("main");
+  await theirMain.getByRole("button", { name: scenario, exact: true }).click();
+  await theirMain.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(theirMain.getByText("Saved.")).toBeVisible();
+  await panel.getByRole("checkbox", { name: second }).uncheck();
+  await panel.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(panel.getByRole("alert")).toContainText("Someone else changed this scenario.");
+  await expect(panel.getByRole("checkbox", { name: second })).not.toBeChecked();
+  await elsewhere.close();
+
+  // Opened afresh, it can be saved and applied again.
   await page.reload();
   await main.getByRole("button", { name: scenario, exact: true }).click();
-  await expect(panel.getByRole("checkbox", { name: first })).toHaveCount(0);
+  await expect(panel.getByRole("checkbox", { name: renamed })).toHaveCount(0);
   await panel.getByRole("checkbox", { name: second }).uncheck();
   await panel.getByRole("button", { name: "Save", exact: true }).click();
   await expect(panel.getByText("Saved.")).toBeVisible();

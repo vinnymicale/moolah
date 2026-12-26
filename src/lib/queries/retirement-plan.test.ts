@@ -402,7 +402,7 @@ it("skips and logs unreadable items and scenarios, and keeps the rest", async ()
     itemRow({ id: "nobody's-retirement", personId: null, start: { type: "retirement" } }),
   ]);
   rows(prisma.retirementScenario.findMany, [
-    { id: "good", name: "Spend less", overrides: { annualSpending: 35000 }, createdBy: { name: "Sam" } },
+    { id: "good", name: "Spend less", overrides: { annualSpending: 35000 }, createdBy: { name: "Sam" }, updatedAt: new Date("2026-12-20T10:00:00Z") },
     { id: "bad", name: "Old", overrides: { annualSpending: "lots" }, createdBy: null },
   ]);
   rows(prisma.employerMatch.findMany, [{ id: "bad-match", financialAccountId: "401k", tiers: null, annualCap: null }]);
@@ -410,7 +410,7 @@ it("skips and logs unreadable items and scenarios, and keeps the rest", async ()
   expect(view.items).toMatchObject([{ id: "i1", annualAmount: 6_000, enabled: true }]);
   expect(view.input!.items).toEqual(view.items);
   expect(view.scenarios).toEqual([
-    { id: "good", name: "Spend less", overrides: { annualSpending: 35_000 }, createdByName: "Sam" },
+    { id: "good", name: "Spend less", overrides: { annualSpending: 35_000 }, createdByName: "Sam", updatedAt: "2026-12-20T10:00:00.000Z" },
   ]);
   const logged = warn.mock.calls.flat().join("\n");
   const skipped = ["bad-start", "bad-end", "nobody's-age", "nobody's-retirement", "scenario bad", "bad-match"];

@@ -36,6 +36,7 @@ const scenario = (name: string, overrides: ScenarioOverrides): ScenarioDTO => ({
   name,
   overrides,
   createdByName: null,
+  updatedAt: "",
 });
 /** Spending picks the answer, so each scenario's result is known in advance. */
 const spend = (annualSpending: number) => scenario(`Spend ${annualSpending}`, { annualSpending });
@@ -216,13 +217,14 @@ describe("ScenarioList", () => {
 
   it("says why a delete failed and keeps the scenario open", async () => {
     vi.useRealTimers();
-    actions.deleteScenarioAction.mockResolvedValue({ ok: false, error: "Scenario not found" });
+    actions.deleteScenarioAction.mockResolvedValue({ ok: false, error: "Someone already deleted this scenario." });
     const { onDeleted } = show([spend(2033)]);
     const button = screen.getByRole("button", { name: "Delete Spend 2033" });
     fireEvent.click(button);
     fireEvent.click(button);
-    expect((await screen.findByRole("alert")).textContent).toBe("Scenario not found");
+    expect((await screen.findByRole("alert")).textContent).toBe("Someone already deleted this scenario.");
     expect(onDeleted).not.toHaveBeenCalled();
-    expect(refresh).not.toHaveBeenCalled();
+    // Someone else may have deleted it, so the list has to catch up.
+    expect(refresh).toHaveBeenCalledTimes(1);
   });
 });

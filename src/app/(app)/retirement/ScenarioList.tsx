@@ -124,6 +124,7 @@ export function ScenarioList({
         onDeleted(id);
         router.refresh();
       },
+      () => router.refresh(),
     );
   };
 

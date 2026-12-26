@@ -36,7 +36,9 @@ function Page({ overlay, first }: { overlay: "chat" | "palette"; first: "panel" 
           onClose={() => setPanelOpen(false)}
           saved={[]}
           open={null}
+          start={0}
           onOpen={() => {}}
+          onReset={() => {}}
           canManage={false}
           onSaved={() => {}}
           onApply={() => {}}

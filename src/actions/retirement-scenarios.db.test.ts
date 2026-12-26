@@ -8,6 +8,8 @@ import {
 } from "@/actions/retirement-scenarios";
 import type { HouseholdRole } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import { getRetirementPlanView } from "@/lib/queries/retirement-plan";
+import { planBasis, type ScenarioOverrides } from "@/lib/retirement-plan/scenario";
 import { makeHousehold, resetDb } from "@/test/db";
 
 const session = { userId: "" };
@@ -48,7 +50,10 @@ beforeEach(async () => {
   ({ householdId, userId: ownerId } = await makeHousehold());
   session.userId = ownerId;
 
-  await prisma.retirementPlan.create({ data: { householdId, annualSpending: 60_000 } });
+  await prisma.retirementPlan.create({
+    data: { householdId, birthYear: 1990, annualSpending: 60_000, completedAt: new Date(), convertedAt: new Date() },
+  });
+  await prisma.financialAccount.create({ data: { householdId, name: "IRA", type: "RETIREMENT", currentBalance: 1000 } });
   const person = await prisma.retirementPerson.create({
     data: { householdId, name: "Sam", birthYear: 1990 },
   });
@@ -82,6 +87,16 @@ const overrides = () => ({
   annualSpending: 45_000,
 });
 
+/** What the page would send, from the plan as it is now. */
+async function shownBasis(changes: ScenarioOverrides) {
+  const access = { canManage: true, canViewAccounts: true, canViewTransactions: true };
+  const { input } = await getRetirementPlanView({ householdId, todayISO: "2026-12-21", viewerId: ownerId, ...access });
+  if (!input) throw new Error("the plan isn't ready");
+  return planBasis(input, changes);
+}
+const apply = async (changes: ScenarioOverrides) => applyScenarioAction(changes, await shownBasis(changes));
+const planChanged = { ok: false, error: "The plan has changed. Check the changes again." };
+
 describe("retirement scenarios", () => {
   it("can't be saved, deleted or applied by a view-only member", async () => {
     const saved = await saveScenarioAction(null, { name: "Owner's", overrides: {} });
@@ -89,11 +104,11 @@ describe("retirement scenarios", () => {
     await join("VIEWER");
 
     expect((await saveScenarioAction(null, { name: "Theirs", overrides: {} })).ok).toBe(false);
-    expect((await saveScenarioAction(saved.data!.id, { name: "Renamed", overrides: {} })).ok).toBe(
+    expect((await saveScenarioAction(saved.data, { name: "Renamed", overrides: {} })).ok).toBe(
       false,
     );
     expect((await deleteScenarioAction(saved.data!.id)).ok).toBe(false);
-    expect((await applyScenarioAction(overrides())).ok).toBe(false);
+    expect((await apply(overrides())).ok).toBe(false);
 
     const rows = await prisma.retirementScenario.findMany();
     expect(rows.map((r) => r.name)).toEqual(["Owner's"]);
@@ -106,11 +121,11 @@ describe("retirement scenarios", () => {
     if (!saved.ok) throw new Error(saved.error);
     await join("MEMBER");
 
-    const edited = await saveScenarioAction(saved.data!.id, {
+    const edited = await saveScenarioAction(saved.data, {
       name: "Ours",
       overrides: overrides(),
     });
-    expect(edited).toEqual({ ok: true, data: { id: saved.data!.id } });
+    expect(edited).toMatchObject({ ok: true, data: { id: saved.data!.id } });
     const row = await prisma.retirementScenario.findUniqueOrThrow({
       where: { id: saved.data!.id },
     });
@@ -118,6 +133,26 @@ describe("retirement scenarios", () => {
 
     expect((await deleteScenarioAction(row.id)).ok).toBe(true);
     expect(await prisma.retirementScenario.count()).toBe(0);
+  });
+
+  it("lets only the first of two people save over the same version", async () => {
+    const saved = await saveScenarioAction(null, { name: "Plan B", overrides: {} });
+    if (!saved.ok) throw new Error(saved.error);
+    const save = (annualSpending: number) =>
+      saveScenarioAction(saved.data, { name: "Plan B", overrides: { annualSpending } });
+    const first = await save(50_000);
+    if (!first.ok) throw new Error(first.error);
+    const second = await save(40_000);
+    expect(second.ok ? "" : second.error).toMatch(/^Someone else changed this scenario\./);
+    expect((await prisma.retirementScenario.findFirstOrThrow()).overrides).toEqual({ annualSpending: 50_000 });
+
+    // The version handed back is good for the next save.
+    expect((await saveScenarioAction(first.data, { name: "Plan B", overrides: {} })).ok).toBe(true);
+    await prisma.retirementScenario.deleteMany();
+    expect(await saveScenarioAction(first.data, { name: "Plan B", overrides: {} })).toEqual({
+      ok: false,
+      error: "Someone deleted this scenario. Use Save as new to keep your changes.",
+    });
   });
 
   it("rejects a second scenario with the same name", async () => {
@@ -139,10 +174,43 @@ describe("retirement scenarios", () => {
   });
 
   it("applies to the plan", async () => {
-    expect(await applyScenarioAction(overrides())).toEqual({ ok: true });
+    expect(await apply(overrides())).toEqual({ ok: true });
     expect((await savedPerson()).retireAge).toBe(60);
     expect(Number((await savedPlan()).annualSpending)).toBe(45_000);
     expect(await itemIds()).toEqual([keptItemId]);
+  });
+
+  it.each<[string, () => Promise<unknown>, () => ScenarioOverrides]>([
+    [
+      "spending",
+      () => prisma.retirementPlan.update({ where: { householdId }, data: { annualSpending: 61_000 } }),
+      overrides,
+    ],
+    [
+      "the item's name",
+      () => prisma.retirementItem.update({ where: { id: itemId }, data: { name: "Pension" } }),
+      overrides,
+    ],
+    [
+      "the year of a cut that is off",
+      () => prisma.retirementPlan.update({ where: { householdId }, data: { ssCutStartYear: 2040 } }),
+      () => ({ ssCutPercent: 22 }),
+    ],
+  ])("writes nothing once someone has changed %s", async (_, change, changes) => {
+    const basis = await shownBasis(changes());
+    await change();
+    expect(await applyScenarioAction(changes(), basis)).toEqual(planChanged);
+    expect((await savedPerson()).retireAge).toBe(65);
+    expect(Number((await savedPlan()).ssCutPercent)).toBe(0);
+    expect(await itemIds()).toHaveLength(2);
+  });
+
+  it("applies only one of two scenarios sent at once", async () => {
+    const [a, b] = [{ annualSpending: 45_000 }, { annualSpending: 50_000 }];
+    const bases = [await shownBasis(a), await shownBasis(b)];
+    const results = await Promise.all([applyScenarioAction(a, bases[0]), applyScenarioAction(b, bases[1])]);
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.find((r) => !r.ok)).toEqual(planChanged);
   });
 
   it("can't reach another household's person or item", async () => {
@@ -167,7 +235,7 @@ describe("retirement scenarios", () => {
       { items: { [theirItem.id]: false } },
     ]) {
       expect((await saveScenarioAction(null, { name: "Sneaky", overrides: sneaky })).ok).toBe(false);
-      expect((await applyScenarioAction(sneaky)).ok).toBe(false);
+      expect((await apply(sneaky)).ok).toBe(false);
     }
 
     expect(await prisma.retirementScenario.count()).toBe(0);
@@ -192,7 +260,7 @@ describe("retirement scenarios", () => {
       },
     });
 
-    const result = await applyScenarioAction({
+    const result = await apply({
       ...overrides(),
       stopContributing: true,
       extraMonthlySavings: 200,
@@ -208,7 +276,7 @@ describe("retirement scenarios", () => {
       `ALTER TABLE "RetirementPlan" ADD CONSTRAINT "test_fail" CHECK ("annualSpending" <> 45000)`,
     );
     try {
-      expect((await applyScenarioAction(overrides())).ok).toBe(false);
+      expect((await apply(overrides())).ok).toBe(false);
     } finally {
       await prisma.$executeRawUnsafe(`ALTER TABLE "RetirementPlan" DROP CONSTRAINT "test_fail"`);
     }

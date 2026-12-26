@@ -90,19 +90,27 @@ export function useRequest() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function send<T>(request: () => Promise<ActionResult<T>>, onSuccess: () => void) {
+  /** `onFailure` is for fetching what someone else may have changed. The message shows either way. */
+  async function send<T>(
+    request: () => Promise<ActionResult<T>>,
+    onSuccess: (data: T) => void,
+    onFailure?: () => void,
+  ) {
     setBusy(true);
     setError(null);
-    let failure: string | null;
+    let result: ActionResult<T>;
     try {
-      const r = await request();
-      failure = r.ok ? null : r.error;
+      result = await request();
     } catch {
-      failure = "That didn't go through. Check your connection and try again.";
+      result = { ok: false, error: "That didn't go through. Check your connection and try again." };
     }
     setBusy(false);
-    if (failure === null) onSuccess();
-    else setError(failure);
+    if (result.ok) {
+      onSuccess(result.data as T);
+    } else {
+      setError(result.error);
+      onFailure?.();
+    }
   }
 
   return { busy, error, send };

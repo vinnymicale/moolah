@@ -12,6 +12,7 @@ import { AnswerHeader, ScenarioLabel } from "./AnswerHeader";
 import { planLine, shownRetirement } from "./answer-copy";
 import { ApplyScenarioDialog } from "./ApplyScenarioDialog";
 import { BalanceChart } from "./BalanceChart";
+import { DiscardChangesDialog } from "./DiscardChangesDialog";
 import { ScenarioList } from "./ScenarioList";
 import { ScenarioPanel, type OpenScenario } from "./ScenarioPanel";
 import { Timeline } from "./Timeline";
@@ -37,6 +38,9 @@ function useShownPlan(plan: SimInput, planAnswer: PlanAnswer, overrides: Scenari
   }, [plan, planAnswer, overrides]);
 }
 
+/** Someone's changes measured against the plan as it is now, so equal ones compare equal. */
+const changesFrom = (plan: SimInput, overrides: ScenarioOverrides) => JSON.stringify(pruneOverrides(plan, overrides));
+
 function Plan({
   view,
   input: plan,
@@ -49,11 +53,22 @@ function Plan({
   canManage: boolean;
 }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const applyRef = useRef<HTMLButtonElement>(null);
   const [panelOpen, setPanelOpen] = useState(false);
   /** Kept while the panel is closed, so a stray Escape loses nothing. */
   const [overrides, setOverrides] = useState<ScenarioOverrides>({});
-  /** `start` counts each new starting point, so a slow save can tell the panel has moved on. */
-  const [origin, setOrigin] = useState<{ start: number; scenario: OpenScenario | null }>({ start: 0, scenario: null });
+  /**
+   * What the changes started from. `start` counts each new starting point, so a slow save
+   * can tell the panel has moved on, and `saved` is what's safe to throw away.
+   */
+  const [origin, setOrigin] = useState<{ start: number; scenario: OpenScenario | null; saved: ScenarioOverrides }>({
+    start: 0,
+    scenario: null,
+    saved: {},
+  });
+  const isUnsaved = changesFrom(plan, overrides) !== changesFrom(plan, origin.saved);
+  /** The scenario waiting on "Discard unsaved changes?". */
+  const [asking, setAsking] = useState<{ scenario: ScenarioDTO | null; fromList: boolean } | null>(null);
   /** Counts scenarios opened from the list, each of which gets a fresh panel. */
   const [listOpens, setListOpens] = useState(0);
   const [applying, setApplying] = useState(false);
@@ -96,16 +111,28 @@ function Plan({
     setSelectedShift(null);
     setOverrides(next);
   };
-  const startFrom = (scenario: ScenarioDTO | null) => {
-    changeScenario(scenario ? pruneOverrides(plan, scenario.overrides) : {});
-    setOrigin(({ start }) => ({ start: start + 1, scenario }));
-  };
-  const openFromList = (scenario: ScenarioDTO) => {
-    startFrom(scenario);
+  const startFrom = (scenario: ScenarioDTO | null, fromList = false) => {
+    const saved = scenario ? pruneOverrides(plan, scenario.overrides) : {};
+    changeScenario(saved);
+    setOrigin(({ start }) => ({ start: start + 1, scenario, saved }));
+    if (!fromList) return;
     setListOpens((count) => count + 1);
     setPanelOpen(true);
   };
+  const askToStartFrom = (scenario: ScenarioDTO | null, fromList = false) => {
+    if (isUnsaved) setAsking({ scenario, fromList });
+    else startFrom(scenario, fromList);
+  };
+  const stopAsking = useCallback(() => setAsking(null), []);
   const closeDialog = useCallback(() => setApplying(false), []);
+
+  // Safari doesn't focus a clicked button, so Modal has nothing to go back to there. Applying
+  // closes the panel as well, which leaves the button that opened it.
+  const wasApplying = useRef(false);
+  useEffect(() => {
+    if (wasApplying.current && !applying) (applyRef.current ?? triggerRef.current)?.focus({ preventScroll: true });
+    wasApplying.current = applying;
+  }, [applying]);
   const closePanel = useCallback(() => {
     setSelectedShift(null);
     setPanelOpen(false);
@@ -158,10 +185,15 @@ function Plan({
           onClose={closePanel}
           saved={view.scenarios}
           open={origin.scenario}
-          onOpen={startFrom}
+          start={origin.start}
+          onOpen={askToStartFrom}
+          onReset={() => startFrom(null)}
           canManage={canManage}
-          onSaved={(scenario) => setOrigin((now) => (now.start === origin.start ? { ...now, scenario } : now))}
+          onSaved={(scenario, saved) =>
+            setOrigin((now) => (now.start === origin.start ? { ...now, scenario, saved } : now))
+          }
           onApply={() => setApplying(true)}
+          applyRef={applyRef}
         />
       )}
       {shown && bands.length > 0 && (
@@ -187,14 +219,28 @@ function Plan({
           scenarios={view.scenarios}
           openId={panelOpen ? (origin.scenario?.id ?? null) : null}
           canManage={canManage}
-          onOpen={openFromList}
-          onDeleted={(id) => setOrigin((now) => (now.scenario?.id === id ? { ...now, scenario: null } : now))}
+          onOpen={(scenario) => askToStartFrom(scenario, true)}
+          onDeleted={(id) => setOrigin((now) => (now.scenario?.id === id ? { ...now, scenario: null, saved: {} } : now))}
+        />
+      )}
+      {asking && (
+        <DiscardChangesDialog
+          onDiscard={() => {
+            stopAsking();
+            startFrom(asking.scenario, asking.fromList);
+          }}
+          onKeep={() => {
+            stopAsking();
+            setPanelOpen(true);
+          }}
+          onClose={stopAsking}
         />
       )}
       {applying && (
         <ApplyScenarioDialog
           plan={plan}
           overrides={overrides}
+          unsaved={isUnsaved}
           onClose={closeDialog}
           onApplied={() => {
             closeDialog();

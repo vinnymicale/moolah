@@ -1,7 +1,6 @@
 // Everything the Plan tab and the plan's settings need: the saved tables turned
 // into the simulation's input, plus the first answer worked out from it.
 
-import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { addUTCMonths, parseISODay } from "@/lib/dates";
 import { isDemoMode } from "@/lib/demo-guard";
@@ -20,10 +19,11 @@ import {
 } from "@/lib/retirement-plan/contributions";
 import { ensurePeople } from "@/lib/retirement-plan/convert";
 import { earlyAccessGap, type AccessAccount, type EarlyAccess } from "@/lib/retirement-plan/early-access";
+import { readItem } from "@/lib/retirement-plan/item-row";
 import { overridesSchema, type ScenarioOverrides } from "@/lib/retirement-plan/scenario";
 import { lastYear, simulateBands, type BandPoint } from "@/lib/retirement-plan/simulate";
 import { suggestSpending, type SpendingSuggestion } from "@/lib/retirement-plan/spending";
-import type { ItemEnd, ItemStart, SimInput, SimItem } from "@/lib/retirement-plan/types";
+import type { SimInput, SimItem } from "@/lib/retirement-plan/types";
 import type { RetirementPlan } from "@/generated/prisma/client";
 import type { FilingStatus } from "@/generated/prisma/enums";
 import { accountSettings, isActiveOn, parseMatchTiers, seesLeftOutAccounts } from "./retirement";
@@ -69,6 +69,8 @@ export interface ScenarioDTO {
   name: string;
   overrides: ScenarioOverrides;
   createdByName: string | null;
+  /** ISO time of the last save. Sent back with a change, so nobody writes over someone else's. */
+  updatedAt: string;
 }
 
 export interface LoanSuggestion {
@@ -118,18 +120,6 @@ export interface RetirementPlanView {
   /** Where converted spending came from. Null once it has been set by hand, or when there is none. */
   spendingSource: "transactions" | "salary" | null;
 }
-
-const itemKindSchema = z.enum(["income", "cost"]);
-const itemStartSchema: z.ZodType<ItemStart> = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("year"), year: z.number().int() }),
-  z.object({ type: z.literal("age"), age: z.number().int() }),
-  z.object({ type: z.literal("retirement") }),
-]);
-const itemEndSchema: z.ZodType<ItemEnd> = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("year"), year: z.number().int() }),
-  z.object({ type: z.literal("years"), count: z.number().int().min(1) }),
-  z.object({ type: z.literal("never") }),
-]);
 
 const normalizedName = (name: string) => name.trim().toLowerCase();
 
@@ -250,27 +240,9 @@ export async function getRetirementPlanView({
   const included = accounts.filter((a) => a.included);
 
   const items: SimItem[] = itemRows.flatMap((row) => {
-    const kind = itemKindSchema.safeParse(row.kind);
-    const start = itemStartSchema.safeParse(row.start);
-    const end = itemEndSchema.safeParse(row.end);
-    // An age or a retirement date means nothing without someone to take it from.
-    const placed = start.success && (start.data.type === "year" || row.personId !== null);
-    if (!kind.success || !placed || !end.success) {
-      console.warn(`[retirement] skipped unusable dated item ${row.id}`);
-      return [];
-    }
-    return [{
-      id: row.id,
-      name: row.name,
-      kind: kind.data,
-      annualAmount: toNumber(row.annualAmount),
-      personId: row.personId,
-      start: start.data,
-      end: end.data,
-      inflationLinked: row.inflationLinked,
-      affectsSavings: row.affectsSavings,
-      enabled: true,
-    }];
+    const item = readItem(row);
+    if (!item) console.warn(`[retirement] skipped unusable dated item ${row.id}`);
+    return item ?? [];
   });
 
   const scenarios: ScenarioDTO[] = scenarioRows.flatMap((row) => {
@@ -284,6 +256,7 @@ export async function getRetirementPlanView({
       name: row.name,
       overrides: overrides.data,
       createdByName: row.createdBy?.name ?? null,
+      updatedAt: row.updatedAt.toISOString(),
     }];
   });
 
