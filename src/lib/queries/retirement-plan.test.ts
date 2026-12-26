@@ -17,6 +17,7 @@ vi.mock("@/lib/prisma", () => ({
 import { prisma } from "@/lib/prisma";
 import { earlyAccessGap } from "@/lib/retirement-plan/early-access";
 import { simulateBands } from "@/lib/retirement-plan/simulate";
+import { survivorCheck } from "@/lib/retirement-plan/survivor";
 import { getRetirementPlanView } from "./retirement-plan";
 
 const TODAY = "2026-10-15";
@@ -26,6 +27,7 @@ const planRow = {
   householdId: "h1",
   birthYear: 1980,
   annualSpending: "40000",
+  survivorSpendingPercent: "75",
   taxAllowancePercent: "10",
   healthcareGrowth: "1.5",
   ssCutPercent: "0",
@@ -359,6 +361,7 @@ describe("the simulation's input", () => {
       startYear: 2026,
       firstYearFraction: 0.25,
       annualSpending: 40_000,
+      survivorSpendingPercent: 75,
       taxAllowancePercent: 10,
       volatility: 12,
       extraMonthlySavings: 0,
@@ -381,6 +384,7 @@ describe("the simulation's input", () => {
     if (state.kind !== "safe") throw new Error(`expected a safe year, got ${state.kind}`);
     expect(state.shift).not.toBe(0);
     expect(safe.bands).toEqual(simulateBands(safe.input!, state.shift));
+    expect(safe.survivor).toEqual(survivorCheck(safe.input!, state.shift));
 
     only401k("1000");
     // Young enough that retiring as planned would lock the money away.

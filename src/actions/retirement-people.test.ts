@@ -85,6 +85,7 @@ const item = {
 };
 const planSettings = {
   annualSpending: 60_000,
+  survivorSpendingPercent: 75,
   taxAllowancePercent: 10,
   healthcareGrowth: 1.5,
   ssCutPercent: 22,
@@ -454,6 +455,7 @@ describe("plan settings", () => {
   it.each([
     ["no spending", { annualSpending: 0 }],
     ["a tax allowance over 50", { taxAllowancePercent: 51 }],
+    ["a survivor spending share over 100", { survivorSpendingPercent: 101 }],
     ["healthcare growth over 10", { healthcareGrowth: 11 }],
     ["a cut over 100", { ssCutPercent: 101 }],
     ["a cut before this year", { ssCutStartYear: 2000 }],

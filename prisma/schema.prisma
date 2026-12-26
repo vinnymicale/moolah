@@ -903,15 +903,17 @@ model RetirementPlan {
   filingStatus                  FilingStatus @default(SINGLE)
 
   // Today's dollars. Null until converted or set up.
-  annualSpending      Decimal? @db.Decimal(14, 2)
-  taxAllowancePercent Decimal  @default(10) @db.Decimal(6, 3)
+  annualSpending          Decimal? @db.Decimal(14, 2)
+  taxAllowancePercent     Decimal  @default(10) @db.Decimal(6, 3)
+  // Share of annualSpending one person still needs after the other dies.
+  survivorSpendingPercent Decimal  @default(75) @db.Decimal(6, 3)
   // Points a year above inflation.
-  healthcareGrowth    Decimal  @default(1.5) @db.Decimal(6, 3)
-  ssCutPercent        Decimal  @default(0) @db.Decimal(6, 3)
-  ssCutStartYear      Int      @default(2033)
-  volatility          Decimal  @default(12) @db.Decimal(6, 3)
-  planToAge           Int      @default(95)
-  partnerCoverage     Boolean  @default(true)
+  healthcareGrowth        Decimal  @default(1.5) @db.Decimal(6, 3)
+  ssCutPercent            Decimal  @default(0) @db.Decimal(6, 3)
+  ssCutStartYear          Int      @default(2033)
+  volatility              Decimal  @default(12) @db.Decimal(6, 3)
+  planToAge               Int      @default(95)
+  partnerCoverage         Boolean  @default(true)
 
   completedAt DateTime?
   // Set once people exist, so an old plan is converted only once.

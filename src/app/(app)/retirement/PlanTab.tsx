@@ -7,6 +7,7 @@ import { answerPlan, type PlanAnswer } from "@/lib/retirement-plan/answer";
 import { earlyAccessGap } from "@/lib/retirement-plan/early-access";
 import { applyOverrides, pruneOverrides, type ScenarioOverrides } from "@/lib/retirement-plan/scenario";
 import { simulateBands } from "@/lib/retirement-plan/simulate";
+import { survivorCheck } from "@/lib/retirement-plan/survivor";
 import type { SimInput } from "@/lib/retirement-plan/types";
 import { AnswerHeader, ScenarioLabel } from "./AnswerHeader";
 import { planLine, shownRetirement } from "./answer-copy";
@@ -15,6 +16,7 @@ import { BalanceChart } from "./BalanceChart";
 import { DiscardChangesDialog } from "./DiscardChangesDialog";
 import { ScenarioList } from "./ScenarioList";
 import { ScenarioPanel, type OpenScenario } from "./ScenarioPanel";
+import { SurvivorCard } from "./SurvivorCard";
 import { Timeline } from "./Timeline";
 import { YearStrip } from "./YearStrip";
 
@@ -88,15 +90,16 @@ function Plan({
   // The server's numbers stay until another year is picked, so loading never redraws them.
   const shownShift = shown?.shift ?? null;
   const usesServer = shownShift === null || (pickedShift === null && !changed);
-  const { bands, earlyAccess } = useMemo(
+  const { bands, earlyAccess, survivor } = useMemo(
     () =>
       usesServer
-        ? { bands: view.bands, earlyAccess: view.earlyAccess }
+        ? { bands: view.bands, earlyAccess: view.earlyAccess, survivor: view.survivor }
         : {
             bands: simulateBands(input, shownShift),
             earlyAccess: earlyAccessGap(input, view.accessAccounts, shownShift),
+            survivor: survivorCheck(input, shownShift),
           },
-    [input, usesServer, shownShift, view.accessAccounts, view.bands, view.earlyAccess],
+    [input, usesServer, shownShift, view.accessAccounts, view.bands, view.earlyAccess, view.survivor],
   );
 
   // On a phone the panel covers the bottom of the screen, so bring the answer above it.
@@ -214,6 +217,7 @@ function Plan({
           </p>
         </section>
       )}
+      {survivor && <SurvivorCard check={survivor} input={input} isScenario={isScenario} canManage={canManage} />}
       {planAnswer.state.kind !== "missing" && (
         <ScenarioList
           plan={plan}

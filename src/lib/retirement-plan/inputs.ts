@@ -164,6 +164,7 @@ export const itemSchema = z
 export const planSettingsSchema = z.object({
   annualSpending: moneyAboveZero("Yearly spending"),
   taxAllowancePercent: numberBetween("Tax allowance", 0, 50),
+  survivorSpendingPercent: numberBetween("Spending if one of you dies", 0, 100),
   healthcareGrowth: numberBetween("Healthcare growth", 0, 10),
   ssCutPercent: numberBetween("The Social Security cut", 0, 100),
   ssCutStartYear: wholeBetween("The cut's first year", 1900, 2100),

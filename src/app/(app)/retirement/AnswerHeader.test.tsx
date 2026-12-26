@@ -41,17 +41,22 @@ it("names the year the warnings describe when no year is safe", () => {
   ]);
 });
 
-it("speaks to one person, without the note about one of them dying", () => {
+it("speaks to one person, without the note about both living", () => {
   render(<AnswerHeader input={input({ people: [person()] })} answer={answer(safe)} earlyAccess={null} />);
   expect(screen.getByRole("heading").textContent).toBe("You can retire in 2029");
   expect(screen.getByText(/^Age 62\./)).toBeTruthy();
-  expect(screen.queryByText(/dies early/)).toBeNull();
+  expect(screen.queryByText(/if one of you dies early/i)).toBeNull();
   expect(warnings()).toEqual([]);
 });
 
-it("keeps that note for two people", () => {
+it("points two people to the survivor check, and tells three there isn't one", () => {
   const people = [person(), person({ id: "b", name: "Sam" })];
   render(<AnswerHeader input={input({ people })} answer={answer(safe)} earlyAccess={null} />);
+  expect(screen.getByRole("link", { name: "If one of you dies early" }).getAttribute("href")).toBe("#survivor");
+  cleanup();
+  people.push(person({ id: "c", name: "Kim" }));
+  render(<AnswerHeader input={input({ people })} answer={answer(safe)} earlyAccess={null} />);
+  expect(screen.queryByRole("link", { name: "If one of you dies early" })).toBeNull();
   expect(screen.getByText("This doesn't check what happens if one person dies early.")).toBeTruthy();
 });
 
@@ -102,7 +107,7 @@ describe("someone still earning who has reached their planned year", () => {
   it("has no link for someone who can't edit", () => {
     show([retired, later], { canManage: false });
     expect(warnings()).toEqual([notice]);
-    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.queryByRole("link", { name: "People" })).toBeNull();
   });
 
   it("names several people in one notice", () => {

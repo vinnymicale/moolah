@@ -248,6 +248,7 @@ describe("setting up the retirement plan", () => {
       matches: [{ financialAccountId: work, tiers: [{ matchPercent: 100, upToPercentOfSalary: 3 }], annualCap: null }],
       settings: {
         annualSpending: "60,000",
+        survivorSpendingPercent: 75,
         taxAllowancePercent: 10,
         healthcareGrowth: 1.5,
         ssCutPercent: 0,

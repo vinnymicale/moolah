@@ -47,6 +47,7 @@ function viewOf(basePlan: SimInput, scenarios: ScenarioDTO[]): RetirementPlanVie
     answer: answerPlan(basePlan),
     bands: [],
     earlyAccess: null,
+    survivor: null,
     accessAccounts: [],
     capped: [],
     people: [],

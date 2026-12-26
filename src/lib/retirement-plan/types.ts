@@ -50,6 +50,12 @@ export interface SimItem {
   enabled: boolean;
 }
 
+/** Someone who dies in January of this year. */
+export interface Death {
+  personId: string;
+  year: number;
+}
+
 export interface SimInput {
   startYear: number;
   /** Months left this year / 12, current month included. */
@@ -63,6 +69,8 @@ export interface SimInput {
   /** False in the real plan. */
   stopContributing: boolean;
   annualSpending: number;
+  /** Share of annualSpending one person still needs after the other dies. */
+  survivorSpendingPercent: number;
   taxAllowancePercent: number;
   /** Points a year above inflation. */
   healthcareGrowth: number;
@@ -74,9 +82,12 @@ export interface SimInput {
   planToAge: number;
   partnerCoverage: boolean;
   filingStatus: FilingStatus;
+  /** Set only while checking what an early death would do. */
+  death?: Death;
 }
 
 export const PLAN_DEFAULTS = {
+  survivorSpendingPercent: 75,
   taxAllowancePercent: 10,
   healthcarePre65: 18000,
   healthcareFrom65: 7500,

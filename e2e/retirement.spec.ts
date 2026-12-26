@@ -47,7 +47,8 @@ test.describe("retirement page", () => {
     await expect(main.getByText(/^Ages \d+ and \d+\. The money lasts to 95 in \d+% of simulated markets\.$/)).toBeVisible();
     await expect(main.getByText(/^Your plan is \d{4}: \d+%\.$/)).toBeVisible();
     await expect(main.getByText(/^Assumes 7% growth/)).toBeVisible();
-    await expect(main.getByText("This doesn't check what happens if one person dies early.")).toBeVisible();
+    const survivor = main.getByRole("region", { name: "If one of you dies early" });
+    await expect(survivor.getByRole("row", { name: /^Alex/ }).getByRole("cell")).toHaveText([/^\d+%/, /^\d+%/, /^\d+%/]);
 
     // The chart draws only after hydration, so by now a mismatch would have been logged.
     await expect(main.locator(".recharts-line")).toHaveCount(1);

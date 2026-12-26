@@ -5,6 +5,7 @@ import {
   claimingFactor,
   fullRetirementMonths,
   spousalFactor,
+  survivorFactor,
 } from "./social-security";
 import { PLAN_DEFAULTS, type SimInput, type SimPerson } from "./types";
 
@@ -40,6 +41,7 @@ function household(people: SimPerson[], overrides: Partial<SimInput> = {}): SimI
     extraMonthlySavings: 0,
     stopContributing: false,
     annualSpending: 60_000,
+    survivorSpendingPercent: PLAN_DEFAULTS.survivorSpendingPercent,
     taxAllowancePercent: PLAN_DEFAULTS.taxAllowancePercent,
     healthcareGrowth: PLAN_DEFAULTS.healthcareGrowth,
     ssCutPercent: PLAN_DEFAULTS.ssCutPercent,
@@ -152,5 +154,65 @@ describe("annualSocialSecurity", () => {
   it("gives no top-up to three people", () => {
     const third = person({ id: "c", name: "Casey", ssMonthlyAtFra: 0 });
     expect(total(household([higher, lower, third]), 2037)).toBeCloseTo(28_800, 6);
+  });
+});
+
+describe("survivorFactor", () => {
+  it.each([
+    [1970, 60, 0.715],
+    [1970, 67, 1],
+    [1970, 72, 1],
+    // Survivors born in 1960 reach full retirement age at 66 and 8 months, not 67.
+    [1960, 63.5, 1 - (0.285 * 38) / 80],
+  ])("born %i, starting at %d", (birthYear, age, expected) => {
+    expect(survivorFactor(birthYear, age)).toBeCloseTo(expected, 10);
+  });
+});
+
+describe("after a death", () => {
+  const lost = (over: Partial<SimPerson> = {}) => person({ id: "lost", ...over });
+  const left = (over: Partial<SimPerson> = {}) => person({ id: "left", ssMonthlyAtFra: 800, ...over });
+  const monthly = (
+    people: SimPerson[],
+    deathYear: number,
+    year: number,
+    { retires = 2030, ...over }: Partial<SimInput> & { retires?: number } = {},
+  ) =>
+    annualSocialSecurity(
+      household(people, { ...over, death: { personId: "lost", year: deathYear } }),
+      new Map([["left", retires]]),
+      year,
+    ) / 12;
+
+  it("leaves the larger of the two benefits, not both", () => {
+    expect(monthly([lost(), left()], 2045, 2044)).toBeCloseTo(2_800 + 200);
+    expect(monthly([lost(), left()], 2045, 2045)).toBeCloseTo(2_000);
+    expect(monthly([lost({ ssMonthlyAtFra: 500 }), left()], 2045, 2045)).toBeCloseTo(800);
+  });
+
+  it("keeps at least 82.5% when the person who died claimed early", () => {
+    expect(monthly([lost({ claimAge: 62 }), left()], 2045, 2045)).toBeCloseTo(1_650);
+  });
+
+  it("passes on what waiting past full retirement age earned, claimed or not", () => {
+    expect(monthly([lost({ claimAge: 70 }), left()], 2045, 2045)).toBeCloseTo(2_480);
+    expect(monthly([lost({ claimAge: 70 }), left()], 2039, 2039)).toBeCloseTo(2_320);
+  });
+
+  it("starts at 60 once work stops, reduced for good, or at full retirement age while still working", () => {
+    const people = [lost(), left({ ssMonthlyAtFra: 0 })];
+    expect(monthly(people, 2027, 2029, { retires: 2027 })).toBe(0);
+    expect(monthly(people, 2027, 2030, { retires: 2027 })).toBeCloseTo(1_430);
+    expect(monthly(people, 2027, 2050, { retires: 2027 })).toBeCloseTo(1_430);
+    expect(monthly(people, 2027, 2036, { retires: 2040 })).toBe(0);
+    expect(monthly(people, 2027, 2037, { retires: 2040 })).toBeCloseTo(2_000);
+  });
+
+  it("pays only the survivor's own benefit to someone who wasn't married", () => {
+    expect(monthly([lost(), left()], 2045, 2045, { filingStatus: "SINGLE" })).toBeCloseTo(800);
+  });
+
+  it("applies a cut", () => {
+    expect(monthly([lost(), left()], 2045, 2045, { ssCutPercent: 25 })).toBeCloseTo(1_500);
   });
 });

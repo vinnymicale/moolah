@@ -1,7 +1,7 @@
-// Social Security retirement and spousal benefit rules.
+// Social Security retirement, spousal and survivor benefit rules.
 //
 // Full retirement age and delayed credits: 20 CFR 404.409 and 404.313. Early
-// claiming reductions: 20 CFR 404.410. Only the birth year is known, so the
+// claiming reductions: 20 CFR 404.410. Survivor amounts: 20 CFR 404.338. Only the birth year is known, so the
 // month-of-birth rules (such as a January 1 birthday counting as the year
 // before) are ignored.
 
@@ -35,6 +35,19 @@ export function spousalFactor(birthYear: number, startAge: number): number {
   return 1 - earlyReduction(monthsEarly, 25 / 3600);
 }
 
+const SURVIVOR_AGE = 60;
+
+/** Survivors reach full retirement age on the schedule of people born two years earlier. */
+const survivorFullMonths = (birthYear: number) => fullRetirementMonths(birthYear - 2);
+
+/** Share of the survivor benefit paid when it starts at this age, rising evenly from 71.5% at 60. */
+export function survivorFactor(birthYear: number, startAge: number): number {
+  const full = survivorFullMonths(birthYear);
+  const span = full - SURVIVOR_AGE * 12;
+  const monthsEarly = Math.min(Math.max(full - startAge * 12, 0), span);
+  return 1 - 0.285 * (monthsEarly / span);
+}
+
 /** Monthly benefit at full retirement age, given the age work stops. */
 export function benefitAtFra(person: SimPerson, retireAge: number): number {
   const { birthYear, claimAge, ssMonthlyAtFra, ssStopWorkAge, ssStopWorkMonthly } = person;
@@ -50,21 +63,53 @@ export function benefitAtFra(person: SimPerson, retireAge: number): number {
 
 const claimYear = (person: SimPerson) => person.birthYear + person.claimAge;
 
+/** What a survivor is paid a month on the record of the person who died, starting at `startAge`. */
+function survivorBenefit(lost: SimPerson, fullBenefit: number, deathYear: number, birthYear: number, startAge: number) {
+  const hadClaimed = claimYear(lost) < deathYear;
+  const factor = claimingFactor(lost.birthYear, hadClaimed ? lost.claimAge : deathYear - lost.birthYear);
+  const amount = fullBenefit * Math.max(1, factor) * survivorFactor(birthYear, startAge);
+  // An early claim limits the survivor to that benefit, or 82.5% of the full one if that's more.
+  return hadClaimed ? Math.min(amount, fullBenefit * Math.max(factor, 0.825)) : amount;
+}
+
+/**
+ * The first year a survivor benefit is paid: from 60, once work stops. Earnings can
+ * withhold it before full retirement age, so someone still working waits until then.
+ */
+function survivorStart(survivor: SimPerson, retireYear: number | undefined, deathYear: number): number {
+  const fullYear = Math.ceil(survivor.birthYear + survivorFullMonths(survivor.birthYear) / 12);
+  const stopsWork = Math.min(retireYear ?? -Infinity, fullYear);
+  return Math.max(deathYear, survivor.birthYear + SURVIVOR_AGE, stopsWork);
+}
+
 /** The household's benefits for one calendar year, after any cut. */
 export function annualSocialSecurity(input: SimInput, retireYears: Map<string, number>, year: number): number {
-  const { people, filingStatus } = input;
+  const { people, filingStatus, death } = input;
   const fullBenefit = (person: SimPerson) => {
     const retireYear = retireYears.get(person.id);
     return benefitAtFra(person, retireYear === undefined ? person.retireAge : retireYear - person.birthYear);
   };
 
+  const ownBenefit = (person: SimPerson) =>
+    year >= claimYear(person) ? fullBenefit(person) * claimingFactor(person.birthYear, person.claimAge) : 0;
+  const married = filingStatus === "MARRIED_JOINT" || filingStatus === "MARRIED_SEPARATE";
+
   let monthly = 0;
-  for (const person of people) {
-    if (year >= claimYear(person)) monthly += fullBenefit(person) * claimingFactor(person.birthYear, person.claimAge);
+  const lost = death && year >= death.year ? people.find((p) => p.id === death.personId) : undefined;
+  if (lost && death) {
+    for (const person of people.filter((p) => p !== lost)) {
+      const start = survivorStart(person, retireYears.get(person.id), death.year);
+      const survivor =
+        married && people.length === 2 && year >= start
+          ? survivorBenefit(lost, fullBenefit(lost), death.year, person.birthYear, start - person.birthYear)
+          : 0;
+      monthly += Math.max(ownBenefit(person), survivor);
+    }
+  } else {
+    for (const person of people) monthly += ownBenefit(person);
   }
 
-  const married = filingStatus === "MARRIED_JOINT" || filingStatus === "MARRIED_SEPARATE";
-  if (married && people.length === 2) {
+  if (!lost && married && people.length === 2) {
     const bothClaimed = Math.max(...people.map(claimYear));
     if (year >= bothClaimed) {
       const [first, second] = people;

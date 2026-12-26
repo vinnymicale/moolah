@@ -162,12 +162,15 @@ Have a request? Open an issue on GitHub.
   - **Who can see and edit** - by default everyone in the household can open the page and try
     scenarios, and everyone except viewers can change the plan. An admin can turn either off for a
     member or viewer. Anyone who can open the page sees everyone's salary and Social Security.
+  - **If one of you dies early** - for a plan with two people, the odds that the money still lasts for
+    the other if one dies next year, when you retire or ten years later. It counts survivor Social
+    Security, but not life insurance.
   - **What it assumes** - 7% growth, 3% inflation, 12% volatility, 10% added to withdrawals for tax,
     and healthcare at $18,000 a year per person before 65 and $7,500 after, rising faster than
     inflation. You can change all of these. Amounts are in today's dollars.
 
-  These are estimates, not financial advice. The page doesn't check what happens if one person dies
-  early, and it doesn't work out state tax or tax by account type.
+  These are estimates, not financial advice. The page doesn't work out state tax or tax by account
+  type.
 
 ### Accounts & insight
 - **Accounts & net worth** - assets vs. liabilities with a live net-worth total. Any account can

@@ -89,7 +89,17 @@ export function AnswerHeader({
           <p className="mt-3 text-sm text-muted">{assumptionLine(input, shown?.shift)}</p>
           {input.people.length > 1 && (
             <p className="mt-1 text-sm text-muted">
-              This doesn&apos;t check what happens if one person dies early.
+              {input.people.length === 2 ? (
+                <>
+                  This assumes you both live to {input.planToAge}. See{" "}
+                  <a href="#survivor" className="underline underline-offset-4">
+                    If one of you dies early
+                  </a>
+                  .
+                </>
+              ) : (
+                "This doesn't check what happens if one person dies early."
+              )}
             </p>
           )}
         </>

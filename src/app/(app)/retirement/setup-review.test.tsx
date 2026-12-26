@@ -34,6 +34,7 @@ const work: PlanAccountDTO = {
 };
 const settings: PlanSettingsDTO = {
   annualSpending: 60_000,
+  survivorSpendingPercent: 75,
   taxAllowancePercent: 10,
   healthcareGrowth: 1.5,
   ssCutPercent: 0,
