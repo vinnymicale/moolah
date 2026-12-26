@@ -369,6 +369,13 @@ async function main() {
     },
   });
 
+  await prisma.retirementScenario.createMany({
+    data: [
+      { householdId: demoHousehold.id, createdById: demoUser.id, name: "Save $500 more a month", overrides: { extraMonthlySavings: 500 } },
+      { householdId: demoHousehold.id, createdById: demoUser.id, name: "Spend $5,000 less a year", overrides: { annualSpending: 55000 } },
+    ],
+  });
+
   console.log("✓ Seed complete.");
   console.log(`  Sign in with dev login as: ${DEMO_EMAIL}`);
 }

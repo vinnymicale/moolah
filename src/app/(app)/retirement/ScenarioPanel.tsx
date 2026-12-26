@@ -1,14 +1,20 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { X } from "lucide-react";
+import { saveScenarioAction } from "@/actions/retirement-scenarios";
 import { formatUSD, formatUSDWhole, normalizeMoneyString } from "@/lib/money";
+import type { ScenarioDTO } from "@/lib/queries/retirement-plan";
 import { applyOverrides, pruneOverrides, type ScenarioOverrides } from "@/lib/retirement-plan/scenario";
 import { retirementYears } from "@/lib/retirement-plan/simulate";
 import { SS_CUT_PRESET, type SimInput, type SimPerson } from "@/lib/retirement-plan/types";
+import { useRequest } from "./card-forms";
 import { CheckboxField, Field } from "./SettingsFields";
 
 const LAST_CUT_YEAR = 2100;
+
+export type OpenScenario = Pick<ScenarioDTO, "id" | "name">;
 
 interface Range {
   min: number;
@@ -117,6 +123,83 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
   );
 }
 
+/** Saves what is being tried, over the open scenario or as another one. */
+function SaveForm({
+  plan,
+  overrides,
+  open,
+  onSaved,
+}: {
+  plan: SimInput;
+  overrides: ScenarioOverrides;
+  open: OpenScenario | null;
+  onSaved: (saved: OpenScenario) => void;
+}) {
+  const router = useRouter();
+  const { busy, error, send } = useRequest();
+  /** Null shows the open scenario's own name. */
+  const [draft, setDraft] = useState<string | null>(null);
+  const [lastSaved, setLastSaved] = useState<{ name: string; overrides: ScenarioOverrides } | null>(null);
+  const name = draft ?? open?.name ?? "";
+  const isSaved = lastSaved !== null && lastSaved.name === name && lastSaved.overrides === overrides;
+
+  function save(id: string | null) {
+    const saving = { name: name.trim(), overrides };
+    let savedId = "";
+    return send(
+      async () => {
+        // The server refuses ids of people and items that have since been deleted.
+        const r = await saveScenarioAction(id, { name: saving.name, overrides: pruneOverrides(plan, overrides) });
+        if (r.ok) savedId = r.data.id;
+        return r;
+      },
+      () => {
+        setDraft((now) => (now === draft ? null : now));
+        setLastSaved(saving);
+        onSaved({ id: savedId, name: saving.name });
+        router.refresh();
+      },
+    );
+  }
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save(open?.id ?? null);
+      }}
+    >
+      <div className="flex gap-2">
+        <input
+          type="text"
+          className="input min-w-0 flex-1"
+          aria-label="Scenario name"
+          placeholder="Scenario name"
+          maxLength={60}
+          value={name}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+        <button type="submit" className="btn-ghost shrink-0" disabled={busy}>
+          {busy ? "Saving..." : "Save"}
+        </button>
+        {open && (
+          <button type="button" className="btn-ghost shrink-0" disabled={busy} onClick={() => void save(null)}>
+            Save as new
+          </button>
+        )}
+      </div>
+      {error && (
+        <p role="alert" className="mt-1 text-xs text-expense">
+          {error}
+        </p>
+      )}
+      <p role="status" className="text-xs text-muted not-empty:mt-1">
+        {isSaved && "Saved."}
+      </p>
+    </form>
+  );
+}
+
 /**
  * Controls for trying changes against the plan. It never holds the scenario
  * itself: `overrides` come in, and `onChange` gets only what differs from the plan.
@@ -126,16 +209,31 @@ export function ScenarioPanel({
   overrides,
   onChange,
   onClose,
+  saved,
+  open,
+  onOpen,
+  canManage,
+  onSaved,
+  onApply,
 }: {
   plan: SimInput;
   overrides: ScenarioOverrides;
   onChange: (overrides: ScenarioOverrides) => void;
   onClose: () => void;
+  saved: ScenarioDTO[];
+  /** The saved scenario these changes started from, which Save writes over. */
+  open: OpenScenario | null;
+  /** Null starts again from the plan. */
+  onOpen: (scenario: ScenarioDTO | null) => void;
+  canManage: boolean;
+  onSaved: (saved: OpenScenario) => void;
+  onApply: () => void;
 }) {
   const headingId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
   /** Dragging the cut to 0% would otherwise pull the slider out from under the pointer. */
   const [cutHeldOpen, setCutHeldOpen] = useState(false);
+  const [formKey, setFormKey] = useState(0);
 
   useEffect(() => headingRef.current?.focus({ preventScroll: true }), []);
 
@@ -158,9 +256,11 @@ export function ScenarioPanel({
 
   const change = (next: ScenarioOverrides) => onChange(pruneOverrides(plan, { ...overrides, ...next }));
 
-  function reset() {
+  function startFrom(start: ScenarioDTO | null) {
     setCutHeldOpen(false);
-    onChange({});
+    // Drops a half-typed name along with the changes it was for.
+    setFormKey((key) => key + 1);
+    onOpen(start);
   }
 
   function changePerson(id: string, next: Partial<Pick<SimPerson, "retireAge" | "claimAge" | "healthcarePre65">>) {
@@ -177,9 +277,10 @@ export function ScenarioPanel({
   return (
     <aside
       aria-labelledby={headingId}
-      // The page makes room for whatever carries this.
+      // The page makes room for whatever carries this. On a very short screen, like a phone
+      // on its side, the whole panel scrolls, or the header and footer would leave no controls.
       data-scenario-panel
-      className="fixed inset-x-0 bottom-0 z-50 flex max-h-[55vh] flex-col rounded-t-2xl border-t border-line bg-surface shadow-overlay lg:left-auto lg:top-0 lg:max-h-none lg:w-96 lg:rounded-none lg:border-l lg:border-t-0"
+      className="fixed inset-x-0 bottom-0 z-50 flex max-h-[55vh] flex-col rounded-t-2xl [@media(height<32rem)]:overflow-y-auto border-t border-line bg-surface shadow-overlay lg:left-auto lg:top-0 lg:max-h-none lg:w-96 lg:rounded-none lg:border-l lg:border-t-0"
     >
       <div className="border-b border-line px-4 py-3">
         <div className="flex items-center justify-between gap-3">
@@ -193,7 +294,25 @@ export function ScenarioPanel({
         <p className="mt-1 text-sm text-muted">Trying a scenario. Your plan hasn&apos;t changed.</p>
       </div>
 
-      <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain px-4 py-4">
+      <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain px-4 py-4 [@media(height<32rem)]:flex-none [@media(height<32rem)]:overflow-visible">
+        {saved.length > 0 && (
+          <Field label="Start from">
+            <select
+              className="input"
+              // A scenario just saved isn't in the list until the page refreshes.
+              value={saved.some((s) => s.id === open?.id) ? open?.id : ""}
+              onChange={(e) => startFrom(saved.find((s) => s.id === e.target.value) ?? null)}
+            >
+              <option value="">Current plan</option>
+              {saved.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+
         {anyoneWorks && (
           <button
             type="button"
@@ -315,10 +434,18 @@ export function ScenarioPanel({
         )}
       </div>
 
-      <div className="flex flex-wrap gap-2 border-t border-line px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
-        <button type="button" className="btn-ghost" onClick={reset}>
-          Reset
-        </button>
+      <div className="space-y-2 border-t border-line px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+        {canManage && <SaveForm key={formKey} plan={plan} overrides={overrides} open={open} onSaved={onSaved} />}
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn-ghost" onClick={() => startFrom(null)}>
+            Reset
+          </button>
+          {canManage && (
+            <button type="button" className="btn-primary" onClick={onApply}>
+              Make this the plan
+            </button>
+          )}
+        </div>
       </div>
     </aside>
   );

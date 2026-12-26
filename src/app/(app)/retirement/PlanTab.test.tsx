@@ -18,12 +18,14 @@ vi.mock("./BalanceChart", () => ({
   BalanceChart: ({ bands, retireYear, children }: { bands: { p50: number }[]; retireYear: number; children: React.ReactNode }) => (
     <div>
       <h2>Balance if you retire in {retireYear}</h2>
-      <output>{bands.at(-1)?.p50}</output>
+      <output aria-label="Last balance">{bands.at(-1)?.p50}</output>
       {children}
     </div>
   ),
 }));
 vi.mock("@/lib/retirement-plan/simulate", { spy: true });
+vi.mock("@/actions/retirement-scenarios", () => ({}));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
 const saver = (over: Partial<SimInput> = {}) =>
   input({ planToAge: 90, annualSpending: 20_000, people: [person({ ssMonthlyAtFra: 1_000 })], ...over });
@@ -68,7 +70,7 @@ describe("PlanTab", () => {
     const view = show(saver());
     expect(simulate.simulateBands).not.toHaveBeenCalled();
     expect(simulate.simulateOdds).not.toHaveBeenCalled();
-    expect(screen.getByRole("status").textContent).toBe(String(view.bands.at(-1)?.p50));
+    expect(screen.getByRole("status", { name: "Last balance" }).textContent).toBe(String(view.bands.at(-1)?.p50));
     expect(pressed()).toHaveLength(1);
   });
 
@@ -97,7 +99,7 @@ describe("PlanTab", () => {
     const { state, planned } = view.answer!;
     if (state.kind !== "none") throw new Error(`expected no safe year, got ${state.kind}`);
     expect(state.bestYear).not.toBe(planned!.year);
-    const lastBalance = () => screen.getByRole("status").textContent;
+    const lastBalance = () => screen.getByRole("status", { name: "Last balance" }).textContent;
     const firstBar = () => within(screen.getByRole("group", { name: "Alex" })).getAllByRole("listitem")[0].textContent;
     const showsYear = (year: number) => {
       expect(pressed().map((b) => b.getAttribute("aria-label")!.slice(0, 4))).toEqual([String(year)]);
@@ -151,7 +153,7 @@ describe("PlanTab", () => {
     it("shows the scenario everywhere, labelled, beside the plan's own answer", () => {
       const view = show(saver());
       const planned = answerText()!;
-      const bands = screen.getByRole("status").textContent;
+      const bands = screen.getByRole("status", { name: "Last balance" }).textContent;
       const work = () => within(screen.getAllByRole("group", { name: "Alex" }).at(-1)!).getAllByRole("listitem")[0].textContent;
       const planWork = work();
       fireEvent.click(trigger());
@@ -163,7 +165,7 @@ describe("PlanTab", () => {
       expect(answerText()).not.toBe(planned);
       expect(screen.getByText(new RegExp(`^Your plan: you can retire in ${planned.slice(-4)}, \\d+%\\.$`))).toBeTruthy();
       expect(screen.getByText(/^Balance if/).textContent).toBe(`Balance if you retire in ${tried.state.year}`);
-      expect(screen.getByRole("status").textContent).not.toBe(bands);
+      expect(screen.getByRole("status", { name: "Last balance" }).textContent).not.toBe(bands);
       expect(pressed()[0].getAttribute("aria-label")).toContain(String(tried.state.year));
       expect(work()).not.toBe(planWork);
       // The year the scenario plans for isn't the plan's.
@@ -203,6 +205,18 @@ describe("PlanTab", () => {
       fireEvent.click(screen.getByRole("button", { name: "Close" }));
       const planHelp = screen.queryByRole("region", { name: "What would help" });
       expect(planHelp === null || within(planHelp).queryByText("Scenario") === null).toBe(true);
+    });
+
+    it("shows the best year when the scenario has no safe one", () => {
+      const view = show(saver());
+      fireEvent.click(trigger());
+      spend("60000");
+      const { state, planned } = answerPlan({ ...view.input!, annualSpending: 60_000 });
+      if (state.kind !== "none") throw new Error(`expected no safe year, got ${state.kind}`);
+      expect(state.bestYear).not.toBe(planned!.year);
+      expect(answerText()).toBe("Not there yet");
+      expect(screen.getByText(/^Balance if/).textContent).toBe(`Balance if you retire in ${state.bestYear}`);
+      expect(pressed()[0].getAttribute("aria-label")).toContain(String(state.bestYear));
     });
 
     it("goes back to the plan on Reset", () => {

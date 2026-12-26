@@ -124,7 +124,7 @@ export function CommandPalette({
   return (
     <div
       role="dialog"
-      aria-modal="true"
+      data-takes-escape
       aria-label="Search and actions"
       className="fixed inset-0 z-[60] flex items-start justify-center p-4 pt-[12vh]"
     >

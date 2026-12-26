@@ -327,6 +327,61 @@ test.describe("retirement page", () => {
       await expect(panel).toBeVisible();
     });
 
+    test("compares the saved scenarios with the plan, and opens one", async ({ page }) => {
+      await page.goto("/retirement");
+      const { main, headline, panel } = parts(page);
+      const planned = await yearIn(headline);
+      const row = (name: string) => main.getByRole("listitem").filter({ has: page.getByRole("button", { name, exact: true }) });
+      await expect(main.getByText(new RegExp(`^Your plan: ${planned}, ages \\d+ and \\d+\\.$`))).toBeVisible();
+      for (const name of ["Save $500 more a month", "Spend $5,000 less a year"]) {
+        await expect(row(name)).toContainText(/\d{4}, ages \d+ and \d+\s*\d+ years? sooner than your plan/);
+      }
+
+      const compared = Number((await row("Spend $5,000 less a year").textContent())!.match(/(\d{4}), ages/)![1]);
+      await main.getByRole("button", { name: "Spend $5,000 less a year", exact: true }).click();
+      await expect(panel.getByRole("textbox", { name: "Yearly spending" })).toHaveValue("$55,000");
+      await expect(panel.getByRole("textbox", { name: "Scenario name" })).toHaveValue("Spend $5,000 less a year");
+      await expect.poll(() => yearIn(headline)).toBe(compared);
+    });
+
+    test("says what making a scenario the plan would change", async ({ page }) => {
+      await page.goto("/retirement");
+      const { main, panel } = parts(page);
+      const dialog = main.getByRole("dialog", { name: "Make this the plan" });
+      const open = async (name: string) => {
+        await panel.getByLabel("Start from").selectOption(name);
+        await panel.getByRole("button", { name: "Make this the plan" }).click();
+      };
+      await main.getByRole("button", { name: "Try a scenario" }).click();
+      await open("Spend $5,000 less a year");
+      await expect(dialog.getByRole("listitem")).toHaveText("Yearly spending: $60,000 to $55,000");
+
+      // Escape closes the dialog, not the panel under it.
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await expect(panel).toBeVisible();
+
+      await open("Save $500 more a month");
+      await expect(dialog.getByText("Nothing in this scenario would change your plan.")).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Make this the plan" })).toHaveCount(0);
+      await dialog.getByRole("link", { name: "change your contributions" }).click();
+      await expect(page).toHaveURL(/\/retirement\?tab=details#contributions$/);
+      await expect(main.locator("#contributions")).toBeInViewport();
+    });
+
+    test("Escape in the command palette leaves the panel open", async ({ page }) => {
+      await page.goto("/retirement");
+      const { trigger, panel } = parts(page);
+      await trigger.click();
+      await page.keyboard.press("Control+k");
+      const palette = page.getByRole("dialog", { name: "Search and actions" });
+      // It listens from its search box, which takes focus a moment after it appears.
+      await expect(palette.getByRole("textbox")).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(palette).toHaveCount(0);
+      await expect(panel).toBeVisible();
+    });
+
     test("Escape closes the panel and returns focus", async ({ page }) => {
       await page.goto("/retirement");
       const { trigger, panel } = parts(page);

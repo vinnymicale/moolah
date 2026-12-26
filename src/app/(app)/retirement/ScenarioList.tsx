@@ -109,18 +109,18 @@ export function ScenarioList({
 }) {
   const router = useRouter();
   const headingId = useId();
-  const { headingRef, focusHeading } = useCardForms();
+  const { cardRef, headingRef, focusHeading, findRow } = useCardForms();
   const { error, send } = useRequest();
   const comparisons = useComparisons(plan, planAnswer, scenarios);
 
   if (scenarios.length === 0 && !canManage) return null;
 
   const remove = (id: string) => {
-    const pressed = document.activeElement;
+    const row = findRow(id);
     return send(
       () => deleteScenarioAction(id),
       () => {
-        focusHeading(pressed);
+        focusHeading(row);
         onDeleted(id);
         router.refresh();
       },
@@ -135,12 +135,13 @@ export function ScenarioList({
       {comparisons.length === 0 ? (
         <p className="mt-1 text-sm text-muted">None saved yet. Try a scenario, then save it to compare it here.</p>
       ) : (
-        <>
+        <div ref={cardRef}>
           <p className="mt-0.5 text-xs text-muted">Your plan: {resultText(plan, planAnswer)}.</p>
           <ul className="mt-2 divide-y divide-line">
             {comparisons.map(({ scenario, answer }) => (
               <ScenarioRow
                 key={scenario.id}
+                id={scenario.id}
                 name={scenario.name}
                 result={answer && resultText(plan, answer)}
                 difference={answer && differenceText(plan, planAnswer, answer)}
@@ -150,7 +151,7 @@ export function ScenarioList({
               />
             ))}
           </ul>
-        </>
+        </div>
       )}
       {error && (
         <p role="alert" className="mt-3 text-sm text-expense">
@@ -162,6 +163,7 @@ export function ScenarioList({
 }
 
 function ScenarioRow({
+  id,
   name,
   result,
   difference,
@@ -169,6 +171,7 @@ function ScenarioRow({
   onOpen,
   onDelete,
 }: {
+  id: string;
   name: string;
   /** Null while it is being worked out. */
   result: string | null;
@@ -179,7 +182,10 @@ function ScenarioRow({
 }) {
   const resultId = useId();
   return (
-    <li className={`relative -mx-2 flex items-center gap-2 px-2 py-3 hover:bg-surface2 ${open ? "bg-surface2" : ""}`}>
+    <li
+      data-row={id}
+      className={`relative -mx-2 flex items-center gap-2 px-2 py-3 hover:bg-surface2 ${open ? "bg-surface2" : ""}`}
+    >
       <div className="min-w-0 flex-1">
         {/* The button covers the whole row, while its name stays just the scenario's. */}
         <button

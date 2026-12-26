@@ -3,12 +3,23 @@
  */
 
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ScenarioDTO } from "@/lib/queries/retirement-plan";
 import { input, item, person } from "@/lib/retirement-plan/fixtures";
 import type { ScenarioOverrides } from "@/lib/retirement-plan/scenario";
 import type { SimInput } from "@/lib/retirement-plan/types";
 import { ScenarioPanel } from "./ScenarioPanel";
+
+const actions = vi.hoisted(() => ({ saveScenarioAction: vi.fn() }));
+const refresh = vi.hoisted(() => vi.fn());
+vi.mock("@/actions/retirement-scenarios", () => actions);
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  actions.saveScenarioAction.mockResolvedValue({ ok: true, data: { id: "new" } });
+});
 
 const alex = person({ healthcarePre65: 18_000 });
 const sam = person({ id: "b", name: "Sam", birthYear: 1970 });
@@ -16,11 +27,18 @@ const plan = (over: Partial<SimInput> = {}) =>
   input({ people: [alex, sam], annualSpending: 60_000, expectedReturn: 7, ...over });
 
 /** Keeps the overrides, as the page does, and reports each change. */
-function show(basePlan: SimInput, initial: ScenarioOverrides = {}) {
+function show(
+  basePlan: SimInput,
+  initial: ScenarioOverrides = {},
+  over: { saved?: ScenarioDTO[]; open?: ScenarioDTO; canManage?: boolean } = {},
+) {
   const onChange = vi.fn();
   const onClose = vi.fn();
+  const onApply = vi.fn();
+  const onSaved = vi.fn();
   function Page() {
     const [overrides, setOverrides] = useState(initial);
+    const [open, setOpen] = useState<{ id: string; name: string } | null>(over.open ?? null);
     return (
       <ScenarioPanel
         plan={basePlan}
@@ -30,13 +48,27 @@ function show(basePlan: SimInput, initial: ScenarioOverrides = {}) {
           setOverrides(next);
         }}
         onClose={onClose}
+        saved={over.saved ?? []}
+        open={open}
+        onOpen={(next) => {
+          setOpen(next);
+          onChange(next?.overrides ?? {});
+          setOverrides(next?.overrides ?? {});
+        }}
+        canManage={over.canManage ?? true}
+        onSaved={(next) => {
+          onSaved(next);
+          setOpen(next);
+        }}
+        onApply={onApply}
       />
     );
   }
   const { rerender } = render(<Page />);
-  return { onChange, onClose, rerender: () => rerender(<Page />) };
+  return { onChange, onClose, onApply, onSaved, rerender: () => rerender(<Page />) };
 }
 
+const unused = { saved: [], open: null, onOpen: vi.fn(), canManage: true, onSaved: vi.fn(), onApply: vi.fn() };
 const group = (name: string) => within(screen.getByRole("group", { name }));
 type Scope = Pick<ReturnType<typeof within>, "getByRole">;
 const slider = (name: string, scope: Scope = screen) => scope.getByRole("slider", { name }) as HTMLInputElement;
@@ -98,12 +130,12 @@ describe("ScenarioPanel", () => {
 
   it("leaves out controls that no longer do anything for someone", () => {
     const at = (birthYear: number) => person({ birthYear, retireAge: 72, claimAge: 67 });
-    const { unmount } = render(<ScenarioPanel plan={plan({ people: [at(1960)] })} overrides={{}} onChange={vi.fn()} onClose={vi.fn()} />);
+    const { unmount } = render(<ScenarioPanel plan={plan({ people: [at(1960)] })} overrides={{}} onChange={vi.fn()} onClose={vi.fn()} {...unused} />);
     expect(group("Alex").getAllByRole("slider").map((s) => s.getAttribute("aria-label"))).toEqual(["Retirement age"]);
     unmount();
 
     // 65 this year: on Medicare, not yet claiming.
-    render(<ScenarioPanel plan={plan({ people: [at(1962)] })} overrides={{}} onChange={vi.fn()} onClose={vi.fn()} />);
+    render(<ScenarioPanel plan={plan({ people: [at(1962)] })} overrides={{}} onChange={vi.fn()} onClose={vi.fn()} {...unused} />);
     expect(group("Alex").getAllByRole("slider").map((s) => s.getAttribute("aria-label"))).toEqual([
       "Retirement age",
       "Social Security claiming age",
@@ -270,5 +302,86 @@ describe("ScenarioPanel", () => {
     spending.focus();
     rerender();
     expect(document.activeElement).toBe(spending);
+  });
+});
+
+describe("saving from ScenarioPanel", () => {
+  const cheap: ScenarioDTO = { id: "s1", name: "Cheap", overrides: { annualSpending: 50_000 }, createdByName: null };
+  const name = () => field("Scenario name");
+
+  it("saves a new scenario without what the plan already has or has lost", async () => {
+    const { onSaved } = show(plan(), { annualSpending: 50_000, expectedReturn: 7, items: { gone: false } });
+    type(name(), "  Cheap  ");
+    press("Save");
+    await waitFor(() => expect(onSaved).toHaveBeenCalledExactlyOnceWith({ id: "new", name: "Cheap" }));
+    expect(actions.saveScenarioAction).toHaveBeenCalledExactlyOnceWith(null, {
+      name: "Cheap",
+      overrides: { annualSpending: 50_000 },
+    });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Saved.")).toBeTruthy();
+    expect(name().value).toBe("Cheap");
+
+    type(field("Yearly spending"), "40000");
+    expect(screen.queryByText("Saved.")).toBeNull();
+  });
+
+  it("saves over the open scenario, or beside it", async () => {
+    show(plan(), cheap.overrides, { saved: [cheap], open: cheap });
+    expect(name().value).toBe("Cheap");
+    press("Save");
+    await screen.findByText("Saved.");
+    expect(actions.saveScenarioAction).toHaveBeenLastCalledWith("s1", { name: "Cheap", overrides: cheap.overrides });
+
+    type(name(), "Cheaper");
+    press("Save as new");
+    await screen.findByText("Saved.");
+    expect(actions.saveScenarioAction).toHaveBeenLastCalledWith(null, { name: "Cheaper", overrides: cheap.overrides });
+  });
+
+  it("keeps the name and says why when a save fails", async () => {
+    actions.saveScenarioAction.mockResolvedValue({ ok: false, error: "You already have a scenario with that name." });
+    const { onSaved } = show(plan(), { annualSpending: 50_000 });
+    type(name(), "Cheap");
+    press("Save");
+    expect((await screen.findByRole("alert")).textContent).toBe("You already have a scenario with that name.");
+    expect(name().value).toBe("Cheap");
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it("starts from a saved scenario or the plan", () => {
+    const { onChange } = show(plan(), {}, { saved: [cheap] });
+    const start = screen.getByRole("combobox", { name: "Start from" });
+    fireEvent.change(start, { target: { value: "s1" } });
+    expect(onChange).toHaveBeenLastCalledWith(cheap.overrides);
+    expect(name().value).toBe("Cheap");
+    fireEvent.change(start, { target: { value: "" } });
+    expect(onChange).toHaveBeenLastCalledWith({});
+    expect(name().value).toBe("");
+  });
+
+  it("forgets the open scenario on Reset, so a save can't blank it", async () => {
+    show(plan(), cheap.overrides, { saved: [cheap], open: cheap });
+    press("Reset");
+    expect(name().value).toBe("");
+    type(name(), "Other");
+    press("Save");
+    await screen.findByText("Saved.");
+    expect(actions.saveScenarioAction).toHaveBeenLastCalledWith(null, { name: "Other", overrides: {} });
+  });
+
+  it("offers to make the scenario the plan", () => {
+    const { onApply } = show(plan(), { annualSpending: 50_000 });
+    press("Make this the plan");
+    expect(onApply).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets view-only people start from a scenario, but not save or apply one", () => {
+    const { onChange } = show(plan(), {}, { saved: [cheap], canManage: false });
+    fireEvent.change(screen.getByRole("combobox", { name: "Start from" }), { target: { value: "s1" } });
+    expect(onChange).toHaveBeenLastCalledWith(cheap.overrides);
+    expect(screen.queryByRole("textbox", { name: "Scenario name" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Save|Make this the plan/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Reset" })).toBeTruthy();
   });
 });

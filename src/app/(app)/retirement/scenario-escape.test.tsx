@@ -10,6 +10,7 @@ import { CommandPalette } from "@/components/CommandPalette";
 import { input, person } from "@/lib/retirement-plan/fixtures";
 import { ScenarioPanel } from "./ScenarioPanel";
 
+vi.mock("@/actions/retirement-scenarios", () => ({}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }));
 vi.mock("@/actions/transactions", () => ({ searchTransactionsAction: vi.fn() }));
 
@@ -27,7 +28,20 @@ function Page({ overlay, first }: { overlay: "chat" | "palette"; first: "panel" 
   return (
     <>
       <button onClick={() => { setPanelOpen(true); setOverlayOpen(true); }}>Open both</button>
-      {panelOpen && <ScenarioPanel plan={plan} overrides={{}} onChange={() => {}} onClose={() => setPanelOpen(false)} />}
+      {panelOpen && (
+        <ScenarioPanel
+          plan={plan}
+          overrides={{}}
+          onChange={() => {}}
+          onClose={() => setPanelOpen(false)}
+          saved={[]}
+          open={null}
+          onOpen={() => {}}
+          canManage={false}
+          onSaved={() => {}}
+          onApply={() => {}}
+        />
+      )}
       {overlay === "chat" ? (
         <ChatPanel open={overlayOpen} onClose={() => setOverlayOpen(false)} />
       ) : (

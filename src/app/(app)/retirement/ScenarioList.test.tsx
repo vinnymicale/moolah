@@ -188,7 +188,8 @@ describe("ScenarioList", () => {
     vi.useRealTimers();
     const { onDeleted } = show([spend(2033)]);
     const button = screen.getByRole("button", { name: "Delete Spend 2033" });
-    button.focus();
+    // Safari leaves focus on the body when a button is clicked.
+    expect(document.activeElement).toBe(document.body);
     fireEvent.click(button);
     expect(actions.deleteScenarioAction).not.toHaveBeenCalled();
     fireEvent.click(button);
@@ -196,6 +197,21 @@ describe("ScenarioList", () => {
     expect(actions.deleteScenarioAction).toHaveBeenCalledWith("Spend 2033");
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Saved scenarios" }));
+  });
+
+  it("leaves focus where it has moved to while a delete is under way", async () => {
+    vi.useRealTimers();
+    let finish: (result: { ok: true }) => void = () => {};
+    actions.deleteScenarioAction.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const { onDeleted } = show([spend(2033), spend(2034)]);
+    const button = screen.getByRole("button", { name: "Delete Spend 2033" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    const other = screen.getByRole("button", { name: "Spend 2034" });
+    other.focus();
+    finish({ ok: true });
+    await waitFor(() => expect(onDeleted).toHaveBeenCalled());
+    expect(document.activeElement).toBe(other);
   });
 
   it("says why a delete failed and keeps the scenario open", async () => {

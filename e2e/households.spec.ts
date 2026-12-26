@@ -4,8 +4,8 @@ import { test, expect, type Page } from "@playwright/test";
 // writes allowed. The admin is the seeded owner; the member is created by this
 // test through the UI, which is the flow under test.
 //
-// Serial, because both tests share one household and the second reads the audit
-// entries the first one writes.
+// Serial, because the tests share one household and the later ones use the member
+// and the audit entries the first one makes.
 test.describe.configure({ mode: "serial" });
 
 const ADMIN_NAME = "Demo User";
@@ -97,4 +97,103 @@ test("a member cannot reach settings", async ({ page }) => {
   await signIn(page, MEMBER_NAME, MEMBER_NEW_PASSWORD);
   await page.goto("/settings");
   await expect(page).toHaveURL(/\/no-access/);
+});
+
+test("an owner's scenario reaches a member, who needs permission to change it", async ({ page, browser }) => {
+  const name = `E2E Scenario ${Date.now()}`;
+  await signIn(page, ADMIN_NAME, ADMIN_PASSWORD);
+  await page.goto("/retirement");
+  const main = page.getByRole("main");
+  const panel = main.getByRole("complementary", { name: "Try a scenario" });
+  await main.getByRole("button", { name: "Try a scenario" }).click();
+  await panel.getByRole("textbox", { name: "Yearly spending" }).fill("52000");
+  await panel.getByRole("textbox", { name: "Scenario name" }).fill(name);
+  await panel.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(panel.getByText("Saved.")).toBeVisible();
+  await expect(main.getByRole("button", { name, exact: true })).toBeVisible();
+
+  const memberContext = await browser.newContext();
+  const memberPage = await memberContext.newPage();
+  const memberMain = memberPage.getByRole("main");
+  const memberPanel = memberMain.getByRole("complementary", { name: "Try a scenario" });
+  await signIn(memberPage, MEMBER_NAME, MEMBER_NEW_PASSWORD);
+  await memberPage.goto("/retirement");
+  await memberMain.getByRole("button", { name, exact: true }).click();
+  await expect(memberPanel.getByRole("button", { name: "Save", exact: true })).toBeVisible();
+  await expect(memberPanel.getByRole("button", { name: "Make this the plan" })).toBeVisible();
+
+  await page.goto("/settings");
+  const row = main.locator("li").filter({ has: page.getByTitle("Permissions") }).filter({ hasText: MEMBER_NAME });
+  await row.getByTitle("Permissions").click();
+  await row.locator("li").filter({ hasText: "Edit the retirement plan" }).getByRole("button", { name: "Block" }).click();
+  await main.getByRole("button", { name: "Save permissions" }).click();
+  await expect(main.getByText("Saved.")).toBeVisible();
+
+  await memberPage.goto("/retirement");
+  await memberMain.getByRole("button", { name, exact: true }).click();
+  await expect(memberPanel.getByRole("textbox", { name: "Yearly spending" })).toHaveValue("$52,000");
+  await expect(memberPanel.getByRole("button", { name: "Reset" })).toBeVisible();
+  await expect(memberMain.getByRole("button", { name: /^(Save|Save as new|Make this the plan|Delete .*)$/ })).toHaveCount(0);
+  await memberContext.close();
+
+  await page.goto("/retirement");
+  await main.getByRole("button", { name: `Delete ${name}` }).click();
+  await main.getByRole("button", { name: `Confirm delete ${name}` }).click();
+  await expect(main.getByRole("button", { name, exact: true })).toHaveCount(0);
+});
+
+test("a scenario that removes an item can be saved and applied again", async ({ page }) => {
+  const stamp = Date.now();
+  const scenario = `E2E Removes ${stamp}`;
+  const [first, second] = [`E2E First ${stamp}`, `E2E Second ${stamp}`];
+  await signIn(page, ADMIN_NAME, ADMIN_PASSWORD);
+  await page.goto("/retirement?tab=details");
+  const main = page.getByRole("main");
+  const items = main.locator("#dated-items");
+  const panel = main.getByRole("complementary", { name: "Try a scenario" });
+  const dialog = main.getByRole("dialog", { name: "Make this the plan" });
+
+  // Both fall after the plan ends, so suites reading this plan meanwhile see the same answer.
+  for (const name of [first, second]) {
+    await items.getByRole("button", { name: "Add income or a cost" }).click();
+    await items.getByLabel("Name", { exact: true }).fill(name);
+    await items.getByLabel("Yearly amount").fill("1");
+    await items.getByLabel("First year").fill("2100");
+    await items.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(items.getByRole("heading", { name })).toBeVisible();
+  }
+
+  await page.goto("/retirement");
+  await main.getByRole("button", { name: "Try a scenario" }).click();
+  await panel.getByRole("checkbox", { name: first }).uncheck();
+  await panel.getByRole("textbox", { name: "Scenario name" }).fill(scenario);
+  await panel.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(panel.getByText("Saved.")).toBeVisible();
+
+  const apply = async (removed: string) => {
+    await panel.getByRole("button", { name: "Make this the plan" }).click();
+    await expect(dialog.getByRole("listitem")).toHaveText(`${removed} will be removed`);
+    await dialog.getByRole("button", { name: "Make this the plan" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(panel).toHaveCount(0);
+  };
+  await apply(first);
+
+  // The saved scenario still names the item that is now gone.
+  await page.reload();
+  await main.getByRole("button", { name: scenario, exact: true }).click();
+  await expect(panel.getByRole("checkbox", { name: first })).toHaveCount(0);
+  await panel.getByRole("checkbox", { name: second }).uncheck();
+  await panel.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(panel.getByText("Saved.")).toBeVisible();
+  await apply(second);
+
+  await page.goto("/retirement?tab=details");
+  await expect(items.getByRole("heading", { name: "Pension" })).toBeVisible();
+  await expect(items.getByRole("heading", { name: String(stamp) })).toHaveCount(0);
+
+  await page.goto("/retirement");
+  await main.getByRole("button", { name: `Delete ${scenario}` }).click();
+  await main.getByRole("button", { name: `Confirm delete ${scenario}` }).click();
+  await expect(main.getByRole("button", { name: scenario, exact: true })).toHaveCount(0);
 });
