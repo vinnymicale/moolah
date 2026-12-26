@@ -28,7 +28,7 @@ test.describe("retirement page", () => {
   test("renders the populated page, not the wizard or empty state", async ({ page }) => {
     await page.goto("/retirement");
     const main = page.getByRole("main");
-    await expect(main.getByRole("heading", { name: "Retirement" })).toBeVisible();
+    await expect(main.getByRole("heading", { name: "Retirement", exact: true })).toBeVisible();
     await expect(main.getByText("No retirement or investment accounts yet")).not.toBeVisible();
     await expect(main.getByRole("button", { name: /finish setup/i })).not.toBeVisible();
   });
@@ -55,7 +55,7 @@ test.describe("retirement page", () => {
   });
 
   test("shows the balance and contribution cards", async ({ page }) => {
-    await page.goto("/retirement");
+    await page.goto("/retirement?tab=details");
     const main = page.getByRole("main");
     await expect(main.getByText("Retirement balance")).toBeVisible();
     await expect(main.getByText("Monthly contribution")).toBeVisible();
@@ -71,7 +71,7 @@ test.describe("retirement page", () => {
   });
 
   test("lists both people, with the viewer marked", async ({ page }) => {
-    await page.goto("/retirement");
+    await page.goto("/retirement?tab=details");
     const people = page.getByRole("main").locator("#people");
     await expect(people.getByRole("heading", { name: "People" })).toBeVisible();
     await expect(people.getByRole("heading", { name: /Demo User/ })).toContainText("You");
@@ -79,14 +79,14 @@ test.describe("retirement page", () => {
   });
 
   test("shows contribution limits once per person", async ({ page }) => {
-    await page.goto("/retirement");
+    await page.goto("/retirement?tab=details");
     const limits = page.getByRole("main").locator(".card").filter({ hasText: /Contribution limits \(\d{4}\)/ });
     await expect(limits.getByRole("heading", { name: "Demo User" })).toHaveCount(1);
     await expect(limits.getByRole("heading", { name: "Alex" })).toHaveCount(1);
   });
 
   test("renders the remaining panels", async ({ page }) => {
-    await page.goto("/retirement");
+    await page.goto("/retirement?tab=details");
     const main = page.getByRole("main");
     await expect(main.getByText("Growth, last 12 months")).toBeVisible();
     await expect(main.getByRole("heading", { name: /^Contributions counting toward/ })).toBeVisible();
@@ -94,7 +94,7 @@ test.describe("retirement page", () => {
   });
 
   test("edits a person in one form", async ({ page }) => {
-    await page.goto("/retirement");
+    await page.goto("/retirement?tab=details");
     const people = page.getByRole("main").locator("#people");
     await people.getByRole("button", { name: "Edit Alex" }).click();
     await expect(people.getByLabel("Name", { exact: true })).toHaveValue("Alex");
@@ -105,7 +105,7 @@ test.describe("retirement page", () => {
   });
 
   test("fills in the usual Social Security cut when it is switched on", async ({ page }) => {
-    await page.goto("/retirement");
+    await page.goto("/retirement?tab=details");
     const settings = page.getByRole("main").locator("#plan-settings");
     await settings.getByRole("button", { name: "Edit plan settings" }).click();
     await expect(settings.getByLabel("Cut (%)")).toHaveCount(0);
@@ -115,7 +115,7 @@ test.describe("retirement page", () => {
   });
 
   test("lists the savings account as left out of the plan", async ({ page }) => {
-    await page.goto("/retirement");
+    await page.goto("/retirement?tab=details");
     const accounts = page.getByRole("main").locator("#accounts");
     const savings = accounts.getByRole("heading", { name: "Emergency Savings" });
     await expect(savings).not.toBeVisible();
@@ -125,7 +125,7 @@ test.describe("retirement page", () => {
   });
 
   test("asks only for what each kind of account needs", async ({ page }) => {
-    await page.goto("/retirement");
+    await page.goto("/retirement?tab=details");
     const accounts = page.getByRole("main").locator("#accounts");
     await accounts.getByRole("button", { name: "Edit 401(k) (Demo User)" }).click();
     const kind = accounts.getByLabel("Kind");
@@ -145,7 +145,7 @@ test.describe("retirement page", () => {
   });
 
   test("shows and edits the employer match on its account", async ({ page }) => {
-    await page.goto("/retirement");
+    await page.goto("/retirement?tab=details");
     const accounts = page.getByRole("main").locator("#accounts");
     await expect(accounts.getByText("100% of the first 3%, then 50% of the next 2% of salary")).toBeVisible();
     await accounts.getByRole("button", { name: "Edit match for 401(k) (Demo User)" }).click();
@@ -156,7 +156,7 @@ test.describe("retirement page", () => {
   });
 
   test("lists the pension under income and costs with dates", async ({ page }) => {
-    await page.goto("/retirement");
+    await page.goto("/retirement?tab=details");
     const items = page.getByRole("main").locator("#dated-items");
     await expect(items.getByRole("heading", { name: "Income and costs with dates" })).toBeVisible();
     await expect(items.getByRole("heading", { name: "Pension" })).toBeVisible();
@@ -165,7 +165,7 @@ test.describe("retirement page", () => {
   });
 
   test("suggests spending from transactions without saving it", async ({ page }) => {
-    await page.goto("/retirement");
+    await page.goto("/retirement?tab=details");
     const settings = page.getByRole("main").locator("#plan-settings");
     await settings.getByRole("button", { name: "Edit plan settings" }).click();
     const spending = settings.getByLabel("Yearly spending in retirement");
@@ -191,7 +191,7 @@ test.describe("retirement page", () => {
   });
 
   test("expands the YTD totals form with a box per source", async ({ page }) => {
-    await page.goto("/retirement");
+    await page.goto("/retirement?tab=details");
     const main = page.getByRole("main");
     await expect(main.getByText("Totals come from your logged contributions.")).toBeVisible();
 
@@ -206,6 +206,76 @@ test.describe("retirement page", () => {
 
     await main.getByRole("button", { name: "Cancel" }).click();
     await expect(save).not.toBeVisible();
+  });
+
+  test("opens on the plan and keeps the details in their own tab", async ({ page }) => {
+    await page.goto("/retirement");
+    const main = page.getByRole("main");
+    const tab = (name: string) => main.getByRole("link", { name, exact: true });
+    await expect(tab("Plan")).toHaveAttribute("aria-current", "page");
+    await expect(main.getByRole("heading", { name: "Plan settings" })).toHaveCount(0);
+
+    await tab("Details").click();
+    await expect(page).toHaveURL(/\/retirement\?tab=details$/);
+    await expect(tab("Details")).toHaveAttribute("aria-current", "page");
+    for (const name of [/^Contribution limits \(\d{4}\)/, /^Contributions counting toward/, "People", "Accounts", "Income and costs with dates", "Plan settings"]) {
+      await expect(main.getByRole("heading", { name })).toBeVisible();
+    }
+    await expect(main.getByRole("heading", { name: /^You can both retire/ })).toHaveCount(0);
+  });
+
+  test("stays on Details when another tax year is chosen", async ({ page }) => {
+    await page.goto("/retirement?tab=details");
+    const main = page.getByRole("main");
+    const year = main.getByLabel("Tax year");
+    const earlier = await year.locator("option").last().getAttribute("value");
+    await year.selectOption(earlier!);
+    await expect(page).toHaveURL(new RegExp(`tab=details&year=${earlier}$`));
+    await expect(main.getByRole("heading", { name: `Contribution limits (${earlier})` })).toBeVisible();
+  });
+
+  test("shows another year when its button is pressed, and saves nothing", async ({ page }) => {
+    await page.goto("/retirement");
+    const main = page.getByRole("main");
+    const pressed = main.locator('button[aria-pressed="true"]');
+    const ages = main.locator('[aria-live="polite"] p');
+    await expect(main.locator(".recharts-line")).toHaveCount(1);
+    await expect(pressed).toHaveCount(1);
+    const firstName = (await pressed.getAttribute("aria-label"))!;
+    const firstAges = (await ages.textContent())!;
+    expect(firstName).toMatch(/^\d{4}, \d+% chance the money lasts$/);
+
+    const year = Number(firstName.slice(0, 4)) + 1;
+    const next = main.getByRole("button", { name: new RegExp(`^${year}, `) });
+    await next.click();
+    await expect(next).toHaveAttribute("aria-pressed", "true");
+    await expect(pressed).toHaveCount(1);
+    await expect(ages).toHaveText(new RegExp(`^If you retire in ${year}: ages `));
+    await expect(main.getByRole("heading", { name: `Balance if you retire in ${year}` })).toBeVisible();
+
+    await page.reload();
+    await expect(pressed).toHaveAttribute("aria-label", firstName);
+    await expect(ages).toHaveText(firstAges);
+  });
+
+  test("fits a phone, with six years to choose from", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/retirement");
+    const main = page.getByRole("main");
+    await expect(main.locator(".recharts-line")).toHaveCount(1);
+    await expect(main.locator("button[aria-pressed]:visible")).toHaveCount(6);
+    const spill = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(spill).toBeLessThanOrEqual(0);
+  });
+
+  test("gives each person a timeline with Medicare on it", async ({ page }) => {
+    await page.goto("/retirement");
+    const main = page.getByRole("main");
+    for (const name of ["Demo User", "Alex"]) {
+      const lanes = main.getByRole("group", { name, exact: true });
+      await expect(lanes.getByText("Medicare", { exact: true })).toBeVisible();
+      await expect(lanes.getByRole("listitem").filter({ hasText: /^Medicare, \d{4} to \d{4}$/ })).toHaveCount(1);
+    }
   });
 });
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { confirmReviewAction } from "@/actions/retirement-people";
 import { formatUSDWhole } from "@/lib/money";
@@ -101,9 +102,9 @@ export function ReviewCard({
             {busy ? "Saving..." : "Looks right"}
           </button>
           {!several && (
-            <a href="#people" className="btn-ghost">
+            <Link href="/retirement?tab=details#people" className="btn-ghost">
               Add your partner
-            </a>
+            </Link>
           )}
         </div>
       )}

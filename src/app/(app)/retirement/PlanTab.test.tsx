@@ -1,0 +1,119 @@
+/**
+ * @vitest-environment jsdom
+ */
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import type { RetirementPlanView } from "@/lib/queries/retirement-plan";
+import { answerPlan, shownShift } from "@/lib/retirement-plan/answer";
+import { input, person } from "@/lib/retirement-plan/fixtures";
+import * as simulate from "@/lib/retirement-plan/simulate";
+import type { SimInput } from "@/lib/retirement-plan/types";
+import { PlanTab } from "./PlanTab";
+
+// Recharts draws nothing without a real size, so stand in for it and show what it was given.
+vi.mock("./BalanceChart", () => ({
+  PLOT_LEFT: 78,
+  PLOT_RIGHT: 8,
+  BalanceChart: ({ bands, retireYear, children }: { bands: { p50: number }[]; retireYear: number; children: React.ReactNode }) => (
+    <div>
+      <h2>Balance if you retire in {retireYear}</h2>
+      <output>{bands.at(-1)?.p50}</output>
+      {children}
+    </div>
+  ),
+}));
+vi.mock("@/lib/retirement-plan/simulate", { spy: true });
+
+const saver = (over: Partial<SimInput> = {}) =>
+  input({ planToAge: 90, annualSpending: 20_000, people: [person({ ssMonthlyAtFra: 1_000 })], ...over });
+
+function viewOf(plan: SimInput): RetirementPlanView {
+  const answer = answerPlan(plan);
+  const shift = shownShift(answer);
+  return {
+    status: "ready",
+    input: plan,
+    answer,
+    bands: shift === null ? [] : simulate.simulateBands(plan, shift),
+    earlyAccess: null,
+    accessAccounts: [],
+    capped: [],
+    people: [],
+    scenarios: [],
+    settings: null,
+    items: [],
+    accounts: [],
+    members: [],
+    spendingSuggestion: null,
+    loanSuggestions: [],
+    needsReview: false,
+    spendingSource: null,
+  };
+}
+function show(plan: SimInput) {
+  const view = viewOf(plan);
+  vi.clearAllMocks();
+  render(<PlanTab view={view} canManage />);
+  return view;
+}
+const live = () => document.querySelector("[aria-live=polite]")!;
+const pressed = () => screen.getAllByRole("button").filter((b) => b.getAttribute("aria-pressed") === "true");
+
+beforeEach(() => vi.clearAllMocks());
+
+describe("PlanTab", () => {
+  // A browser can round differently from the server, so its numbers mustn't replace the first answer.
+  it("draws the server's answer without calculating anything", () => {
+    const view = show(saver());
+    expect(simulate.simulateBands).not.toHaveBeenCalled();
+    expect(simulate.simulateOdds).not.toHaveBeenCalled();
+    expect(screen.getByRole("status").textContent).toBe(String(view.bands.at(-1)?.p50));
+    expect(pressed()).toHaveLength(1);
+  });
+
+  it("redraws everything for another year, and goes back when it is pressed again", () => {
+    show(saver());
+    const before = { live: live().textContent, title: screen.getByText(/^Balance if/).textContent, first: pressed()[0] };
+    const work = () => within(screen.getByRole("group", { name: "Alex" })).getAllByRole("listitem")[0].textContent;
+    const firstWork = work();
+
+    const other = screen.getAllByRole("button").find((b) => b !== before.first && /^20[34]/.test(b.getAttribute("aria-label")!))!;
+    const year = other.getAttribute("aria-label")!.slice(0, 4);
+    fireEvent.click(other);
+
+    expect(pressed()).toEqual([other]);
+    expect(live().textContent).toContain(`If you retire in ${year}: age ${Number(year) - 1967}. The money lasts to 90 in`);
+    expect(screen.getByText(/^Balance if/).textContent).toBe(`Balance if you retire in ${year}`);
+    expect(work()).not.toBe(firstWork);
+
+    fireEvent.click(other);
+    expect(pressed()).toEqual([before.first]);
+    expect(live().textContent).toBe(before.live);
+  });
+
+  it("says what would make the planned year safe", () => {
+    const view = viewOf(saver());
+    view.answer = { ...view.answer!, planned: { year: 2041, shift: 0, odds: 70 }, extraMonthlyForPlanned: 1_250 };
+    const { rerender } = render(<PlanTab view={view} canManage />);
+    expect(screen.getByText("Saving $1,250 more a month would make 2041 safe.")).toBeTruthy();
+
+    // Extra savings are ignored once contributions stop, so the advice would be wrong.
+    rerender(<PlanTab view={{ ...view, input: { ...view.input!, stopContributing: true } }} canManage />);
+    expect(screen.queryByText(/would make 2041 safe/)).toBeNull();
+  });
+
+  it("offers no years or help when everyone is retired", () => {
+    show(saver({ people: [person({ birthYear: 1957 })] }));
+    expect(screen.getByRole("heading", { name: /^Your money lasts to 90/ })).toBeTruthy();
+    expect(screen.queryAllByRole("button")).toEqual([]);
+    expect(screen.queryByText("What would help")).toBeNull();
+  });
+
+  it("shows only what is missing when there is no answer", () => {
+    show(saver({ annualSpending: 0 }));
+    expect(screen.getByRole("link", { name: "Go to Plan settings" }).getAttribute("href")).toBe("/retirement?tab=details#plan-settings");
+    expect(screen.queryByText(/^Balance if/)).toBeNull();
+    expect(screen.queryByRole("group")).toBeNull();
+  });
+});

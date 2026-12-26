@@ -12,7 +12,7 @@ import {
   type AccountKind,
   type LimitGroup,
 } from "@/lib/retirement-plan/account-kinds";
-import { answerPlan, type PlanAnswer } from "@/lib/retirement-plan/answer";
+import { answerPlan, shownShift, type PlanAnswer } from "@/lib/retirement-plan/answer";
 import {
   buildContributions,
   type OwnedMatch,
@@ -457,12 +457,4 @@ function buildInput({
     },
     capped,
   };
-}
-
-/** How far the year on show is from the planned one, or null when there is no answer to draw. */
-function shownShift({ state, years }: PlanAnswer): number | null {
-  if (state.kind === "missing") return null;
-  if (state.kind === "safe") return state.shift;
-  if (state.kind === "now") return years[0].shift;
-  return 0;
 }

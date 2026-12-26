@@ -47,7 +47,16 @@ function BalanceTooltip({ active, payload }: { active?: boolean; payload?: { pay
   );
 }
 
-export function BalanceChart({ bands, retireYear }: { bands: BandPoint[]; retireYear: number | null }) {
+export function BalanceChart({
+  bands,
+  retireYear,
+  children,
+}: {
+  bands: BandPoint[];
+  retireYear: number | null;
+  /** Drawn under the plot, sharing its years. */
+  children?: React.ReactNode;
+}) {
   const theme = useChartTheme();
   const reducedMotion = usePrefersReducedMotion();
   const mounted = useMounted();
@@ -87,6 +96,7 @@ export function BalanceChart({ bands, retireYear }: { bands: BandPoint[]; retire
           </ResponsiveContainer>
         )}
       </div>
+      {children}
     </div>
   );
 }

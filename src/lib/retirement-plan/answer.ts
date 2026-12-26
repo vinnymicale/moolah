@@ -106,6 +106,14 @@ export function answerPlan(input: SimInput): PlanAnswer {
   };
 }
 
+/** How far the year on show is from the planned one, or null when there is no answer to draw. */
+export function shownShift({ state, years }: PlanAnswer): number | null {
+  if (state.kind === "missing") return null;
+  if (state.kind === "safe") return state.shift;
+  if (state.kind === "now") return years[0].shift;
+  return 0;
+}
+
 /** A window of `count` years around the one the headline is about. */
 export function yearStrip(answer: PlanAnswer, count: number): YearOdds[] {
   const { state, planned, years } = answer;

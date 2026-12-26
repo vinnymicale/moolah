@@ -1,7 +1,14 @@
 // The words around the retirement answer, kept apart from the components so they can be tested.
 
 import { formatUSDWhole } from "@/lib/money";
-import { agesIn, formatOdds, type AnswerState, type PlanAnswer } from "@/lib/retirement-plan/answer";
+import {
+  agesIn,
+  formatOdds,
+  shownShift,
+  type AnswerState,
+  type PlanAnswer,
+  type YearOdds,
+} from "@/lib/retirement-plan/answer";
 import type { EarlyAccess } from "@/lib/retirement-plan/early-access";
 import { PLAN_DEFAULTS, type SimInput } from "@/lib/retirement-plan/types";
 
@@ -36,9 +43,9 @@ export function agesText(ages: number[]): string {
   return `${ages.length === 1 ? "age" : "ages"} ${joinWithAnd(ages.map(String))}`;
 }
 
-/** The lines under the headline, most important first. */
-export function detailLines(input: SimInput, answer: PlanAnswer): string[] {
-  const { state, planned, cautious } = answer;
+/** The lines under the headline, most important first. A picked year takes over the first line. */
+export function detailLines(input: SimInput, answer: PlanAnswer, picked: YearOdds | null = null): string[] {
+  const { state, planned, cautious, extraMonthlyForPlanned } = answer;
   const ages = (year: number) => agesText(agesIn(input, year).map((p) => p.age));
   const sentence = (text: string) => `${text[0].toUpperCase()}${text.slice(1)}.`;
 
@@ -46,19 +53,23 @@ export function detailLines(input: SimInput, answer: PlanAnswer): string[] {
   // The headline already gives the odds.
   if (state.kind === "retired") return [sentence(ages(input.startYear))];
 
+  const lasts = (odds: number) => `The money lasts to ${input.planToAge} in ${formatOdds(odds)} of simulated markets.`;
   const lines: string[] = [];
+  if (picked) lines.push(`If you retire in ${picked.year}: ${ages(picked.year)}. ${lasts(picked.odds)}`);
   if (state.kind === "none") {
-    lines.push(
-      `The best odds are ${formatOdds(state.bestOdds)}, retiring in ${state.bestYear} at ${ages(state.bestYear)}.`,
-    );
-    if (state.extraMonthly !== null) {
+    if (!picked) {
+      lines.push(
+        `The best odds are ${formatOdds(state.bestOdds)}, retiring in ${state.bestYear} at ${ages(state.bestYear)}.`,
+      );
+    }
+    // "What would help" already gives the amount for the planned year.
+    const alreadySaid = planned?.year === state.bestYear && extraMonthlyForPlanned !== null;
+    if (state.extraMonthly !== null && !alreadySaid) {
       lines.push(`Saving about ${formatUSDWhole(state.extraMonthly)} more a month would make ${state.bestYear} safe.`);
     }
-  } else {
+  } else if (!picked) {
     const year = state.kind === "safe" ? state.year : input.startYear;
-    lines.push(
-      `${sentence(ages(year))} The money lasts to ${input.planToAge} in ${formatOdds(state.odds)} of simulated markets.`,
-    );
+    lines.push(`${sentence(ages(year))} ${lasts(state.odds)}`);
   }
   if (planned) lines.push(`Your plan is ${planned.year}: ${formatOdds(planned.odds)}.`);
   if (cautious) lines.push(`More cautious: ${cautious.year}, ${formatOdds(cautious.odds)}`);
@@ -69,20 +80,13 @@ export function detailLines(input: SimInput, answer: PlanAnswer): string[] {
  * The retirement the chart and warnings describe: the headline year, or the
  * planned one when no year is safe. Null when there is no answer.
  */
-export function shownRetirement(
-  input: SimInput,
-  { state, planned, years }: PlanAnswer,
-): { year: number | null; shift: number } | null {
-  switch (state.kind) {
-    case "missing":
-      return null;
-    case "safe":
-      return { year: state.year, shift: state.shift };
-    case "now":
-      return { year: input.startYear, shift: years[0].shift };
-    default:
-      return { year: planned?.year ?? null, shift: 0 };
-  }
+export function shownRetirement(input: SimInput, answer: PlanAnswer): { year: number | null; shift: number } | null {
+  const { state, planned } = answer;
+  const shift = shownShift(answer);
+  if (shift === null) return null;
+  if (state.kind === "safe") return { year: state.year, shift };
+  if (state.kind === "now") return { year: input.startYear, shift };
+  return { year: planned?.year ?? null, shift };
 }
 
 /** `year` is given when the headline doesn't already name it. */

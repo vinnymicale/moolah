@@ -53,3 +53,14 @@ it("keeps that note for two people", () => {
   render(<AnswerHeader input={input({ people })} answer={answer(safe)} earlyAccess={null} />);
   expect(screen.getByText("This doesn't check what happens if one person dies early.")).toBeTruthy();
 });
+
+// Warnings differ by year, so anything below them would jump as years are pressed.
+it("keeps what it is given above the warnings", () => {
+  render(
+    <AnswerHeader input={input({ people: [sam] })} answer={answer(safe)} earlyAccess={gap}>
+      <button>2029</button>
+    </AnswerHeader>,
+  );
+  const after = screen.getByRole("button").compareDocumentPosition(screen.getByRole("list"));
+  expect(after & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});

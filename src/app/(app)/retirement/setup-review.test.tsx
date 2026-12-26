@@ -174,7 +174,9 @@ describe("ReviewCard", () => {
     show();
     expect(screen.getByText(/came from your salary/)).toBeTruthy();
     expect(screen.getByText(/401\(k\), Sam/)).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Add your partner" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Add your partner" }).getAttribute("href")).toBe(
+      "/retirement?tab=details#people",
+    );
     press("Looks right");
     await waitFor(() => expect(refresh).toHaveBeenCalled());
   });

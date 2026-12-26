@@ -67,6 +67,23 @@ describe("detailLines", () => {
     ]);
   });
 
+  // "What would help" says the same thing about the planned year.
+  it("doesn't repeat the amount when the best year is the planned one", () => {
+    const planned = { year: 2058, shift: 0, odds: 62.9 };
+    expect(detailLines(couple, answer(none(1250), { planned, extraMonthlyForPlanned: 1250 }))).toEqual([
+      "The best odds are 62%, retiring in 2058 at ages 72 and 70.",
+      "Your plan is 2058: 62%.",
+    ]);
+  });
+
+  it("opens with another year once one is picked", () => {
+    const lines = detailLines(couple, answer(safe), { year: 2045, shift: -1, odds: 89.9 });
+    expect(lines).toEqual([
+      "If you retire in 2045: ages 59 and 57. The money lasts to 95 in 89% of simulated markets.",
+      "Your plan is 2046: 94%.",
+    ]);
+  });
+
   it("gives only the best odds when no amount was found", () => {
     expect(detailLines(couple, answer(none(null), { planned: null }))).toEqual([
       "The best odds are 62%, retiring in 2058 at ages 72 and 70.",

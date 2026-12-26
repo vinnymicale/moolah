@@ -1,5 +1,6 @@
+import Link from "next/link";
 import { Info, TriangleAlert } from "lucide-react";
-import { assumptionLine, stopsBeforeClaiming, type PlanAnswer } from "@/lib/retirement-plan/answer";
+import { assumptionLine, stopsBeforeClaiming, type PlanAnswer, type YearOdds } from "@/lib/retirement-plan/answer";
 import type { EarlyAccess } from "@/lib/retirement-plan/early-access";
 import type { SimInput } from "@/lib/retirement-plan/types";
 import { CAPPED_TEXT, detailLines, earlyAccessText, headline, shownRetirement, stopWorkText } from "./answer-copy";
@@ -7,23 +8,30 @@ import { CAPPED_TEXT, detailLines, earlyAccessText, headline, shownRetirement, s
 export function AnswerHeader({
   input,
   answer,
+  picked = null,
   earlyAccess,
   capped = false,
   action,
+  children,
 }: {
   input: SimInput;
   answer: PlanAnswer;
+  /** Another year being looked at. The headline stays on the answer. */
+  picked?: YearOdds | null;
   earlyAccess: EarlyAccess | null;
   capped?: boolean;
   action?: React.ReactNode;
+  /** Goes above the warnings, which come and go with the year being shown and would move it. */
+  children?: React.ReactNode;
 }) {
   const { state } = answer;
-  const shown = shownRetirement(input, answer);
-  const [lead, ...rest] = detailLines(input, answer);
+  const shown = picked ?? shownRetirement(input, answer);
+  const [lead, ...rest] = detailLines(input, answer, picked);
   const stopping = shown ? stopsBeforeClaiming(input, shown.shift) : [];
 
-  // With no safe year these describe the planned one, not the year with the best odds.
-  const warnedYear = state.kind === "none" ? (shown?.year ?? null) : null;
+  // These describe the year being shown, which the headline doesn't name when another
+  // was picked, or when no year is safe and it's the planned one.
+  const warnedYear = picked || state.kind === "none" ? (shown?.year ?? null) : null;
   const warnings = [
     earlyAccess && earlyAccessText(earlyAccess, warnedYear),
     stopping.length > 0 && stopWorkText(stopping, warnedYear),
@@ -33,22 +41,24 @@ export function AnswerHeader({
   return (
     <section className="card mb-5 p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <h2 className="font-display text-3xl font-semibold tracking-tight md:text-4xl">
-          {headline(state, input.people.length, input.planToAge)}
-        </h2>
+        <div aria-live="polite">
+          <h2 className="font-display text-3xl font-semibold tracking-tight md:text-4xl">
+            {headline(state, input.people.length, input.planToAge)}
+          </h2>
+          {lead && <p className="mt-2">{lead}</p>}
+        </div>
         {action}
       </div>
 
       {state.kind === "missing" ? (
-        <a
-          href={state.field === "spending" ? "#plan-settings" : "#people"}
+        <Link
+          href={`/retirement?tab=details#${state.field === "spending" ? "plan-settings" : "people"}`}
           className="mt-3 inline-block text-sm underline underline-offset-4"
         >
           {state.field === "spending" ? "Go to Plan settings" : "Go to People"}
-        </a>
+        </Link>
       ) : (
         <>
-          {lead && <p className="mt-2">{lead}</p>}
           {rest.length > 0 && (
             <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm">
               {rest.map((line) => (
@@ -64,6 +74,8 @@ export function AnswerHeader({
           )}
         </>
       )}
+
+      {children}
 
       {warnings.length > 0 && (
         <ul className="mt-4 space-y-2">
