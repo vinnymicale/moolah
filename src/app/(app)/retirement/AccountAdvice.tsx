@@ -58,7 +58,7 @@ export function AccountAdvice({ advice, name }: { advice: AccountAdviceData; nam
       {advice.isFallbackYear && (
         <p className="mt-4 flex items-start gap-2 rounded-lg border border-line bg-surface2 px-3 py-2 text-sm text-muted">
           <TriangleAlert size={16} className="mt-0.5 shrink-0" />
-          The IRS hasn&apos;t published limits for this year yet, so the nearest year&apos;s figures are used.
+          The app has no IRS limits for this year, so these are the nearest year&apos;s figures.
         </p>
       )}
 

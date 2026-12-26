@@ -181,8 +181,8 @@ describe("ReviewCard", () => {
     await waitFor(() => expect(refresh).toHaveBeenCalled());
   });
 
-  it("says that spending from transactions includes loan payments", () => {
-    const note = /It includes loan payments\. If you add a loan as a cost with an end date, take it out of yearly spending\./;
+  it("says that loan payments found in transactions are part of the spending", () => {
+    const note = /Loan payments found in your transactions are included\. If you add a loan as a cost with an end date, take it out of yearly spending\./;
     show({ spendingSource: "transactions" });
     expect(screen.getByText(note)).toBeTruthy();
     cleanup();

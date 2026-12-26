@@ -122,11 +122,13 @@ export function ContributionLimits({
 
       {people.some((p) => p.limits.isFallbackYear) && (
         <p className="mt-3 text-xs text-muted">
-          Figures use the most recent published limits.
+          The app has no IRS limits for this year, so these are the nearest year&apos;s figures.
         </p>
       )}
 
       <YtdContributionForm
+        // A fresh form for each year, so one year's totals can't be saved under another.
+        key={taxYear}
         accounts={accounts}
         ytdContributions={ytdContributions}
         year={taxYear}
