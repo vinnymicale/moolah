@@ -65,7 +65,7 @@ test("saved filters follow the login to another browser", async ({ page, browser
   await page.goto("/transactions?amin=5&amax=20");
   await expect.poll(() => page.evaluate(() => localStorage.getItem("txnSavedFilters"))).toBe("[]");
 
-  await page.getByTitle("Save this filter combination").click();
+  await page.getByRole("main").getByTitle("Save this filter combination").click();
   await page.getByRole("dialog").getByRole("textbox").fill(`Small ${STAMP}`);
   await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("dialog")).toBeHidden();
@@ -74,10 +74,15 @@ test("saved filters follow the login to another browser", async ({ page, browser
   const elsewhere = await other.newPage();
   await signIn(elsewhere);
   await elsewhere.goto("/transactions");
-  const picker = elsewhere.locator("select").filter({ hasText: "Saved filters" });
+  // While a page streams in, the server's hidden copy of it can sit outside main
+  // for a moment after the real one appears.
+  const picker = elsewhere.getByRole("main").getByLabel("Apply a saved filter");
   await expect(picker.locator("option", { hasText: `Browser ${STAMP}` })).toHaveCount(1);
-  await picker.selectOption({ label: `Small ${STAMP}` });
-  await expect(elsewhere).toHaveURL(/amin=5/);
+  // Retry the choice in case it lands before hydration.
+  await expect(async () => {
+    await picker.selectOption({ label: `Small ${STAMP}` });
+    await expect(elsewhere).toHaveURL(/amin=5/, { timeout: 1000 });
+  }).toPass();
   await expect(elsewhere).toHaveURL(/amax=20/);
   await other.close();
 });
