@@ -85,7 +85,8 @@ export default async function RetirementPage({
   }
 
   return (
-    <div className="stagger page-shell">
+    // The scenario panel is fixed, so the page leaves space for it: beside it on desktop, below on a phone.
+    <div className="stagger page-shell max-lg:has-data-scenario-panel:pb-[55vh] lg:has-data-scenario-panel:pr-96">
       <PageHeader title="Retirement" subtitle="Plan for the long game." />
 
       <div className="mb-5 flex w-fit gap-1 rounded-lg border border-line bg-surface2 p-1 text-sm">

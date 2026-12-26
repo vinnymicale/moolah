@@ -5,12 +5,18 @@ import type { EarlyAccess } from "@/lib/retirement-plan/early-access";
 import type { SimInput } from "@/lib/retirement-plan/types";
 import { CAPPED_TEXT, detailLines, earlyAccessText, headline, shownRetirement, stopWorkText } from "./answer-copy";
 
+/** Marks numbers that come from a scenario rather than the plan. */
+export function ScenarioLabel() {
+  return <span className="chip mb-2 border border-line bg-surface2">Scenario</span>;
+}
+
 export function AnswerHeader({
   input,
   answer,
   picked = null,
   earlyAccess,
   capped = false,
+  comparison = null,
   action,
   children,
 }: {
@@ -20,13 +26,15 @@ export function AnswerHeader({
   picked?: YearOdds | null;
   earlyAccess: EarlyAccess | null;
   capped?: boolean;
+  /** Set while a scenario is on show: the plan's own answer, to compare it with. */
+  comparison?: string | null;
   action?: React.ReactNode;
   /** Goes above the warnings, which come and go with the year being shown and would move it. */
   children?: React.ReactNode;
 }) {
   const { state } = answer;
   const shown = picked ?? shownRetirement(input, answer);
-  const [lead, ...rest] = detailLines(input, answer, picked);
+  const [lead, ...rest] = detailLines(input, answer, picked, comparison !== null);
   const stopping = shown ? stopsBeforeClaiming(input, shown.shift) : [];
 
   // These describe the year being shown, which the headline doesn't name when another
@@ -39,9 +47,11 @@ export function AnswerHeader({
   ].filter((text): text is string => Boolean(text));
 
   return (
-    <section className="card mb-5 p-5">
+    // The margin clears the phone's top bar when a scenario scrolls this into view.
+    <section className="card mb-5 scroll-mt-20 p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div aria-live="polite">
+          {comparison && <ScenarioLabel />}
           <h2 className="font-display text-3xl font-semibold tracking-tight md:text-4xl">
             {headline(state, input.people.length, input.planToAge)}
           </h2>
@@ -49,6 +59,8 @@ export function AnswerHeader({
         </div>
         {action}
       </div>
+
+      {comparison && <p className="mt-2 text-sm font-medium">{comparison}</p>}
 
       {state.kind === "missing" ? (
         <Link

@@ -96,6 +96,25 @@ describe("ScenarioPanel", () => {
     expect(screen.getAllByRole("slider", { name: "Social Security claiming age" })).toHaveLength(2);
   });
 
+  it("leaves out controls that no longer do anything for someone", () => {
+    const at = (birthYear: number) => person({ birthYear, retireAge: 72, claimAge: 67 });
+    const { unmount } = render(<ScenarioPanel plan={plan({ people: [at(1960)] })} overrides={{}} onChange={vi.fn()} onClose={vi.fn()} />);
+    expect(group("Alex").getAllByRole("slider").map((s) => s.getAttribute("aria-label"))).toEqual(["Retirement age"]);
+    unmount();
+
+    // 65 this year: on Medicare, not yet claiming.
+    render(<ScenarioPanel plan={plan({ people: [at(1962)] })} overrides={{}} onChange={vi.fn()} onClose={vi.fn()} />);
+    expect(group("Alex").getAllByRole("slider").map((s) => s.getAttribute("aria-label"))).toEqual([
+      "Retirement age",
+      "Social Security claiming age",
+    ]);
+  });
+
+  it("leaves out a person with nothing to change", () => {
+    show(plan({ people: [alex, person({ id: "b", name: "Sam", birthYear: 1950, salary: 0 })] }));
+    expect(screen.queryByRole("group", { name: "Sam" })).toBeNull();
+  });
+
   it("keeps the retirement age control when the scenario retires someone today", () => {
     show(plan());
     const age = slider("Retirement age", group("Alex"));
@@ -170,17 +189,17 @@ describe("ScenarioPanel", () => {
     expect(onChange).toHaveBeenLastCalledWith({ items: { i1: false, i2: true } });
   });
 
-  it("starts from stopping contributions, which switches off extra savings", () => {
+  it("stops contributions, which switches off extra savings, and keeps other changes", () => {
     const { onChange } = show(plan(), { annualSpending: 50_000 });
     press("Stop contributing today");
-    expect(onChange).toHaveBeenLastCalledWith({ stopContributing: true });
+    expect(onChange).toHaveBeenLastCalledWith({ annualSpending: 50_000, stopContributing: true });
     expect(slider("Extra saved per month").disabled).toBe(true);
     expect(field("Extra saved per month").disabled).toBe(true);
     expect(screen.getByText("Not used while contributions are stopped.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Stop contributing today" }).getAttribute("aria-pressed")).toBe("true");
 
-    press("Current plan");
-    expect(onChange).toHaveBeenLastCalledWith({});
+    press("Stop contributing today");
+    expect(onChange).toHaveBeenLastCalledWith({ annualSpending: 50_000 });
     expect(slider("Extra saved per month").disabled).toBe(false);
   });
 

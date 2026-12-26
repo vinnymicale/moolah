@@ -153,9 +153,9 @@ export function ScenarioPanel({
 
   const change = (next: ScenarioOverrides) => onChange(pruneOverrides(plan, { ...overrides, ...next }));
 
-  function startFrom(start: ScenarioOverrides) {
+  function reset() {
     setCutHeldOpen(false);
-    onChange(start);
+    onChange({});
   }
 
   function changePerson(id: string, next: Partial<Pick<SimPerson, "retireAge" | "claimAge" | "healthcarePre65">>) {
@@ -172,6 +172,8 @@ export function ScenarioPanel({
   return (
     <aside
       aria-labelledby={headingId}
+      // The page makes room for whatever carries this.
+      data-scenario-panel
       className="fixed inset-x-0 bottom-0 z-50 flex max-h-[55vh] flex-col rounded-t-2xl border-t border-line bg-surface shadow-overlay lg:left-auto lg:top-0 lg:max-h-none lg:w-96 lg:rounded-none lg:border-l lg:border-t-0"
     >
       <div className="border-b border-line px-4 py-3">
@@ -187,27 +189,23 @@ export function ScenarioPanel({
       </div>
 
       <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain px-4 py-4">
-        <Group title="Start from">
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className={stopped ? "btn-ghost" : "btn-primary"} aria-pressed={!stopped} onClick={() => startFrom({})}>
-              Current plan
-            </button>
-            <button
-              type="button"
-              className={stopped ? "btn-primary" : "btn-ghost"}
-              aria-pressed={stopped}
-              onClick={() => startFrom({ stopContributing: true })}
-            >
-              Stop contributing today
-            </button>
-          </div>
-        </Group>
+        <button
+          type="button"
+          className={stopped ? "btn-primary" : "btn-ghost"}
+          aria-pressed={stopped}
+          onClick={() => change({ stopContributing: !stopped })}
+        >
+          Stop contributing today
+        </button>
 
         {plan.people.map((person, index) => {
           const tried = scenario.people[index];
           const age = plan.startYear - person.birthYear;
           // Judged on the plan, so the control stays when the scenario retires them today.
           const canMoveRetirement = person.salary > 0 && person.retireAge > age;
+          const canMoveClaiming = person.claimAge > age;
+          const paysBefore65 = age < 65;
+          if (!canMoveRetirement && !canMoveClaiming && !paysBefore65) return null;
           return (
             <Group key={person.id} title={person.name}>
               {canMoveRetirement && (
@@ -220,20 +218,24 @@ export function ScenarioPanel({
                   onChange={(retireAge) => changePerson(person.id, { retireAge })}
                 />
               )}
-              <SliderField
-                label="Social Security claiming age"
-                value={tried.claimAge}
-                range={{ min: 62, max: 70, step: 1 }}
-                whole
-                onChange={(claimAge) => changePerson(person.id, { claimAge })}
-              />
-              <SliderField
-                label="Healthcare before 65, per year"
-                value={tried.healthcarePre65}
-                range={widen({ min: 0, max: 40_000, step: 500 }, person.healthcarePre65, tried.healthcarePre65)}
-                format={dollars}
-                onChange={(healthcarePre65) => changePerson(person.id, { healthcarePre65 })}
-              />
+              {canMoveClaiming && (
+                <SliderField
+                  label="Social Security claiming age"
+                  value={tried.claimAge}
+                  range={{ min: 62, max: 70, step: 1 }}
+                  whole
+                  onChange={(claimAge) => changePerson(person.id, { claimAge })}
+                />
+              )}
+              {paysBefore65 && (
+                <SliderField
+                  label="Healthcare before 65, per year"
+                  value={tried.healthcarePre65}
+                  range={widen({ min: 0, max: 40_000, step: 500 }, person.healthcarePre65, tried.healthcarePre65)}
+                  format={dollars}
+                  onChange={(healthcarePre65) => changePerson(person.id, { healthcarePre65 })}
+                />
+              )}
             </Group>
           );
         })}
@@ -302,7 +304,7 @@ export function ScenarioPanel({
       </div>
 
       <div className="flex flex-wrap gap-2 border-t border-line px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
-        <button type="button" className="btn-ghost" onClick={() => startFrom({})}>
+        <button type="button" className="btn-ghost" onClick={reset}>
           Reset
         </button>
       </div>

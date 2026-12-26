@@ -9,6 +9,7 @@ import type { BandPoint } from "@/lib/retirement-plan/simulate";
 import { useChartTheme } from "@/lib/useChartTheme";
 import { useMounted } from "@/lib/useMounted";
 import { usePrefersReducedMotion } from "@/lib/usePrefersReducedMotion";
+import { ScenarioLabel } from "./AnswerHeader";
 
 // Space beside the plot. The timeline under the chart uses the same, so its years line up.
 export const PLOT_LEFT = 78;
@@ -50,19 +51,24 @@ function BalanceTooltip({ active, payload }: { active?: boolean; payload?: { pay
 export function BalanceChart({
   bands,
   retireYear,
+  isScenario = false,
   children,
 }: {
   bands: BandPoint[];
   retireYear: number | null;
+  isScenario?: boolean;
   /** Drawn under the plot, sharing its years. */
   children?: React.ReactNode;
 }) {
   const theme = useChartTheme();
   const reducedMotion = usePrefersReducedMotion();
   const mounted = useMounted();
+  // Restarting the animation on every step of a drag would leave the chart behind the slider.
+  const animate = !reducedMotion && !isScenario;
 
   return (
     <div className="card mb-5 p-4">
+      {isScenario && <ScenarioLabel />}
       <h2 className="text-sm font-semibold">
         {retireYear === null ? "Balance over time" : `Balance if you retire in ${retireYear}`}
       </h2>
@@ -85,9 +91,9 @@ export function BalanceChart({
               <Legend wrapperStyle={{ fontSize: 12 }}
                 formatter={(name: string) => <span className="text-text">{name}</span>} />
               <Area type="monotone" dataKey={(p: BandPoint) => [p.p10, p.p90]} name="Likely range" stroke="none"
-                fill={RANGE_FILL} fillOpacity={1} legendType="square" activeDot={false} isAnimationActive={!reducedMotion} />
+                fill={RANGE_FILL} fillOpacity={1} legendType="square" activeDot={false} isAnimationActive={animate} />
               <Line type="monotone" dataKey="p50" name="Middle outcome" stroke={INK} strokeWidth={2.5} dot={false}
-                legendType="plainline" activeDot={{ r: 5 }} isAnimationActive={!reducedMotion} />
+                legendType="plainline" activeDot={{ r: 5 }} isAnimationActive={animate} />
               {retireYear !== null && (
                 <ReferenceLine x={retireYear} stroke={theme.axis} strokeDasharray="3 3"
                   label={{ value: "Retire", position: "top", fill: theme.axis, fontSize: 11 }} />

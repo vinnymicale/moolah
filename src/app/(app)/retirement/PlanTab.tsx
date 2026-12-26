@@ -1,15 +1,17 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { formatUSDWhole } from "@/lib/money";
 import type { RetirementPlanView } from "@/lib/queries/retirement-plan";
-import type { PlanAnswer } from "@/lib/retirement-plan/answer";
+import { answerPlan, type PlanAnswer } from "@/lib/retirement-plan/answer";
 import { earlyAccessGap } from "@/lib/retirement-plan/early-access";
+import { applyOverrides, pruneOverrides, type ScenarioOverrides } from "@/lib/retirement-plan/scenario";
 import { simulateBands } from "@/lib/retirement-plan/simulate";
 import type { SimInput } from "@/lib/retirement-plan/types";
 import { AnswerHeader } from "./AnswerHeader";
-import { shownRetirement } from "./answer-copy";
+import { planLine, shownRetirement } from "./answer-copy";
 import { BalanceChart } from "./BalanceChart";
+import { ScenarioPanel } from "./ScenarioPanel";
 import { Timeline } from "./Timeline";
 import { YearStrip } from "./YearStrip";
 
@@ -19,7 +21,30 @@ export function PlanTab({ view }: { view: RetirementPlanView; canManage: boolean
   return <Plan view={view} input={input} answer={answer} />;
 }
 
-function Plan({ view, input, answer }: { view: RetirementPlanView; input: SimInput; answer: PlanAnswer }) {
+/**
+ * What the page is showing: the plan, or the plan with a scenario's changes.
+ * `overrides` is null when no scenario is open. With nothing changed the
+ * server's own answer stands.
+ */
+function useShownPlan(plan: SimInput, planAnswer: PlanAnswer, overrides: ScenarioOverrides | null) {
+  return useMemo(() => {
+    const changes = overrides && pruneOverrides(plan, overrides);
+    if (!changes || Object.keys(changes).length === 0) return { input: plan, answer: planAnswer, changed: false };
+    const input = applyOverrides(plan, changes);
+    return { input, answer: answerPlan(input), changed: true };
+  }, [plan, planAnswer, overrides]);
+}
+
+function Plan({ view, input: plan, answer: planAnswer }: { view: RetirementPlanView; input: SimInput; answer: PlanAnswer }) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [panelOpen, setPanelOpen] = useState(false);
+  /** Kept while the panel is closed, so a stray Escape loses nothing. */
+  const [overrides, setOverrides] = useState<ScenarioOverrides>({});
+  // The label waits along with the numbers, so a scenario is never shown as the plan.
+  const shownOverrides = useDeferredValue(panelOpen ? overrides : null);
+  const isScenario = shownOverrides !== null;
+  const { input, answer, changed } = useShownPlan(plan, planAnswer, shownOverrides);
+
   /** Null shows the answer's own year. */
   const [selectedShift, setSelectedShift] = useState<number | null>(null);
 
@@ -29,16 +54,41 @@ function Plan({ view, input, answer }: { view: RetirementPlanView; input: SimInp
   const shown = picked ?? shownRetirement(input, answer);
 
   // The server's numbers stay until another year is picked, so loading never redraws them.
+  const shownShift = shown?.shift ?? null;
+  const usesServer = shownShift === null || (pickedShift === null && !changed);
   const { bands, earlyAccess } = useMemo(
     () =>
-      pickedShift === null
+      usesServer
         ? { bands: view.bands, earlyAccess: view.earlyAccess }
         : {
-            bands: simulateBands(input, pickedShift),
-            earlyAccess: earlyAccessGap(input, view.accessAccounts, pickedShift),
+            bands: simulateBands(input, shownShift),
+            earlyAccess: earlyAccessGap(input, view.accessAccounts, shownShift),
           },
-    [input, pickedShift, view.accessAccounts, view.bands, view.earlyAccess],
+    [input, usesServer, shownShift, view.accessAccounts, view.bands, view.earlyAccess],
   );
+
+  // On a phone the panel covers the bottom of the screen, so bring the answer above it.
+  useEffect(() => {
+    if (panelOpen && window.matchMedia?.("(width < 64rem)").matches) {
+      triggerRef.current?.closest("section")?.scrollIntoView();
+    }
+  }, [panelOpen]);
+
+  // A picked year is counted from the planned one, which a scenario can move.
+  const changeScenario = (next: ScenarioOverrides) => {
+    setSelectedShift(null);
+    setOverrides(next);
+  };
+  const closePanel = useCallback(() => {
+    setSelectedShift(null);
+    setPanelOpen(false);
+    triggerRef.current?.focus({ preventScroll: true });
+  }, []);
+  const togglePanel = () => {
+    if (panelOpen) return closePanel();
+    setSelectedShift(null);
+    setPanelOpen(true);
+  };
 
   function select(shift: number) {
     const answersOwn = shift === shownRetirement(input, answer)?.shift;
@@ -55,11 +105,28 @@ function Plan({ view, input, answer }: { view: RetirementPlanView; input: SimInp
         picked={picked}
         earlyAccess={earlyAccess}
         capped={view.capped.length > 0}
+        comparison={isScenario ? planLine(plan, planAnswer) : null}
+        action={
+          planAnswer.state.kind !== "missing" && (
+            <button
+              ref={triggerRef}
+              type="button"
+              className="btn-ghost"
+              aria-expanded={panelOpen}
+              onClick={togglePanel}
+            >
+              Try a scenario
+            </button>
+          )
+        }
       >
         <YearStrip answer={answer} selectedShift={shown?.shift ?? null} onSelect={select} />
       </AnswerHeader>
+      {panelOpen && planAnswer.state.kind !== "missing" && (
+        <ScenarioPanel plan={plan} overrides={overrides} onChange={changeScenario} onClose={closePanel} />
+      )}
       {shown && bands.length > 0 && (
-        <BalanceChart bands={bands} retireYear={shown.year}>
+        <BalanceChart bands={bands} retireYear={shown.year} isScenario={isScenario}>
           <Timeline input={input} shift={shown.shift} />
         </BalanceChart>
       )}

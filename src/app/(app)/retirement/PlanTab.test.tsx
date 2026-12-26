@@ -103,10 +103,83 @@ describe("PlanTab", () => {
     expect(screen.queryByText(/would make 2041 safe/)).toBeNull();
   });
 
+  describe("trying a scenario", () => {
+    const trigger = () => screen.getByRole("button", { name: "Try a scenario" });
+    const panel = () => screen.queryByRole("complementary", { name: "Try a scenario" });
+    const spend = (value: string) =>
+      fireEvent.change(screen.getByRole("textbox", { name: "Yearly spending" }), { target: { value } });
+    const answerText = () => live().querySelector("h2")!.textContent;
+
+    it("keeps the server's numbers until something changes", () => {
+      show(saver());
+      fireEvent.click(trigger());
+      expect(panel()).toBeTruthy();
+      expect(simulate.simulateBands).not.toHaveBeenCalled();
+      expect(simulate.simulateOdds).not.toHaveBeenCalled();
+    });
+
+    it("shows the scenario everywhere, labelled, beside the plan's own answer", () => {
+      const view = show(saver());
+      const planned = answerText()!;
+      const bands = screen.getByRole("status").textContent;
+      const work = () => within(screen.getAllByRole("group", { name: "Alex" }).at(-1)!).getAllByRole("listitem")[0].textContent;
+      const planWork = work();
+      fireEvent.click(trigger());
+      spend("16000");
+
+      const tried = answerPlan({ ...view.input!, annualSpending: 16_000 });
+      if (tried.state.kind !== "safe") throw new Error("pick a spending that is safe later than now");
+      expect(answerText()).toBe(`You can retire in ${tried.state.year}`);
+      expect(answerText()).not.toBe(planned);
+      expect(screen.getByText(new RegExp(`^Your plan: you can retire in ${planned.slice(-4)}, \\d+%\\.$`))).toBeTruthy();
+      expect(screen.getByText(/^Balance if/).textContent).toBe(`Balance if you retire in ${tried.state.year}`);
+      expect(screen.getByRole("status").textContent).not.toBe(bands);
+      expect(pressed()[0].getAttribute("aria-label")).toContain(String(tried.state.year));
+      expect(work()).not.toBe(planWork);
+      // The year the scenario plans for isn't the plan's.
+      expect(screen.queryByText(/^Your plan is \d{4}/)).toBeNull();
+    });
+
+    it("goes back to the plan on Reset", () => {
+      show(saver());
+      const before = answerText();
+      fireEvent.click(trigger());
+      spend("16000");
+      expect(answerText()).not.toBe(before);
+      fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+      expect(answerText()).toBe(before);
+    });
+
+    it("shows the plan again once closed, and brings the changes back when reopened", () => {
+      show(saver());
+      const before = answerText();
+      fireEvent.click(trigger());
+      spend("16000");
+      const tried = answerText();
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      expect(panel()).toBeNull();
+      expect(document.activeElement).toBe(trigger());
+      expect(answerText()).toBe(before);
+      expect(screen.queryByText(/^Your plan:/)).toBeNull();
+
+      fireEvent.click(trigger());
+      expect(answerText()).toBe(tried);
+    });
+
+    it("lets go of a picked year when the scenario changes", () => {
+      show(saver());
+      fireEvent.click(trigger());
+      fireEvent.click(screen.getAllByRole("button").find((b) => /^20\d\d, /.test(b.getAttribute("aria-label") ?? "") && b !== pressed()[0])!);
+      expect(live().textContent).toContain("If you retire in");
+      spend("16000");
+      expect(live().textContent).not.toContain("If you retire in");
+    });
+  });
+
   it("offers no years or help when everyone is retired", () => {
     show(saver({ people: [person({ birthYear: 1957 })] }));
     expect(screen.getByRole("heading", { name: /^Your money lasts to 90/ })).toBeTruthy();
-    expect(screen.queryAllByRole("button")).toEqual([]);
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Try a scenario"]);
     expect(screen.queryByText("What would help")).toBeNull();
   });
 
@@ -115,5 +188,6 @@ describe("PlanTab", () => {
     expect(screen.getByRole("link", { name: "Go to Plan settings" }).getAttribute("href")).toBe("/retirement?tab=details#plan-settings");
     expect(screen.queryByText(/^Balance if/)).toBeNull();
     expect(screen.queryByRole("group")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });

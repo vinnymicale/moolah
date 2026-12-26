@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AnswerState, PlanAnswer } from "@/lib/retirement-plan/answer";
 import { input, person } from "@/lib/retirement-plan/fixtures";
-import { agesText, detailLines, earlyAccessText, headline, shownRetirement, stopWorkText } from "./answer-copy";
+import { agesText, detailLines, earlyAccessText, headline, planLine, shownRetirement, stopWorkText } from "./answer-copy";
 
 const safe: AnswerState = { kind: "safe", year: 2044, shift: -2, odds: 85.4 };
 const none = (extraMonthly: number | null): AnswerState => ({
@@ -113,6 +113,21 @@ it("shows the headline year, or the planned one when no year is safe", () => {
   expect(shownRetirement(couple, answer(none(null)))).toEqual({ year: 2046, shift: 0 });
   expect(shownRetirement(couple, answer({ kind: "retired", odds: 90 }, { planned: null }))).toEqual({ year: null, shift: 0 });
   expect(shownRetirement(couple, answer({ kind: "missing", field: "spending" }))).toBeNull();
+});
+
+it("puts the plan's own answer in one line", () => {
+  expect(planLine(couple, answer(safe))).toBe("Your plan: you can both retire in 2044, 85%.");
+  expect(planLine(couple, answer({ kind: "now", odds: 88 }))).toBe("Your plan: you could retire now, 88%.");
+  expect(planLine(couple, answer(none(null)))).toBe("Your plan: not there yet, 62% at best.");
+  expect(planLine(couple, answer({ kind: "retired", odds: 90 }))).toBe(
+    "Your plan: your money lasts to 95 in 90% of simulated markets.",
+  );
+});
+
+it("doesn't call a scenario's year the plan's", () => {
+  const lines = detailLines(couple, answer(safe), null, true);
+  expect(lines).toContain("Retiring in 2046, at the ages set here: 94%.");
+  expect(lines.join(" ")).not.toContain("Your plan is");
 });
 
 it("explains money that can't be reached early", () => {

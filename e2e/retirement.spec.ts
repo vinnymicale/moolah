@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 
 // Coverage notes:
 //
@@ -276,6 +276,75 @@ test.describe("retirement page", () => {
       await expect(lanes.getByText("Medicare", { exact: true })).toBeVisible();
       await expect(lanes.getByRole("listitem").filter({ hasText: /^Medicare, \d{4} to \d{4}$/ })).toHaveCount(1);
     }
+  });
+
+  test.describe("trying a scenario", () => {
+    const parts = (page: Page) => {
+      const main = page.getByRole("main");
+      return {
+        main,
+        headline: main.locator('[aria-live="polite"] h2'),
+        trigger: main.getByRole("button", { name: "Try a scenario" }),
+        panel: main.getByRole("complementary", { name: "Try a scenario" }),
+      };
+    };
+    const yearIn = async (headline: Locator) => Number((await headline.textContent())!.match(/\d{4}/)![0]);
+
+    test("opens a panel that says the plan hasn't changed", async ({ page }) => {
+      await page.goto("/retirement");
+      const { trigger, panel } = parts(page);
+      await trigger.click();
+      await expect(panel.getByText("Trying a scenario. Your plan hasn't changed.")).toBeVisible();
+    });
+
+    test("spending less never means retiring later", async ({ page }) => {
+      await page.goto("/retirement");
+      const { main, headline, trigger, panel } = parts(page);
+      const planned = await yearIn(headline);
+      await trigger.click();
+      await panel.getByRole("textbox", { name: "Yearly spending" }).fill("45,000");
+      await expect(panel.getByRole("slider", { name: "Yearly spending" })).toHaveValue("45000");
+      await expect(main.getByText(new RegExp(`^Your plan: you can both retire in ${planned}, \\d+%\\.$`))).toBeVisible();
+      await expect.poll(() => yearIn(headline)).toBeLessThan(planned);
+    });
+
+    test("Reset brings the first headline back", async ({ page }) => {
+      await page.goto("/retirement");
+      const { headline, trigger, panel } = parts(page);
+      const first = (await headline.textContent())!;
+      await trigger.click();
+      await panel.getByRole("textbox", { name: "Yearly spending" }).fill("45000");
+      await expect(headline).not.toHaveText(first);
+      await panel.getByRole("button", { name: "Reset" }).click();
+      await expect(headline).toHaveText(first);
+      await expect(panel).toBeVisible();
+    });
+
+    test("Escape closes the panel and returns focus", async ({ page }) => {
+      await page.goto("/retirement");
+      const { trigger, panel } = parts(page);
+      await trigger.click();
+      await panel.getByRole("slider", { name: "Expected return" }).focus();
+      await page.keyboard.press("Escape");
+      await expect(panel).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+    });
+
+    test("leaves the headline in view above the sheet on a phone", async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto("/retirement");
+      const { headline, trigger, panel } = parts(page);
+      await trigger.click();
+      await expect(panel).toBeVisible();
+      const topBar = (await page.getByRole("banner").boundingBox())!;
+      await expect(async () => {
+        const text = (await headline.boundingBox())!;
+        const sheet = (await panel.boundingBox())!;
+        expect(sheet.height).toBeLessThanOrEqual(844 * 0.55 + 1);
+        expect(text.y).toBeGreaterThanOrEqual(topBar.y + topBar.height);
+        expect(text.y + text.height).toBeLessThanOrEqual(sheet.y);
+      }).toPass();
+    });
   });
 });
 

@@ -43,8 +43,22 @@ export function agesText(ages: number[]): string {
   return `${ages.length === 1 ? "age" : "ages"} ${joinWithAnd(ages.map(String))}`;
 }
 
+/** The plan's own answer in one line, to read beside a scenario's. */
+export function planLine(input: SimInput, { state }: PlanAnswer): string {
+  const text = headline(state, input.people.length, input.planToAge);
+  let odds = "";
+  if (state.kind === "safe" || state.kind === "now") odds = `, ${formatOdds(state.odds)}`;
+  if (state.kind === "none") odds = `, ${formatOdds(state.bestOdds)} at best`;
+  return `Your plan: ${text[0].toLowerCase()}${text.slice(1)}${odds}.`;
+}
+
 /** The lines under the headline, most important first. A picked year takes over the first line. */
-export function detailLines(input: SimInput, answer: PlanAnswer, picked: YearOdds | null = null): string[] {
+export function detailLines(
+  input: SimInput,
+  answer: PlanAnswer,
+  picked: YearOdds | null = null,
+  isScenario = false,
+): string[] {
   const { state, planned, cautious, extraMonthlyForPlanned } = answer;
   const ages = (year: number) => agesText(agesIn(input, year).map((p) => p.age));
   const sentence = (text: string) => `${text[0].toUpperCase()}${text.slice(1)}.`;
@@ -71,7 +85,13 @@ export function detailLines(input: SimInput, answer: PlanAnswer, picked: YearOdd
     const year = state.kind === "safe" ? state.year : input.startYear;
     lines.push(`${sentence(ages(year))} ${lasts(state.odds)}`);
   }
-  if (planned) lines.push(`Your plan is ${planned.year}: ${formatOdds(planned.odds)}.`);
+  if (planned) {
+    lines.push(
+      isScenario
+        ? `Retiring in ${planned.year}, at the ages set here: ${formatOdds(planned.odds)}.`
+        : `Your plan is ${planned.year}: ${formatOdds(planned.odds)}.`,
+    );
+  }
   if (cautious) lines.push(`More cautious: ${cautious.year}, ${formatOdds(cautious.odds)}`);
   return lines;
 }
