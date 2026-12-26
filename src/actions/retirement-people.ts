@@ -15,6 +15,7 @@ import { isWorkplacePlan, needsOwner } from "@/lib/retirement-plan/account-kinds
 import {
   accountSettingsSchema,
   birthYearProblem,
+  cutYearProblem,
   itemSchema,
   personSchema,
   planToAgeProblem,
@@ -22,6 +23,7 @@ import {
   scheduleColumns,
   setupSchema,
   type AccountSettingsInput,
+  type CutSettings,
   type ItemInput,
   type PersonInput,
   type PlanSettingsInput,
@@ -73,11 +75,9 @@ async function assertBorn(birthYear: number): Promise<void> {
   if (problem) throw new UserError(problem);
 }
 
-/** With no cut the year does nothing, and a passed one mustn't block saving the rest. */
-async function assertCutAhead(settings: { ssCutPercent: number; ssCutStartYear: number }): Promise<void> {
-  if (settings.ssCutPercent > 0 && settings.ssCutStartYear < (await currentYear())) {
-    throw new UserError("The Social Security cut can't start before this year.");
-  }
+async function assertCutAhead(next: CutSettings, saved: CutSettings | null): Promise<void> {
+  const problem = cutYearProblem(next, saved, await currentYear());
+  if (problem) throw new UserError(problem);
 }
 
 function assertNotDebt(type: AccountType): void {
@@ -290,7 +290,11 @@ export async function savePlanSettingsAction(input: PlanSettingsInput): Promise<
   return run(async () => {
     const { householdId, userId } = await requireCapability("MANAGE_RETIREMENT");
     const data = planSettingsSchema.parse(input);
-    await assertCutAhead(data);
+    const saved = await prisma.retirementPlan.findUnique({
+      where: { householdId },
+      select: { ssCutPercent: true, ssCutStartYear: true },
+    });
+    await assertCutAhead(data, saved && { ...saved, ssCutPercent: Number(saved.ssCutPercent) });
     const people = await prisma.retirementPerson.findMany({ where: { householdId }, select: { birthYear: true } });
     await assertPlanHasYearsLeft(people.map((p) => p.birthYear), data.planToAge);
 
@@ -343,7 +347,7 @@ export async function finishSetupAction(input: SetupInput): Promise<ActionResult
     const data = setupSchema.parse(input);
     for (const person of data.people) await assertBorn(person.birthYear);
     await assertPlanHasYearsLeft(data.people.map((p) => p.birthYear), data.settings.planToAge);
-    await assertCutAhead(data.settings);
+    await assertCutAhead(data.settings, null);
     const logins = data.people.flatMap((p) => p.userId ?? []);
     if (new Set(logins).size < logins.length) throw new UserError("Each login can be linked to one person.");
 

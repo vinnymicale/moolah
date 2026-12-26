@@ -67,6 +67,21 @@ export function birthYearProblem(birthYear: number, thisYear: number): string | 
   return birthYear > thisYear ? "Birth year can't be in the future." : null;
 }
 
+export interface CutSettings {
+  ssCutPercent: number;
+  ssCutStartYear: number;
+}
+
+/**
+ * With no cut the year does nothing, and a cut already in place keeps its year
+ * after that passes. Neither may block saving the rest.
+ */
+export function cutYearProblem(next: CutSettings, saved: CutSettings | null, thisYear: number): string | null {
+  if (next.ssCutPercent <= 0 || next.ssCutStartYear >= thisYear) return null;
+  if (saved && saved.ssCutPercent > 0 && saved.ssCutStartYear === next.ssCutStartYear) return null;
+  return "The Social Security cut can't start before this year.";
+}
+
 /** The plan runs until the youngest person reaches the plan-to age. One already over would read as 100% safe. */
 export function planToAgeProblem(birthYears: number[], planToAge: number, thisYear: number): string | null {
   if (birthYears.length === 0) return null;

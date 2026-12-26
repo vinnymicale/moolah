@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCapability } from "@/lib/household";
+import { recordAudit } from "@/lib/audit";
 import { assertOwned } from "@/lib/ownership";
 import { parseISODay } from "@/lib/dates";
 import { moneyInput } from "@/lib/money";
@@ -51,13 +52,14 @@ const ytdContributionSchema = z.object({
 export type ContributionInput = z.input<typeof contributionSchema>;
 export type YtdContributionInput = z.input<typeof ytdContributionSchema>;
 
-/** Throws unless the account exists and belongs to the user. */
-async function assertOwnsAccount(householdId: string, financialAccountId: string): Promise<void> {
+/** Throws unless the account exists and belongs to the household. */
+async function ownedAccount(householdId: string, financialAccountId: string): Promise<{ name: string }> {
   const found = await prisma.financialAccount.findFirst({
     where: { id: financialAccountId, householdId },
-    select: { id: true },
+    select: { name: true },
   });
   if (!found) throw new UserError("Account not found");
+  return found;
 }
 
 /**
@@ -77,9 +79,9 @@ async function assertSalaryKnown(householdId: string, data: z.output<typeof sche
 export async function createContributionAction(input: ContributionInput): Promise<ActionResult> {
   if (isDemoMode()) return { ok: true };
   return run(async () => {
-    const { householdId } = await requireCapability("MANAGE_RETIREMENT");
+    const { householdId, userId } = await requireCapability("MANAGE_RETIREMENT");
     const data = contributionSchema.parse(input);
-    await assertOwnsAccount(householdId, data.financialAccountId);
+    const account = await ownedAccount(householdId, data.financialAccountId);
     await assertOwned(householdId, { transactionId: data.transactionId });
     const date = parseISODay(data.date);
 
@@ -94,7 +96,7 @@ export async function createContributionAction(input: ContributionInput): Promis
       taxYear = data.taxYear;
     }
 
-    await prisma.contribution.create({
+    const saved = await prisma.contribution.create({
       data: {
         householdId,
         financialAccountId: data.financialAccountId,
@@ -105,6 +107,15 @@ export async function createContributionAction(input: ContributionInput): Promis
         transactionId: data.transactionId || null,
         note: data.note || null,
       },
+      select: { id: true },
+    });
+    await recordAudit({
+      householdId,
+      actorId: userId,
+      action: "retirement.contribution.save",
+      entityType: "Contribution",
+      entityId: saved.id,
+      summary: account.name,
     });
     revalidatePaths();
   });
@@ -113,10 +124,21 @@ export async function createContributionAction(input: ContributionInput): Promis
 export async function deleteContributionAction(id: string): Promise<ActionResult> {
   if (isDemoMode()) return { ok: true };
   return run(async () => {
-    const { householdId } = await requireCapability("MANAGE_RETIREMENT");
-    const existing = await prisma.contribution.findFirst({ where: { id, householdId } });
+    const { householdId, userId } = await requireCapability("MANAGE_RETIREMENT");
+    const existing = await prisma.contribution.findFirst({
+      where: { id, householdId },
+      select: { financialAccount: { select: { name: true } } },
+    });
     if (!existing) throw new UserError("Contribution not found");
     await prisma.contribution.delete({ where: { id } });
+    await recordAudit({
+      householdId,
+      actorId: userId,
+      action: "retirement.contribution.delete",
+      entityType: "Contribution",
+      entityId: id,
+      summary: existing.financialAccount.name,
+    });
     revalidatePaths();
   });
 }
@@ -124,12 +146,21 @@ export async function deleteContributionAction(id: string): Promise<ActionResult
 export async function createScheduleAction(input: ScheduleInput): Promise<ActionResult> {
   if (isDemoMode()) return { ok: true };
   return run(async () => {
-    const { householdId } = await requireCapability("MANAGE_RETIREMENT");
+    const { householdId, userId } = await requireCapability("MANAGE_RETIREMENT");
     const data = scheduleSchema.parse(input);
-    await assertOwnsAccount(householdId, data.financialAccountId);
+    const account = await ownedAccount(householdId, data.financialAccountId);
     await assertSalaryKnown(householdId, data);
-    await prisma.contributionSchedule.create({
+    const saved = await prisma.contributionSchedule.create({
       data: { householdId, ...scheduleColumns(data) },
+      select: { id: true },
+    });
+    await recordAudit({
+      householdId,
+      actorId: userId,
+      action: "retirement.schedule.save",
+      entityType: "ContributionSchedule",
+      entityId: saved.id,
+      summary: account.name,
     });
     revalidatePaths();
   });
@@ -146,15 +177,23 @@ export async function updateScheduleAction(
 ): Promise<ActionResult> {
   if (isDemoMode()) return { ok: true };
   return run(async () => {
-    const { householdId } = await requireCapability("MANAGE_RETIREMENT");
+    const { householdId, userId } = await requireCapability("MANAGE_RETIREMENT");
     const data = scheduleSchema.parse(input);
     const existing = await prisma.contributionSchedule.findFirst({ where: { id, householdId } });
     if (!existing) throw new UserError("Schedule not found");
-    await assertOwnsAccount(householdId, data.financialAccountId);
+    const account = await ownedAccount(householdId, data.financialAccountId);
     await assertSalaryKnown(householdId, data);
     await prisma.contributionSchedule.update({
       where: { id },
       data: scheduleColumns(data),
+    });
+    await recordAudit({
+      householdId,
+      actorId: userId,
+      action: "retirement.schedule.save",
+      entityType: "ContributionSchedule",
+      entityId: id,
+      summary: account.name,
     });
     revalidatePaths();
   });
@@ -164,10 +203,21 @@ export async function updateScheduleAction(
 export async function deleteScheduleAction(id: string): Promise<ActionResult> {
   if (isDemoMode()) return { ok: true };
   return run(async () => {
-    const { householdId } = await requireCapability("MANAGE_RETIREMENT");
-    const existing = await prisma.contributionSchedule.findFirst({ where: { id, householdId } });
+    const { householdId, userId } = await requireCapability("MANAGE_RETIREMENT");
+    const existing = await prisma.contributionSchedule.findFirst({
+      where: { id, householdId },
+      select: { financialAccount: { select: { name: true } } },
+    });
     if (!existing) throw new UserError("Schedule not found");
     await prisma.contributionSchedule.update({ where: { id }, data: { archived: true } });
+    await recordAudit({
+      householdId,
+      actorId: userId,
+      action: "retirement.schedule.delete",
+      entityType: "ContributionSchedule",
+      entityId: id,
+      summary: existing.financialAccount.name,
+    });
     revalidatePaths();
   });
 }
@@ -182,9 +232,9 @@ export async function saveYtdContributionsAction(
 ): Promise<ActionResult> {
   if (isDemoMode()) return { ok: true };
   return run(async () => {
-    const { householdId } = await requireCapability("MANAGE_RETIREMENT");
+    const { householdId, userId } = await requireCapability("MANAGE_RETIREMENT");
     const data = ytdContributionSchema.parse(input);
-    await assertOwnsAccount(householdId, data.financialAccountId);
+    const account = await ownedAccount(householdId, data.financialAccountId);
 
     const { financialAccountId, year } = data;
     await prisma.$transaction(
@@ -207,6 +257,13 @@ export async function saveYtdContributionsAction(
             }),
       ),
     );
+    await recordAudit({
+      householdId,
+      actorId: userId,
+      action: "retirement.ytd.save",
+      entityType: "YtdContribution",
+      summary: `${account.name} for ${year}`,
+    });
     revalidatePaths();
   });
 }
@@ -215,8 +272,15 @@ export async function saveYtdContributionsAction(
 export async function clearYtdContributionsAction(year: number): Promise<ActionResult> {
   if (isDemoMode()) return { ok: true };
   return run(async () => {
-    const { householdId } = await requireCapability("MANAGE_RETIREMENT");
+    const { householdId, userId } = await requireCapability("MANAGE_RETIREMENT");
     await prisma.ytdContribution.deleteMany({ where: { householdId, year } });
+    await recordAudit({
+      householdId,
+      actorId: userId,
+      action: "retirement.ytd.delete",
+      entityType: "YtdContribution",
+      summary: `All accounts for ${year}`,
+    });
     revalidatePaths();
   });
 }
@@ -226,10 +290,10 @@ export async function saveEmployerMatchAction(
 ): Promise<ActionResult> {
   if (isDemoMode()) return { ok: true };
   return run(async () => {
-    const { householdId } = await requireCapability("MANAGE_RETIREMENT");
+    const { householdId, userId } = await requireCapability("MANAGE_RETIREMENT");
     const data = employerMatchSchema.parse(input);
-    await assertOwnsAccount(householdId, data.financialAccountId);
-    await prisma.employerMatch.upsert({
+    const account = await ownedAccount(householdId, data.financialAccountId);
+    const saved = await prisma.employerMatch.upsert({
       where: { financialAccountId: data.financialAccountId },
       create: {
         householdId,
@@ -238,6 +302,15 @@ export async function saveEmployerMatchAction(
         annualCap: data.annualCap ?? null,
       },
       update: { tiers: data.tiers, annualCap: data.annualCap ?? null },
+      select: { id: true },
+    });
+    await recordAudit({
+      householdId,
+      actorId: userId,
+      action: "retirement.match.save",
+      entityType: "EmployerMatch",
+      entityId: saved.id,
+      summary: account.name,
     });
     revalidatePaths();
   });

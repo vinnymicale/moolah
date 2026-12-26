@@ -15,6 +15,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 import { prisma } from "@/lib/prisma";
+import { earlyAccessGap } from "@/lib/retirement-plan/early-access";
 import { simulateBands } from "@/lib/retirement-plan/simulate";
 import { getRetirementPlanView } from "./retirement-plan";
 
@@ -139,6 +140,8 @@ const load = (over: Partial<Parameters<typeof getRetirementPlanView>[0]> = {}) =
     todayISO: TODAY,
     viewerId: "u1",
     canViewTransactions: false,
+    canManage: true,
+    canViewAccounts: true,
     ...over,
   });
 
@@ -351,7 +354,7 @@ describe("the simulation's input", () => {
     expect(capped).toEqual([{ personId: "sam", group: "deferral" }]);
   });
 
-  it("draws the headline year, or the planned year when none is safe", async () => {
+  it("draws the headline year, or the best year when none is safe", async () => {
     only401k("900000");
     const safe = await load();
     const { state } = safe.answer!;
@@ -360,9 +363,17 @@ describe("the simulation's input", () => {
     expect(safe.bands).toEqual(simulateBands(safe.input!, state.shift));
 
     only401k("1000");
+    // Young enough that retiring as planned would lock the money away.
+    rows(prisma.retirementPerson.findMany, [personRow({ retireAge: 50 })]);
     const none = await load();
-    expect(none.answer!.state.kind).toBe("none");
-    expect(none.bands).toEqual(simulateBands(none.input!, 0));
+    const best = none.answer!.state;
+    if (best.kind !== "none") throw new Error(`expected no safe year, got ${best.kind}`);
+    expect(best.shift).not.toBe(0);
+    expect(none.bands).toEqual(simulateBands(none.input!, best.shift));
+    const accessAt = (shift: number) => earlyAccessGap(none.input!, none.accessAccounts, shift);
+    expect(none.earlyAccess).toEqual(accessAt(best.shift));
+    expect(none.earlyAccess).not.toEqual(accessAt(0));
+    rows(prisma.retirementPerson.findMany, [personRow()]);
 
     only401k("50000000");
     const now = await load();
@@ -406,6 +417,43 @@ it("skips and logs unreadable items and scenarios, and keeps the rest", async ()
   for (const id of skipped) expect(logged).toContain(id);
   expect(warn).toHaveBeenCalledTimes(skipped.length);
   warn.mockRestore();
+});
+
+describe("what each viewer is sent", () => {
+  const viewer = { canManage: false, canViewAccounts: false };
+
+  beforeEach(() => {
+    rows(prisma.financialAccount.findMany, [
+      accountRow("401k", "RETIREMENT", "300000", { retirementSettings: settings() }),
+      accountRow("Secret savings", "SAVINGS", "7654"),
+      mortgage(),
+    ]);
+  });
+
+  it.each([
+    ["someone who can only view the page", viewer, ["401k"], 0],
+    ["someone who can view accounts", { ...viewer, canViewAccounts: true }, ["401k", "Secret savings"], 0],
+    ["someone who can edit the plan", { ...viewer, canManage: true }, ["401k", "Secret savings"], 1],
+  ])("picks accounts and loans for %s", async (_, access, accounts, loans) => {
+    const view = await load(access);
+    expect(view.accounts.map((a) => a.id)).toEqual(accounts);
+    expect(view.loanSuggestions).toHaveLength(loans);
+  });
+
+  it("changes nothing else, and leaves no trace of what was held back", async () => {
+    const full = await load();
+    const limited = await load(viewer);
+    expect(limited).toEqual({ ...full, accounts: [full.accounts[0]], loanSuggestions: [] });
+    expect(JSON.stringify(limited)).not.toMatch(/Secret savings|7654|Mortgage/);
+  });
+
+  it("still says a plan needs setting up when every account is left out", async () => {
+    rows(prisma.financialAccount.findMany, [
+      accountRow("401k", "RETIREMENT", "1000", { retirementSettings: settings({ included: false }) }),
+    ]);
+    savedPlan({ completedAt: null });
+    expect(await load(viewer)).toMatchObject({ status: "setup", accounts: [] });
+  });
 });
 
 describe("loanSuggestions", () => {

@@ -454,6 +454,18 @@ describe("plan settings", () => {
     expect((await savePlanSettingsAction({ ...planSettings, ssCutPercent: 22 })).ok).toBe(true);
   });
 
+  it("keeps a cut already in place once its year has passed, but not a newly chosen past year", async () => {
+    const cutError = { ok: false, error: "The Social Security cut can't start before this year." };
+    today.value = "2034-01-01";
+    plan.findUnique.mockResolvedValue({ ssCutPercent: 22, ssCutStartYear: 2033 } as never);
+    expect(await savePlanSettingsAction(planSettings)).toEqual({ ok: true });
+    expect(await savePlanSettingsAction({ ...planSettings, ssCutPercent: 30 })).toEqual({ ok: true });
+    expect(await savePlanSettingsAction({ ...planSettings, ssCutStartYear: 2032 })).toEqual(cutError);
+    // Turning a cut on is a new choice, even with the year it last had.
+    plan.findUnique.mockResolvedValue({ ssCutPercent: 0, ssCutStartYear: 2033 } as never);
+    expect(await savePlanSettingsAction(planSettings)).toEqual(cutError);
+  });
+
   it("needs a plan-to age above the youngest person's age", async () => {
     // Youngest born 1956 is 70 in 2026.
     people.findMany.mockResolvedValue([{ birthYear: 1950 }, { birthYear: 1956 }] as never);

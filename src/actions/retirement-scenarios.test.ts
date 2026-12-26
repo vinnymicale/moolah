@@ -288,6 +288,13 @@ describe("applyScenarioAction", () => {
     expect(await applyScenarioAction({ ssCutStartYear: 2025 })).toEqual(cutError);
   });
 
+  it("changes the size of a cut whose saved year has passed", async () => {
+    plan.findUnique.mockResolvedValue({ ssCutPercent: 20, ssCutStartYear: 2020 } as never);
+    expect(await applyScenarioAction({ ssCutPercent: 30 })).toEqual({ ok: true });
+    expect(await applyScenarioAction({ ssCutPercent: 30, ssCutStartYear: 2020 })).toEqual({ ok: true });
+    expect(await applyScenarioAction({ ssCutPercent: 30, ssCutStartYear: 2021 })).toEqual(cutError);
+  });
+
   it("allows a past start year when the scenario turns the cut off", async () => {
     plan.findUnique.mockResolvedValue({ ssCutPercent: 20, ssCutStartYear: 2020 } as never);
     expect(await applyScenarioAction({ ssCutPercent: 0 })).toEqual({ ok: true });

@@ -263,7 +263,14 @@ describe("setting up the retirement plan", () => {
   });
 
   const view = () =>
-    getRetirementPlanView({ householdId, todayISO: "2026-12-21", viewerId: ownerId, canViewTransactions: true });
+    getRetirementPlanView({
+      householdId,
+      todayISO: "2026-12-21",
+      viewerId: ownerId,
+      canManage: true,
+      canViewAccounts: true,
+      canViewTransactions: true,
+    });
 
   async function expectNothingSaved() {
     const counts = await Promise.all([

@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/household", () => ({ requireCapability: vi.fn() }));
+vi.mock("@/lib/audit", () => ({ recordAudit: vi.fn() }));
 
 const demoMode = { value: false };
 vi.mock("@/lib/demo-guard", () => ({ isDemoMode: () => demoMode.value }));
@@ -32,6 +33,7 @@ import {
   saveYtdContributionsAction,
   clearYtdContributionsAction,
 } from "./retirement";
+import { recordAudit } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
 import { requireCapability } from "@/lib/household";
 
@@ -53,7 +55,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   demoMode.value = false;
   householdMock.mockResolvedValue({ userId: "u1", householdId: "h1" } as Awaited<ReturnType<typeof requireCapability>>);
-  account.findFirst.mockResolvedValue({ id: "a1", householdId: "h1" } as never);
+  account.findFirst.mockResolvedValue({ name: "Work 401k" } as never);
+  contribution.create.mockResolvedValue({ id: "c1" } as never);
+  schedule.create.mockResolvedValue({ id: "s1" } as never);
+  match.upsert.mockResolvedValue({ id: "m1" } as never);
   vi.mocked(prisma.retirementPerson.count).mockResolvedValue(0);
 });
 
@@ -145,16 +150,18 @@ describe("deleteContributionAction", () => {
   });
 
   it("deletes an owned contribution", async () => {
-    contribution.findFirst.mockResolvedValue({ id: "c1", householdId: "h1" } as never);
+    contribution.findFirst.mockResolvedValue({ financialAccount: { name: "Work 401k" } } as never);
     const r = await deleteContributionAction("c1");
     expect(r).toEqual({ ok: true });
     expect(contribution.delete).toHaveBeenCalledWith({ where: { id: "c1" } });
   });
 
   it("scopes the ownership check to the contribution id and the current user", async () => {
-    contribution.findFirst.mockResolvedValue({ id: "c1", householdId: "h1" } as never);
+    contribution.findFirst.mockResolvedValue({ financialAccount: { name: "Work 401k" } } as never);
     await deleteContributionAction("c1");
-    expect(contribution.findFirst).toHaveBeenCalledWith({ where: { id: "c1", householdId: "h1" } });
+    expect(contribution.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "c1", householdId: "h1" } }),
+    );
   });
 });
 
@@ -257,7 +264,7 @@ describe("deleteScheduleAction", () => {
   });
 
   it("archives an owned schedule", async () => {
-    schedule.findFirst.mockResolvedValue({ id: "s1", householdId: "h1" } as never);
+    schedule.findFirst.mockResolvedValue({ financialAccount: { name: "Work 401k" } } as never);
     const r = await deleteScheduleAction("s1");
     expect(r).toEqual({ ok: true });
     expect(schedule.update).toHaveBeenCalledWith({
@@ -267,9 +274,11 @@ describe("deleteScheduleAction", () => {
   });
 
   it("scopes the ownership check to the schedule id and the current user", async () => {
-    schedule.findFirst.mockResolvedValue({ id: "s1", householdId: "h1" } as never);
+    schedule.findFirst.mockResolvedValue({ financialAccount: { name: "Work 401k" } } as never);
     await deleteScheduleAction("s1");
-    expect(schedule.findFirst).toHaveBeenCalledWith({ where: { id: "s1", householdId: "h1" } });
+    expect(schedule.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "s1", householdId: "h1" } }),
+    );
   });
 });
 
@@ -408,5 +417,97 @@ describe("percent-of-salary schedules need an owner", () => {
       where: { householdId: "h1", financialAccountId: "a1" },
       select: { personId: true },
     });
+  });
+});
+
+describe("audit trail", () => {
+  const scheduled = {
+    financialAccountId: "a1",
+    basis: "AMOUNT" as const,
+    amount: 98_765,
+    source: "EMPLOYEE_PRETAX" as const,
+    frequency: "MONTHLY" as const,
+    interval: 1,
+    startDate: "2026-01-01",
+  };
+  const ytdTotals = {
+    financialAccountId: "a1",
+    year: 2026,
+    entries: [{ source: "EMPLOYEE_PRETAX" as const, amount: 98_765 }],
+  };
+  const formula = {
+    financialAccountId: "a1",
+    tiers: [{ matchPercent: 73, upToPercentOfSalary: 3 }],
+    annualCap: 98_765,
+  };
+  const writes = [
+    [
+      "adding a contribution",
+      () => createContributionAction({ ...validContribution, amount: 98_765, note: "98765 bonus" }),
+      { action: "retirement.contribution.save", entityType: "Contribution", entityId: "c1", summary: "Work 401k" },
+    ],
+    [
+      "deleting a contribution",
+      () => deleteContributionAction("c1"),
+      { action: "retirement.contribution.delete", entityType: "Contribution", entityId: "c1", summary: "Work 401k" },
+    ],
+    [
+      "adding a schedule",
+      () => createScheduleAction(scheduled),
+      { action: "retirement.schedule.save", entityType: "ContributionSchedule", entityId: "s1", summary: "Work 401k" },
+    ],
+    [
+      "editing a schedule",
+      () => updateScheduleAction("s1", scheduled),
+      { action: "retirement.schedule.save", entityType: "ContributionSchedule", entityId: "s1", summary: "Work 401k" },
+    ],
+    [
+      "deleting a schedule",
+      () => deleteScheduleAction("s1"),
+      { action: "retirement.schedule.delete", entityType: "ContributionSchedule", entityId: "s1", summary: "Work 401k" },
+    ],
+    [
+      "saving year-to-date totals",
+      () => saveYtdContributionsAction(ytdTotals),
+      { action: "retirement.ytd.save", entityType: "YtdContribution", summary: "Work 401k for 2026" },
+    ],
+    [
+      "clearing year-to-date totals",
+      () => clearYtdContributionsAction(2026),
+      { action: "retirement.ytd.delete", entityType: "YtdContribution", summary: "All accounts for 2026" },
+    ],
+    [
+      "saving an employer match",
+      () => saveEmployerMatchAction(formula),
+      { action: "retirement.match.save", entityType: "EmployerMatch", entityId: "m1", summary: "Work 401k" },
+    ],
+  ] as const;
+
+  beforeEach(() => {
+    const owned = { financialAccount: { name: "Work 401k" } };
+    contribution.findFirst.mockResolvedValue(owned as never);
+    schedule.findFirst.mockResolvedValue(owned as never);
+  });
+
+  // An exact match, so no amount can appear anywhere in the entry.
+  it.each(writes)("records %s once, by account and without amounts", async (_, write, entry) => {
+    expect(await write()).toEqual({ ok: true });
+    expect(vi.mocked(recordAudit).mock.calls).toEqual([[{ householdId: "h1", actorId: "u1", ...entry }]]);
+  });
+
+  it.each(writes)("records nothing for %s in demo mode", async (_, write) => {
+    demoMode.value = true;
+    await write();
+    expect(recordAudit).not.toHaveBeenCalled();
+  });
+
+  it("records nothing when a write is refused", async () => {
+    account.findFirst.mockResolvedValue(null);
+    contribution.findFirst.mockResolvedValue(null);
+    schedule.findFirst.mockResolvedValue(null);
+    for (const [name, write] of writes) {
+      if (name !== "clearing year-to-date totals") expect((await write()).ok).toBe(false);
+    }
+    expect(recordAudit).not.toHaveBeenCalled();
   });
 });

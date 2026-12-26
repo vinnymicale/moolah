@@ -14,18 +14,10 @@ import {
   percentScheduleAmount,
   type ContributionBasis,
   type MatchTier,
-  type RetirementAssumptions,
   type ContributionRecord,
   type ScheduledContribution,
 } from "@/lib/retirement-types";
-import {
-  projectRetirement,
-  monthsUntilRetirement,
-  type ProjectionResult,
-} from "@/lib/retirement-projection";
-import { computeRetirementTarget, type RetirementTarget } from "@/lib/retirement-target";
-import { computeRequiredSavings, type RequiredSavings } from "@/lib/required-savings";
-import { monthlyEmployerMatch, salaryAfterRealGrowth } from "@/lib/employer-match-monthly";
+import { monthlyEmployerMatch } from "@/lib/employer-match-monthly";
 import {
   computeContributionLimits,
   computeMatch,
@@ -84,15 +76,8 @@ export interface PersonDetails {
 }
 
 export interface RetirementPageData {
-  hasPlan: boolean;
-  hasAccounts: boolean;
-  assumptions: RetirementAssumptions | null;
   accounts: RetirementAccountDTO[];
   totalBalance: number;
-  projection: ProjectionResult | null;
-  coastProjection: ProjectionResult | null;
-  target: RetirementTarget | null;
-  requiredSavings: RequiredSavings | null;
   /** Limits, matches and advice, one entry per person. Empty until a plan is complete. */
   people: PersonDetails[];
   growth: GrowthAttribution | null;
@@ -111,8 +96,6 @@ export interface RetirementPageData {
   currentMonthlyEmployerMatch: number;
   /** Every saved match formula, for editing. */
   employerMatches: EmployerMatchDTO[];
-  /** Real return derived from expectedReturn and inflationRate, as a percent. */
-  realAnnualReturn: number;
 }
 
 export interface EmployerMatchDTO {
@@ -123,7 +106,7 @@ export interface EmployerMatchDTO {
 
 /**
  * One active contribution schedule, for display. `amount` is the per-occurrence
- * dollars actually used in the projection - derived from salary for percent
+ * dollars actually used - derived from salary for percent
  * schedules - and `percentOfSalary` is filled in for both bases so a flat-dollar
  * schedule shows the rate it really works out to.
  */
@@ -165,7 +148,7 @@ function scheduleToMonthly(s: ScheduledContribution): number {
 }
 
 /**
- * Whether a schedule is running on a given day. The projection handles start and
+ * Whether a schedule is running on a given day. The simulation handles start and
  * end dates itself, but the "current" figures - monthly contribution, the
  * deferral rate the match is judged against, and the schedule list on the page -
  * are about today, so a schedule that hasn't started or has already ended must
@@ -211,7 +194,6 @@ interface Owner {
   name: string;
   birthYear: number;
   salary: number;
-  salaryGrowthRate: number;
   hsaFamily: boolean;
 }
 
@@ -269,7 +251,6 @@ export async function getRetirementPageData(
     name: p.name,
     birthYear: p.birthYear,
     salary: toNumber(p.salary),
-    salaryGrowthRate: toNumber(p.salaryGrowthRate),
     hsaFamily: p.hsaFamily,
   }));
   // Demo mode never converts, so a demo seeded before people existed has only
@@ -281,7 +262,6 @@ export async function getRetirementPageData(
           name: "You",
           birthYear: planRow.birthYear,
           salary: toNumber(planRow.currentAnnualSalary),
-          salaryGrowthRate: toNumber(planRow.salaryGrowthRate),
           hsaFamily: false,
         }
       : null;
@@ -362,8 +342,8 @@ export async function getRetirementPageData(
     weekday: s.weekday,
   }));
 
-  // The projection still sees a schedule starting next year, which belongs in
-  // the future, but everything describing today is drawn from the active ones.
+  // Growth looks back over a year, so it needs schedules that have since ended.
+  // Everything describing today is drawn from the active ones.
   const includedSchedules = schedules.filter((s) => includedIds.has(s.financialAccountId));
   const activeSchedules = schedules.filter((s) => isActiveOn(s, today));
 
@@ -431,18 +411,9 @@ export async function getRetirementPageData(
       note: c.note,
     }));
 
-  const hasAccounts = openAccounts.some((a) => a.included || defaultIncluded(a.type));
-
-  const unplanned = {
-    hasPlan: false,
-    hasAccounts,
-    assumptions: null,
+  const unplanned: RetirementPageData = {
     accounts,
     totalBalance,
-    projection: null,
-    coastProjection: null,
-    target: null,
-    requiredSavings: null,
     people: [],
     growth: null,
     recentContributions,
@@ -453,7 +424,6 @@ export async function getRetirementPageData(
     contributionSchedules,
     currentMonthlyEmployerMatch: 0,
     employerMatches,
-    realAnnualReturn: 0,
   };
   if (planRow === null || planRow.completedAt === null) return unplanned;
 
@@ -532,140 +502,7 @@ export async function getRetirementPageData(
     ),
   );
 
-  // Only the old projection needs this. People carry their own birth years.
-  if (planRow.birthYear === null) {
-    return { ...unplanned, hasPlan: true, people, growth, currentMonthlyEmployerMatch };
-  }
-
-  const assumptions: RetirementAssumptions = {
-    birthYear: planRow.birthYear,
-    targetRetirementAge: planRow.targetRetirementAge,
-    expectedReturn: toNumber(planRow.expectedReturn),
-    inflationRate: toNumber(planRow.inflationRate),
-    incomeReplacementRatio: toNumber(planRow.incomeReplacementRatio),
-    safeWithdrawalRate: toNumber(planRow.safeWithdrawalRate),
-    expectedSocialSecurityMonthly: toNumber(planRow.expectedSocialSecurityMonthly),
-    currentAnnualSalary: toNumber(planRow.currentAnnualSalary),
-    salaryGrowthRate: toNumber(planRow.salaryGrowthRate),
-    filingStatus: planRow.filingStatus,
-  };
-
-  const realAnnualReturn =
-    ((1 + assumptions.expectedReturn / 100) / (1 + assumptions.inflationRate / 100) - 1) * 100;
-
-  // The match is real money landing in the account, so the projection has to
-  // compound it alongside the user's own contributions. Modelling it as extra
-  // monthly schedules keeps the engine unchanged and lets the match ride the
-  // same grow-then-add convention.
-  //
-  // Tiers are a share of salary, so a rising real salary raises the match too.
-  // One schedule per year steps the matched amount up over the horizon; at a
-  // zero growth rate every rung is identical and this collapses to a single
-  // flat match.
-  const startOfHorizon = parseISODay(todayISO);
-  const monthsToRetirement = monthsUntilRetirement(assumptions, startOfHorizon);
-  const yearsToRetirement = Math.ceil(monthsToRetirement / 12);
-
-  // A percent-of-salary schedule holds its share of pay as salary rises, so it
-  // gets the same yearly rungs as the match below rather than the flat
-  // resolved-today amount. Dollar schedules stay flat: that is what the user
-  // literally asked payroll for.
-  const projectedSchedules: ScheduledContribution[] = includedSchedules.flatMap((s) => {
-    const salaryGrowthRate = ownerOf(s.financialAccountId)?.salaryGrowthRate ?? 0;
-    if (s.basis !== "PERCENT_OF_SALARY" || salaryGrowthRate === 0) {
-      return [s];
-    }
-    const rungs: ScheduledContribution[] = [];
-    for (let y = 0; y < yearsToRetirement; y++) {
-      const growth = salaryAfterRealGrowth(1, salaryGrowthRate, y * 12);
-      const rungStart = addUTCMonths(startOfHorizon, y * 12);
-      const rungEnd =
-        y === yearsToRetirement - 1
-          ? addUTCMonths(startOfHorizon, monthsToRetirement)
-          : addUTCMonths(startOfHorizon, (y + 1) * 12 - 1);
-      // A schedule that ends before this rung starts contributes nothing to it.
-      if (s.endDate && s.endDate.getTime() < rungStart.getTime()) break;
-      rungs.push({
-        ...s,
-        amount: s.amount * growth,
-        startDate: s.startDate.getTime() > rungStart.getTime() ? s.startDate : rungStart,
-        endDate: s.endDate && s.endDate.getTime() < rungEnd.getTime() ? s.endDate : rungEnd,
-      });
-    }
-    return rungs;
-  });
-
-  for (const { financialAccountId, owner, monthlyDeferral, tiers, annualCap } of earnedMatches) {
-    for (let y = 0; y < yearsToRetirement; y++) {
-      // The deferral is assumed to hold as a share of pay, so it rises with
-      // salary; otherwise a raise would shrink the percentage deferred and eat
-      // into the match rather than growing it. (Percent schedules already do
-      // this literally above; this keeps dollar schedules matched the same way.)
-      const growth = salaryAfterRealGrowth(1, owner.salaryGrowthRate, y * 12);
-      const amount = monthlyEmployerMatch({
-        monthlyDeferral: monthlyDeferral * growth,
-        annualSalary: owner.salary * growth,
-        tiers,
-        annualCap,
-      });
-      if (amount <= 0) continue;
-      projectedSchedules.push({
-        financialAccountId,
-        amount,
-        source: "EMPLOYER_MATCH",
-        frequency: "MONTHLY",
-        interval: 1,
-        startDate: addUTCMonths(startOfHorizon, y * 12),
-        // The last rung runs to the horizon rather than to its own twelfth
-        // month, so a horizon that ends mid-year still gets matched all the way.
-        endDate:
-          y === yearsToRetirement - 1
-            ? addUTCMonths(startOfHorizon, monthsToRetirement)
-            : addUTCMonths(startOfHorizon, (y + 1) * 12 - 1),
-        dayOfMonth: 1,
-        weekday: null,
-      });
-    }
-  }
-
-  const projection = projectRetirement({
-    assumptions,
-    startingBalance: totalBalance,
-    schedules: projectedSchedules,
-    todayISO,
-  });
-  const coastProjection = projectRetirement({
-    assumptions,
-    startingBalance: totalBalance,
-    schedules: projectedSchedules,
-    todayISO,
-    includeContributions: false,
-  });
-
-  const target = computeRetirementTarget(assumptions);
-
-  const requiredSavings = computeRequiredSavings({
-    target: target.target,
-    startingBalance: totalBalance,
-    monthsToRetirement: projection.monthsToRetirement,
-    realAnnualReturn,
-    currentMonthly: currentMonthlyContribution + currentMonthlyEmployerMatch,
-    annualSalary: assumptions.currentAnnualSalary,
-  });
-
-  return {
-    ...unplanned,
-    hasPlan: true,
-    assumptions,
-    projection,
-    coastProjection,
-    target,
-    requiredSavings,
-    people,
-    growth,
-    currentMonthlyEmployerMatch,
-    realAnnualReturn,
-  };
+  return { ...unplanned, people, growth, currentMonthlyEmployerMatch };
 }
 
 function personDetails({

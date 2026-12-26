@@ -7,7 +7,7 @@ import { recordAudit } from "@/lib/audit";
 import { isDemoMode } from "@/lib/demo-guard";
 import { requireCapability } from "@/lib/household";
 import { prisma } from "@/lib/prisma";
-import { personSchema, planSettingsSchema } from "@/lib/retirement-plan/inputs";
+import { cutYearProblem, personSchema, planSettingsSchema } from "@/lib/retirement-plan/inputs";
 import { overridesSchema, type ScenarioOverrides } from "@/lib/retirement-plan/scenario";
 import { userTodayISO } from "@/lib/user-tz";
 
@@ -15,7 +15,7 @@ const MAX_SCENARIOS = 20;
 const NAME_TAKEN = "You already have a scenario with that name.";
 
 // Applying writes into the plan, so each value has to pass the rule its form field has,
-// and saving checks the same so every saved scenario can be applied.
+// and saving checks the same field rules as applying.
 // What-ifs with nowhere to be saved (extra savings, stopping contributions) are dropped.
 const appliedSchema = z.object({
   people: z
@@ -147,8 +147,6 @@ export async function applyScenarioAction(overrides: ScenarioOverrides): Promise
     } = parseOverrides(overrides);
     await checkOwnIds(householdId, parsed);
 
-    const changesCut =
-      settings.ssCutPercent !== undefined || settings.ssCutStartYear !== undefined;
     const thisYear = Number((await userTodayISO()).slice(0, 4));
     const switchedOff = Object.entries(parsed.items ?? {})
       .filter(([, enabled]) => !enabled)
@@ -157,11 +155,13 @@ export async function applyScenarioAction(overrides: ScenarioOverrides): Promise
     await prisma.$transaction(async (tx) => {
       const saved = await tx.retirementPlan.findUnique({ where: { householdId } });
       if (!saved) throw new UserError("Save your plan settings before applying a scenario.");
-      const cutPercent = settings.ssCutPercent ?? Number(saved.ssCutPercent);
-      const cutStartYear = settings.ssCutStartYear ?? saved.ssCutStartYear;
-      if (changesCut && cutPercent > 0 && cutStartYear < thisYear) {
-        throw new UserError("The Social Security cut can't start before this year.");
-      }
+      const savedCut = { ssCutPercent: Number(saved.ssCutPercent), ssCutStartYear: saved.ssCutStartYear };
+      const cut = {
+        ssCutPercent: settings.ssCutPercent ?? savedCut.ssCutPercent,
+        ssCutStartYear: settings.ssCutStartYear ?? savedCut.ssCutStartYear,
+      };
+      const cutProblem = cutYearProblem(cut, savedCut, thisYear);
+      if (cutProblem) throw new UserError(cutProblem);
       for (const [id, data] of Object.entries(people)) {
         await tx.retirementPerson.update({ where: { id, householdId }, data });
       }

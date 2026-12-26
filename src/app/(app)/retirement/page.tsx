@@ -19,6 +19,7 @@ async function pageViewer() {
       householdId: viewer?.householdId ?? "",
       viewerId: viewer?.userId ?? null,
       canManage: true,
+      canViewAccounts: true,
       canViewTransactions: true,
     };
   }
@@ -27,6 +28,7 @@ async function pageViewer() {
     householdId,
     viewerId: userId,
     canManage: can("MANAGE_RETIREMENT"),
+    canViewAccounts: can("VIEW_ACCOUNTS"),
     canViewTransactions: can("VIEW_TRANSACTIONS"),
   };
 }
@@ -36,13 +38,14 @@ export default async function RetirementPage({
 }: {
   searchParams: Promise<{ tab?: string; year?: string }>;
 }) {
-  const { householdId, viewerId, canManage, canViewTransactions } = await pageViewer();
+  const { householdId, viewerId, ...access } = await pageViewer();
+  const { canManage } = access;
   const today = await userTodayISO();
   const { tab, year } = await searchParams;
   const yearParam = Number(year);
   // Only Details shows these, so the Plan tab doesn't wait for them.
   const [view, data] = await Promise.all([
-    getRetirementPlanView({ householdId, todayISO: today, viewerId, canViewTransactions }),
+    getRetirementPlanView({ householdId, todayISO: today, viewerId, ...access }),
     tab === "details"
       ? getRetirementPageData(householdId, today, Number.isInteger(yearParam) ? yearParam : undefined)
       : null,
@@ -84,6 +87,13 @@ export default async function RetirementPage({
     );
   }
 
+  // The saved matches cover left-out accounts too, which this viewer may not have been sent.
+  const sentIds = new Set(view.accounts.map((a) => a.id));
+  const details = data && {
+    ...data,
+    employerMatches: data.employerMatches.filter((m) => sentIds.has(m.financialAccountId)),
+  };
+
   return (
     // The scenario panel is fixed, so the page leaves space for it: beside it on desktop, below on a phone.
     <div className="stagger page-shell max-lg:has-data-scenario-panel:pb-[55vh] lg:has-data-scenario-panel:pr-96">
@@ -108,8 +118,8 @@ export default async function RetirementPage({
 
       {view.needsReview && <ReviewCard view={view} canManage={canManage} />}
 
-      {data ? (
-        <DetailsTab view={view} settings={settings} thisYear={input.startYear} data={data} canManage={canManage} />
+      {details ? (
+        <DetailsTab view={view} settings={settings} thisYear={input.startYear} data={details} canManage={canManage} />
       ) : (
         <PlanTab view={view} canManage={canManage} />
       )}

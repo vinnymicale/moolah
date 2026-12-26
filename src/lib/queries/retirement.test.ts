@@ -39,14 +39,8 @@ const planRow = {
   id: "p1",
   householdId: "u1",
   birthYear: 1990,
-  targetRetirementAge: 65,
-  expectedReturn: "7",
-  inflationRate: "3",
   incomeReplacementRatio: "80",
-  safeWithdrawalRate: "4",
-  expectedSocialSecurityMonthly: "0",
   currentAnnualSalary: "100000",
-  salaryGrowthRate: "0",
   filingStatus: "SINGLE",
   annualSpending: null,
   completedAt: new Date("2026-01-01T00:00:00.000Z"),
@@ -65,21 +59,10 @@ beforeEach(() => {
 });
 
 describe("getRetirementPageData", () => {
-  it("reports no plan when the wizard has not been completed", async () => {
-    const data = await getRetirementPageData("u1", TODAY);
-    expect(data.hasPlan).toBe(false);
-    expect(data.projection).toBeNull();
-  });
-
-  it("treats an incomplete plan row as no plan", async () => {
+  it("gives nobody details until the plan is complete", async () => {
+    expect((await getRetirementPageData("u1", TODAY)).people).toEqual([]);
     plan.findUnique.mockResolvedValue({ ...planRow, completedAt: null } as never);
-    const data = await getRetirementPageData("u1", TODAY);
-    expect(data.hasPlan).toBe(false);
-  });
-
-  it("reports no accounts when the user has none of the right type", async () => {
-    const data = await getRetirementPageData("u1", TODAY);
-    expect(data.hasAccounts).toBe(false);
+    expect((await getRetirementPageData("u1", TODAY)).people).toEqual([]);
   });
 
   it("sums balances across retirement and investment accounts", async () => {
@@ -90,18 +73,6 @@ describe("getRetirementPageData", () => {
     ] as never);
     const data = await getRetirementPageData("u1", TODAY);
     expect(data.totalBalance).toBe(150_000);
-    expect(data.hasAccounts).toBe(true);
-  });
-
-  it("produces a projection and target once a plan exists", async () => {
-    plan.findUnique.mockResolvedValue(planRow as never);
-    account.findMany.mockResolvedValue([
-      { id: "a1", name: "401k", type: "RETIREMENT", currentBalance: "100000", color: "#000" },
-    ] as never);
-    const data = await getRetirementPageData("u1", TODAY);
-    expect(data.projection).not.toBeNull();
-    expect(data.target).not.toBeNull();
-    expect(data.target!.target).toBe(2_000_000);
   });
 
   it("normalises schedule amounts to a monthly contribution figure", async () => {
@@ -177,18 +148,6 @@ describe("getRetirementPageData", () => {
       expect(data.currentMonthlyContribution).toBe(1_083.33);
     });
 
-    it("still projects a schedule that starts later, even though it is not current", async () => {
-      schedule.findMany.mockResolvedValue([
-        { ...scheduleRow, startDate: new Date("2027-06-01T00:00:00.000Z") },
-      ] as never);
-      const later = await getRetirementPageData("u1", TODAY);
-      schedule.findMany.mockResolvedValue([]);
-      const none = await getRetirementPageData("u1", TODAY);
-      // Not in today's figures, but the future deposits still compound.
-      expect(later.currentMonthlyContribution).toBe(0);
-      expect(later.projection!.finalBalance).toBeGreaterThan(none.projection!.finalBalance);
-    });
-
     it("leaves the deferral rate off the match when the schedule has ended", async () => {
       schedule.findMany.mockResolvedValue([
         { ...scheduleRow, endDate: new Date("2025-06-01T00:00:00.000Z") },
@@ -257,30 +216,6 @@ describe("getRetirementPageData", () => {
     expect(data.people[0].limits.usesYtdOverride).toBe(false);
   });
 
-  it("computes a Coast FIRE projection alongside the contributing one", async () => {
-    plan.findUnique.mockResolvedValue(planRow as never);
-    account.findMany.mockResolvedValue([
-      { id: "a1", name: "401k", type: "RETIREMENT", currentBalance: "100000", color: "#000" },
-    ] as never);
-    schedule.findMany.mockResolvedValue([
-      {
-        id: "s1",
-        financialAccountId: "a1",
-        amount: "1000",
-        source: "EMPLOYEE_PRETAX",
-        frequency: "MONTHLY",
-        interval: 1,
-        startDate: new Date("2020-01-01T00:00:00.000Z"),
-        endDate: null,
-        dayOfMonth: 1,
-        weekday: null,
-      },
-    ] as never);
-    const data = await getRetirementPageData("u1", TODAY);
-    expect(data.coastProjection!.finalBalance).toBeLessThan(data.projection!.finalBalance);
-    expect(data.coastProjection!.totalContributed).toBe(0);
-  });
-
   it("attributes growth against a start balance covering only retirement accounts", async () => {
     plan.findUnique.mockResolvedValue(planRow as never);
     account.findMany.mockResolvedValue([
@@ -305,7 +240,7 @@ describe("getRetirementPageData", () => {
     expect(where.accountId.in).toEqual(["a1", "a2"]);
   });
 
-  it("earns an employer match on elective deferrals and compounds it", async () => {
+  it("earns an employer match on elective deferrals", async () => {
     plan.findUnique.mockResolvedValue(planRow as never);
     account.findMany.mockResolvedValue([
       { id: "a1", name: "401k", type: "RETIREMENT", currentBalance: "0", color: "#000" },
@@ -343,48 +278,6 @@ describe("getRetirementPageData", () => {
       tiers: [{ matchPercent: 100, upToPercentOfSalary: 3 }],
       annualCap: null,
     }]);
-    // Required-savings compares against the combined pace, not the user's alone.
-    expect(data.requiredSavings!.currentMonthly).toBe(1_250);
-    // The projection runs to age 65, contributing the combined $1250/month the
-    // whole way rather than the user's $1000, so the match compounds too.
-    expect(data.projection!.totalContributed).toBe(435_000);
-  });
-
-  it("grows the match as real salary rises", async () => {
-    plan.findUnique.mockResolvedValue({ ...planRow, salaryGrowthRate: "2" } as never);
-    account.findMany.mockResolvedValue([
-      { id: "a1", name: "401k", type: "RETIREMENT", currentBalance: "0", color: "#000" },
-    ] as never);
-    schedule.findMany.mockResolvedValue([
-      {
-        id: "s1",
-        financialAccountId: "a1",
-        amount: "1000",
-        source: "EMPLOYEE_PRETAX",
-        frequency: "MONTHLY",
-        interval: 1,
-        startDate: new Date("2020-01-01T00:00:00.000Z"),
-        endDate: null,
-        dayOfMonth: 1,
-        weekday: null,
-      },
-    ] as never);
-    match.findMany.mockResolvedValue([{
-      id: "m1",
-      householdId: "u1",
-      financialAccountId: "a1",
-      tiers: [{ matchPercent: 100, upToPercentOfSalary: 3 }],
-      annualCap: null,
-    }] as never);
-
-    const data = await getRetirementPageData("u1", TODAY);
-
-    // Today's match is unchanged - growth is a projection input, not a restatement
-    // of what's landing this month.
-    expect(data.currentMonthlyEmployerMatch).toBe(250);
-    // At 2% real growth the match steps up each year, so the horizon contributes
-    // more than the $435,000 the same setup yields at a flat salary.
-    expect(data.projection!.totalContributed).toBeGreaterThan(435_000);
   });
 
   it("does not match after-tax or rollover money", async () => {
@@ -539,7 +432,6 @@ describe("getRetirementPageData per person", () => {
     name: "Sam",
     birthYear: 1990,
     salary: "100000",
-    salaryGrowthRate: "0",
     hsaFamily: false,
     ...over,
   });
@@ -814,8 +706,6 @@ describe("getRetirementPageData per person", () => {
   it("still gives each person their details when the old plan has no birth year", async () => {
     plan.findUnique.mockResolvedValue({ ...planRow, birthYear: null, annualSpending: "60000" } as never);
     const data = await getRetirementPageData("u1", JUNE);
-    expect(data.hasPlan).toBe(true);
-    expect(data.projection).toBeNull();
     expect(data.people).toHaveLength(2);
   });
 

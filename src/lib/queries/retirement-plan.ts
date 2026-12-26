@@ -99,7 +99,7 @@ export interface RetirementPlanView {
   /** Null until the plan is set up. */
   input: SimInput | null;
   answer: PlanAnswer | null;
-  /** For the headline year, or the planned year when there is no safe one. */
+  /** For the headline year, or the best year when none is safe. */
   bands: BandPoint[];
   earlyAccess: EarlyAccess | null;
   accessAccounts: AccessAccount[];
@@ -108,10 +108,11 @@ export interface RetirementPlanView {
   scenarios: ScenarioDTO[];
   settings: PlanSettingsDTO | null;
   items: SimItem[];
-  /** Every asset account, included ones first. */
+  /** Included accounts, then left-out ones if the viewer may edit the plan or view accounts. */
   accounts: PlanAccountDTO[];
   members: { userId: string; name: string }[];
   spendingSuggestion: SpendingSuggestion | null;
+  /** Empty for someone who can't edit the plan. */
   loanSuggestions: LoanSuggestion[];
   needsReview: boolean;
   /** Where converted spending came from. Null once it has been set by hand, or when there is none. */
@@ -136,11 +137,15 @@ export async function getRetirementPlanView({
   householdId,
   todayISO,
   viewerId,
+  canManage,
+  canViewAccounts,
   canViewTransactions,
 }: {
   householdId: string;
   todayISO: string;
   viewerId: string | null;
+  canManage: boolean;
+  canViewAccounts: boolean;
   canViewTransactions: boolean;
 }): Promise<RetirementPlanView> {
   if (!isDemoMode()) await ensurePeople(householdId, todayISO);
@@ -283,7 +288,7 @@ export async function getRetirementPlanView({
   });
 
   const itemNames = new Set(itemRows.map((i) => normalizedName(i.name)));
-  const loanSuggestions: LoanSuggestion[] = accountRows.flatMap((a) => {
+  const loanSuggestions: LoanSuggestion[] = !canManage ? [] : accountRows.flatMap((a) => {
     const payment = toNumber(a.minimumPayment);
     if (a.type !== "LOAN" || toNumber(a.currentBalance) <= 0 || payment <= 0 || !a.termMonths || !a.originationDate) return [];
     const endYear = addUTCMonths(a.originationDate, a.termMonths).getUTCFullYear();
@@ -324,7 +329,8 @@ export async function getRetirementPlanView({
     scenarios,
     settings,
     items,
-    accounts,
+    // The status above still counts the ones held back.
+    accounts: canManage || canViewAccounts ? accounts : included,
     members: memberRows.map((m) => ({ userId: m.userId, name: m.user.name ?? "Unnamed" })),
     spendingSuggestion: spendingTxns && suggestSpending(spendingTxns, todayISO),
     loanSuggestions,
