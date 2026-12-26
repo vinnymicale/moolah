@@ -2,42 +2,75 @@
 // "use server" module can only export async functions.
 
 import { z } from "zod";
-import { moneyInput } from "@/lib/money";
+import { normalizeMoneyString } from "@/lib/money";
 import { ACCOUNT_KINDS } from "./account-kinds";
 import type { ItemEnd, ItemStart } from "./types";
 
-const thisYear = () => new Date().getUTCFullYear();
+// The most a DECIMAL(14,2) column holds.
+const MAX_MONEY = 999_999_999_999.99;
+
+// Not z.coerce: it turns a cleared field into 0, which would save as a real answer.
+function numeric(error: string) {
+  return z.union(
+    [
+      z.number(),
+      z
+        .string()
+        .trim()
+        .regex(/^[+-]?(\d+\.?\d*|\.\d+)$/, error)
+        .transform(Number),
+    ],
+    { error },
+  );
+}
 
 function numberBetween(label: string, min: number, max: number) {
-  const error = `${label} must be from ${min} to ${max}.`;
-  return z.coerce.number<number | string>({ error }).min(min, error).max(max, error);
+  const error = `${label} must be a number from ${min} to ${max}.`;
+  return numeric(error).pipe(z.number().min(min, error).max(max, error));
 }
 
 function wholeBetween(label: string, min: number, max: number) {
-  return numberBetween(label, min, max).int(`${label} must be a whole number.`);
+  const error = `${label} must be a whole number from ${min} to ${max}.`;
+  return numeric(error).pipe(z.number().int(error).min(min, error).max(max, error));
 }
 
-const money = (label: string) => moneyInput.pipe(z.number().min(0, `${label} can't be negative.`));
-const moneyAboveZero = (label: string) =>
-  moneyInput.pipe(z.number().positive(`${label} must be greater than zero.`));
+function amount(label: string, min: number, tooSmall: string) {
+  const error = `${label} must be an amount, like 1,200.`;
+  return z
+    .union([z.number(), z.string()], { error })
+    .transform((value, ctx) => {
+      const parsed = typeof value === "number" ? value : normalizeMoneyString(value);
+      if (parsed !== null) return parsed;
+      ctx.addIssue({ code: "custom", message: error });
+      return z.NEVER;
+    })
+    .pipe(z.number().min(min, tooSmall).max(MAX_MONEY, `${label} must be less than 1 trillion.`));
+}
+
+const money = (label: string) => amount(label, 0, `${label} can't be negative.`);
+// Anything under a cent would be stored as 0.
+const moneyAboveZero = (label: string) => amount(label, 0.01, `${label} must be at least 0.01.`);
+
+const yesNo = (error: string) => z.boolean({ error });
+const optionalId = (error: string) => z.string({ error }).min(1, error).nullable();
 
 const nameSchema = z
-  .string()
+  .string({ error: "Enter a name." })
   .trim()
   .min(1, "Enter a name.")
   .max(60, "Names can be up to 60 characters.");
+
+// Checks that need today's date or a person's birth year are in the actions,
+// which know the user's timezone.
 
 export const personSchema = z
   .object({
     name: nameSchema,
     /** The login this person uses, if they have one. It only adds a "You" label. */
-    userId: z.string().min(1).nullable(),
-    // Checked when parsing, so a server left running over New Year stays right.
-    birthYear: z.coerce
-      .number<number | string>({ error: "Enter a birth year." })
-      .int("Enter a birth year.")
-      .min(1900, "Birth year must be 1900 or later.")
-      .refine((year) => year <= thisYear(), "Birth year can't be in the future."),
+    userId: optionalId("Choose a login, or none."),
+    birthYear: numeric("Enter a birth year.").pipe(
+      z.number().int("Enter a birth year.").min(1900, "Birth year must be 1900 or later."),
+    ),
     retireAge: wholeBetween("Retirement age", 30, 100),
     salary: money("Salary"),
     salaryGrowthRate: numberBetween("Salary growth", -10, 20),
@@ -47,7 +80,7 @@ export const personSchema = z
     claimAge: wholeBetween("Claiming age", 62, 70),
     healthcarePre65: money("Healthcare before 65"),
     healthcareFrom65: money("Healthcare from 65"),
-    hsaFamily: z.boolean(),
+    hsaFamily: yesNo("Choose whether their HSA covers a family."),
   })
   .refine((p) => (p.ssStopWorkAge === null) === (p.ssStopWorkMonthly === null), {
     message: "Enter both the stop-work age and its monthly benefit, or neither.",
@@ -60,38 +93,38 @@ export const personSchema = z
 
 export const accountSettingsSchema = z.object({
   /** Null means joint. */
-  personId: z.string().min(1).nullable(),
-  included: z.boolean(),
-  kind: z.enum(ACCOUNT_KINDS),
-  isRoth: z.boolean(),
-  governmental: z.boolean(),
+  personId: optionalId("Choose an owner, or joint."),
+  included: yesNo("Choose whether this account is included."),
+  kind: z.enum(ACCOUNT_KINDS, { error: "Choose a kind of account." }),
+  isRoth: yesNo("Choose whether this account is Roth."),
+  governmental: yesNo("Choose whether this is a governmental plan."),
   rothContributions: money("Roth contributions"),
 });
 
-const year = wholeBetween("Year", 1900, 2200);
+const year = (label: string) => wholeBetween(label, 1900, 2200);
 
 const itemStartSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("year"), year }),
-  z.object({ type: z.literal("age"), age: wholeBetween("Age", 0, 120) }),
+  z.object({ type: z.literal("year"), year: year("The start year") }),
+  z.object({ type: z.literal("age"), age: wholeBetween("The start age", 0, 120) }),
   z.object({ type: z.literal("retirement") }),
-]) satisfies z.ZodType<ItemStart>;
+], { error: "Choose when this starts." }) satisfies z.ZodType<ItemStart>;
 
 const itemEndSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("year"), year }),
+  z.object({ type: z.literal("year"), year: year("The end year") }),
   z.object({ type: z.literal("years"), count: wholeBetween("Number of years", 1, 100) }),
   z.object({ type: z.literal("never") }),
-]) satisfies z.ZodType<ItemEnd>;
+], { error: "Choose when this ends." }) satisfies z.ZodType<ItemEnd>;
 
 export const itemSchema = z
   .object({
     name: nameSchema,
-    personId: z.string().min(1).nullable(),
-    kind: z.enum(["income", "cost"]),
+    personId: optionalId("Choose a person, or the household."),
+    kind: z.enum(["income", "cost"], { error: "Choose whether this is income or a cost." }),
     annualAmount: moneyAboveZero("Amount"),
     start: itemStartSchema,
     end: itemEndSchema,
-    inflationLinked: z.boolean(),
-    affectsSavings: z.boolean(),
+    inflationLinked: yesNo("Choose whether this keeps up with inflation."),
+    affectsSavings: yesNo("Choose whether this affects savings now."),
   })
   .refine((i) => i.start.type === "year" || i.personId !== null, {
     message: "Choose whose age or retirement this starts at.",
@@ -107,16 +140,15 @@ export const planSettingsSchema = z.object({
   taxAllowancePercent: numberBetween("Tax allowance", 0, 50),
   healthcareGrowth: numberBetween("Healthcare growth", 0, 10),
   ssCutPercent: numberBetween("The Social Security cut", 0, 100),
-  ssCutStartYear: wholeBetween("The cut's first year", 1900, 2100).refine(
-    (y) => y >= thisYear(),
-    "The cut can't start before this year.",
-  ),
+  ssCutStartYear: wholeBetween("The cut's first year", 1900, 2100),
   volatility: numberBetween("Volatility", 0, 40),
   planToAge: wholeBetween("The plan-to age", 70, 110),
   expectedReturn: numberBetween("Expected return", -20, 30),
   inflationRate: numberBetween("Inflation", 0, 20),
-  filingStatus: z.enum(["SINGLE", "MARRIED_JOINT", "MARRIED_SEPARATE", "HEAD_OF_HOUSEHOLD"]),
-  partnerCoverage: z.boolean(),
+  filingStatus: z.enum(["SINGLE", "MARRIED_JOINT", "MARRIED_SEPARATE", "HEAD_OF_HOUSEHOLD"], {
+    error: "Choose a filing status.",
+  }),
+  partnerCoverage: yesNo("Choose whether a working partner covers healthcare."),
 });
 
 export type PersonInput = z.input<typeof personSchema>;

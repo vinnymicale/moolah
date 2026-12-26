@@ -26,7 +26,7 @@ const MAX_ITEMS = 30;
 async function ownedPerson(householdId: string, id: string) {
   const person = await prisma.retirementPerson.findFirst({
     where: { id, householdId },
-    select: { id: true, name: true },
+    select: { id: true, name: true, birthYear: true },
   });
   if (!person) throw new UserError("Person not found");
   return person;
@@ -46,10 +46,14 @@ async function assertLoginFree(householdId: string, userId: string, personId: st
   if (linked) throw new UserError("That login is already linked to another person.");
 }
 
+async function currentYear(): Promise<number> {
+  return Number((await userTodayISO()).slice(0, 4));
+}
+
 /** The plan runs until the youngest person reaches the plan-to age. One already over would read as 100% safe. */
 async function assertPlanHasYearsLeft(birthYears: number[], planToAge: number): Promise<void> {
   if (birthYears.length === 0) return;
-  const age = Number((await userTodayISO()).slice(0, 4)) - Math.max(...birthYears);
+  const age = (await currentYear()) - Math.max(...birthYears);
   if (planToAge <= age) {
     throw new UserError(`The plan-to age must be above the youngest person's age, ${age}.`);
   }
@@ -68,6 +72,7 @@ export async function savePersonAction(
   return run(async () => {
     const { householdId, userId } = await requireCapability("MANAGE_RETIREMENT");
     const data = personSchema.parse(input);
+    if (data.birthYear > (await currentYear())) throw new UserError("Birth year can't be in the future.");
     if (id) await ownedPerson(householdId, id);
     if (data.userId) await assertLoginFree(householdId, data.userId, id);
 
@@ -197,6 +202,14 @@ export async function saveItemAction(
       throw new UserError(`A plan can have up to ${MAX_ITEMS} dated items.`);
     }
     const person = data.personId ? await ownedPerson(householdId, data.personId) : null;
+    if (
+      person &&
+      data.start.type === "age" &&
+      data.end.type === "year" &&
+      data.end.year < person.birthYear + data.start.age
+    ) {
+      throw new UserError(`The end year can't be before ${person.name} turns ${data.start.age}.`);
+    }
 
     const saved = id
       ? await prisma.retirementItem.update({ where: { id, householdId }, data, select: { id: true } })
@@ -241,6 +254,10 @@ export async function savePlanSettingsAction(input: PlanSettingsInput): Promise<
   return run(async () => {
     const { householdId, userId } = await requireCapability("MANAGE_RETIREMENT");
     const data = planSettingsSchema.parse(input);
+    // With no cut the year does nothing, and a passed one mustn't block saving the rest.
+    if (data.ssCutPercent > 0 && data.ssCutStartYear < (await currentYear())) {
+      throw new UserError("The Social Security cut can't start before this year.");
+    }
     const people = await prisma.retirementPerson.findMany({ where: { householdId }, select: { birthYear: true } });
     await assertPlanHasYearsLeft(people.map((p) => p.birthYear), data.planToAge);
 

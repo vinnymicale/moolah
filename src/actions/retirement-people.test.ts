@@ -6,7 +6,8 @@ import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/household", () => ({ requireCapability: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ recordAudit: vi.fn() }));
-vi.mock("@/lib/user-tz", () => ({ userTodayISO: async () => "2026-12-21" }));
+const today = { value: "2026-12-21" };
+vi.mock("@/lib/user-tz", () => ({ userTodayISO: async () => today.value }));
 
 const demoMode = { value: false };
 vi.mock("@/lib/demo-guard", () => ({ isDemoMode: () => demoMode.value }));
@@ -119,8 +120,9 @@ const writes = () =>
 beforeEach(() => {
   vi.clearAllMocks();
   demoMode.value = false;
+  today.value = "2026-12-21";
   householdMock.mockResolvedValue({ userId: "u1", householdId: "h1" } as Awaited<ReturnType<typeof requireCapability>>);
-  people.findFirst.mockResolvedValue({ id: "p1", householdId: "h1", name: "Sam" } as never);
+  people.findFirst.mockResolvedValue({ id: "p1", householdId: "h1", name: "Sam", birthYear: 1990 } as never);
   people.findMany.mockResolvedValue([
     { id: "p1", birthYear: 1980, sortOrder: 0 },
     { id: "p2", birthYear: 1985, sortOrder: 4 },
@@ -253,6 +255,13 @@ describe("people", () => {
     expect(writes()).toEqual([]);
   });
 
+  it("takes this year from the user's own date", async () => {
+    today.value = "2024-12-31";
+    expect((await savePersonAction(null, { ...person, birthYear: 2025 })).ok).toBe(false);
+    today.value = "2025-01-01";
+    expect((await savePersonAction(null, { ...person, birthYear: 2025 })).ok).toBe(true);
+  });
+
   it("rejects a youngest person already at the plan-to age", async () => {
     plan.findUnique.mockResolvedValue({ planToAge: 70 } as never);
     // Born 1956: 70 in 2026, so nothing is left to plan if they are the youngest.
@@ -343,6 +352,18 @@ describe("items", () => {
     expect((await saveItemAction(null, { ...item, start, end: { type: "year", year: 2030 } })).ok).toBe(true);
   });
 
+  it("can't end before the person reaches the start age", async () => {
+    // Born 1990, so 65 in 2055.
+    expect((await saveItemAction(null, { ...item, end: { type: "year", year: 2054 } })).ok).toBe(false);
+    expect(writes()).toEqual([]);
+    expect((await saveItemAction(null, { ...item, end: { type: "year", year: 2055 } })).ok).toBe(true);
+  });
+
+  it("can end any year when it starts at retirement, which moves", async () => {
+    const start = { type: "retirement" as const };
+    expect((await saveItemAction(null, { ...item, start, end: { type: "year", year: 2030 } })).ok).toBe(true);
+  });
+
   it("needs a name and an amount above 0", async () => {
     expect((await saveItemAction(null, { ...item, name: "" })).ok).toBe(false);
     expect((await saveItemAction(null, { ...item, annualAmount: 0 })).ok).toBe(false);
@@ -383,6 +404,14 @@ describe("plan settings", () => {
     expect(writes()).toEqual([]);
   });
 
+  it("checks the cut's start against the user's year, and only when there is a cut", async () => {
+    today.value = "2034-01-01";
+    expect((await savePlanSettingsAction({ ...planSettings, ssCutPercent: 22 })).ok).toBe(false);
+    expect((await savePlanSettingsAction({ ...planSettings, ssCutPercent: 0 })).ok).toBe(true);
+    today.value = "2033-12-31";
+    expect((await savePlanSettingsAction({ ...planSettings, ssCutPercent: 22 })).ok).toBe(true);
+  });
+
   it("needs a plan-to age above the youngest person's age", async () => {
     // Youngest born 1956 is 70 in 2026.
     people.findMany.mockResolvedValue([{ birthYear: 1950 }, { birthYear: 1956 }] as never);
@@ -400,7 +429,7 @@ describe("plan settings", () => {
 });
 
 describe("audit summaries", () => {
-  it("never carry a salary or item amount", async () => {
+  it("never carry an amount", async () => {
     await savePersonAction(null, person);
     await savePersonAction("p1", person);
     // People type amounts into names too.
@@ -408,7 +437,9 @@ describe("audit summaries", () => {
     await saveItemAction("i1", item);
     await deleteItemAction("i1");
     await savePlanSettingsAction(planSettings);
+    await saveAccountSettingsAction("a1", { ...accountSettings, kind: "ROTH_IRA", rothContributions: 456_789 });
+    await deletePersonAction("p1");
     for (const [entry] of audit.mock.calls) expect(entry.summary).not.toMatch(/\d/);
-    expect(audit).toHaveBeenCalledTimes(6);
+    expect(audit).toHaveBeenCalledTimes(8);
   });
 });
