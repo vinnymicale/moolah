@@ -122,7 +122,12 @@ export function CommandPalette({
     rows.length === 0 && (!queryLongEnough || (searched && !pending));
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-start justify-center p-4 pt-[12vh]">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Search and actions"
+      className="fixed inset-0 z-[60] flex items-start justify-center p-4 pt-[12vh]"
+    >
       <div className="absolute inset-0 bg-black/50 backdrop-blur-md" onClick={onClose} />
       <div className="relative w-full max-w-xl overflow-hidden rounded-2xl border border-line bg-surface shadow-overlay">
         {/* Search input */}

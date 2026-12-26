@@ -89,6 +89,22 @@ describe("pruneOverrides", () => {
   });
 });
 
+describe("pruneOverrides, for values that can't apply", () => {
+  it("drops the cut's year when neither side has a cut", () => {
+    const plan = input({ ssCutPercent: 0 });
+    expect(pruneOverrides(plan, { ssCutStartYear: 2040 })).toEqual({});
+    expect(pruneOverrides(plan, { ssCutPercent: 0, ssCutStartYear: 2040 })).toEqual({});
+    expect(pruneOverrides(plan, { ssCutPercent: 10, ssCutStartYear: 2040 })).toEqual({ ssCutPercent: 10, ssCutStartYear: 2040 });
+    expect(pruneOverrides(input({ ssCutPercent: 22 }), { ssCutStartYear: 2040 })).toEqual({ ssCutStartYear: 2040 });
+  });
+
+  it("drops a claiming age that has passed since the scenario was saved", () => {
+    const plan = input({ people: [person({ birthYear: 1960, claimAge: 70 })] });
+    expect(pruneOverrides(plan, { people: { a: { claimAge: 66 } } })).toEqual({});
+    expect(pruneOverrides(plan, { people: { a: { claimAge: 67 } } })).toEqual({ people: { a: { claimAge: 67 } } });
+  });
+});
+
 describe("describeChanges", () => {
   it("formats spending", () => {
     expect(describeChanges(base(), { annualSpending: 40_000 })).toEqual([

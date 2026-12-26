@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { formatUSD, formatUSDWhole, normalizeMoneyString } from "@/lib/money";
 import { applyOverrides, pruneOverrides, type ScenarioOverrides } from "@/lib/retirement-plan/scenario";
+import { retirementYears } from "@/lib/retirement-plan/simulate";
 import { SS_CUT_PRESET, type SimInput, type SimPerson } from "@/lib/retirement-plan/types";
 import { CheckboxField, Field } from "./SettingsFields";
 
@@ -140,8 +141,10 @@ export function ScenarioPanel({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // A dialog on top of the page takes Escape for itself.
-      if (e.key === "Escape" && !document.querySelector('[aria-modal="true"]')) onClose();
+      // Something open on top takes Escape for itself. It may already have closed and gone,
+      // or be about to hear of the key after this.
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (!document.querySelector('[aria-modal="true"], [data-takes-escape]')) onClose();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -149,6 +152,8 @@ export function ScenarioPanel({
 
   const scenario = applyOverrides(plan, overrides);
   const stopped = scenario.stopContributing;
+  // Judged on the plan, like the ages below. People at home aren't in the map.
+  const anyoneWorks = [...retirementYears(plan, 0).values()].some((year) => year > plan.startYear);
   const cutOn = scenario.ssCutPercent > 0 || cutHeldOpen;
 
   const change = (next: ScenarioOverrides) => onChange(pruneOverrides(plan, { ...overrides, ...next }));
@@ -189,14 +194,16 @@ export function ScenarioPanel({
       </div>
 
       <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain px-4 py-4">
-        <button
-          type="button"
-          className={stopped ? "btn-primary" : "btn-ghost"}
-          aria-pressed={stopped}
-          onClick={() => change({ stopContributing: !stopped })}
-        >
-          Stop contributing today
-        </button>
+        {anyoneWorks && (
+          <button
+            type="button"
+            className={stopped ? "btn-primary" : "btn-ghost"}
+            aria-pressed={stopped}
+            onClick={() => change({ stopContributing: !stopped })}
+          >
+            Stop contributing today
+          </button>
+        )}
 
         {plan.people.map((person, index) => {
           const tried = scenario.people[index];
@@ -222,7 +229,7 @@ export function ScenarioPanel({
                 <SliderField
                   label="Social Security claiming age"
                   value={tried.claimAge}
-                  range={{ min: 62, max: 70, step: 1 }}
+                  range={{ min: Math.max(62, age), max: 70, step: 1 }}
                   whole
                   onChange={(claimAge) => changePerson(person.id, { claimAge })}
                 />
@@ -241,15 +248,17 @@ export function ScenarioPanel({
         })}
 
         <Group title="Household">
-          <SliderField
-            label="Extra saved per month"
-            value={scenario.extraMonthlySavings}
-            range={widen({ min: -5_000, max: 10_000, step: 50 }, plan.extraMonthlySavings, scenario.extraMonthlySavings)}
-            format={dollars}
-            disabled={stopped}
-            hint={stopped ? "Not used while contributions are stopped." : undefined}
-            onChange={(extraMonthlySavings) => change({ extraMonthlySavings })}
-          />
+          {anyoneWorks && (
+            <SliderField
+              label="Extra saved per month"
+              value={scenario.extraMonthlySavings}
+              range={widen({ min: -5_000, max: 10_000, step: 50 }, plan.extraMonthlySavings, scenario.extraMonthlySavings)}
+              format={dollars}
+              disabled={stopped}
+              hint={stopped ? "Not used while contributions are stopped." : undefined}
+              onChange={(extraMonthlySavings) => change({ extraMonthlySavings })}
+            />
+          )}
           <SliderField
             label="Yearly spending"
             value={scenario.annualSpending}
@@ -274,7 +283,9 @@ export function ScenarioPanel({
                 format={percent}
                 onChange={(ssCutPercent) => {
                   setCutHeldOpen(true);
-                  change({ ssCutPercent });
+                  // At 0% the year is dropped, and the plan's own may be long past.
+                  const startsAgain = plan.ssCutPercent === 0 && scenario.ssCutPercent === 0;
+                  change({ ssCutPercent, ...(startsAgain && { ssCutStartYear: SS_CUT_PRESET.startYear }) });
                 }}
               />
               <NumberField
@@ -283,6 +294,7 @@ export function ScenarioPanel({
                 min={Math.min(plan.startYear, plan.ssCutStartYear, scenario.ssCutStartYear)}
                 max={LAST_CUT_YEAR}
                 whole
+                disabled={scenario.ssCutPercent === 0}
                 onChange={(ssCutStartYear) => change({ ssCutStartYear })}
               />
             </>

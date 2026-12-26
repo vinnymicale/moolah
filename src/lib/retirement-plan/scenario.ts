@@ -60,13 +60,18 @@ export function applyOverrides(input: SimInput, o: ScenarioOverrides): SimInput 
   };
 }
 
-/** Drops anything matching the plan, or pointing at people and items it no longer has. */
+/**
+ * Drops anything matching the plan, pointing at people and items it no longer has,
+ * or with no effect: a claiming age already passed, or a first year for no cut.
+ */
 export function pruneOverrides(input: SimInput, o: ScenarioOverrides): ScenarioOverrides {
   const people: Record<string, PersonOverride> = {};
   for (const person of input.people) {
+    const age = input.startYear - person.birthYear;
     const changed = PERSON_FIELDS.flatMap(({ key }) => {
       const value = o.people?.[person.id]?.[key];
-      return value === undefined || value === person[key] ? [] : [[key, value]];
+      const passed = key === "claimAge" && value !== undefined && value < age;
+      return value === undefined || value === person[key] || passed ? [] : [[key, value]];
     });
     if (changed.length > 0) people[person.id] = Object.fromEntries(changed);
   }
@@ -77,8 +82,9 @@ export function pruneOverrides(input: SimInput, o: ScenarioOverrides): ScenarioO
     if (enabled !== undefined && enabled !== item.enabled) items[item.id] = enabled;
   }
 
+  const noCut = input.ssCutPercent === 0 && !o.ssCutPercent;
   const rest = PLAN_FIELDS.flatMap((key) =>
-    o[key] === undefined || o[key] === input[key] ? [] : [[key, o[key]]],
+    o[key] === undefined || o[key] === input[key] || (key === "ssCutStartYear" && noCut) ? [] : [[key, o[key]]],
   );
 
   return {

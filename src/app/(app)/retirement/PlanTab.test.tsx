@@ -182,6 +182,29 @@ describe("PlanTab", () => {
       expect(line()).toContain("healthcare at $750 each");
     });
 
+    it("warns about the IRS limit only while contributions go on", () => {
+      const view = { ...viewOf(saver()), capped: [{ personId: "a", group: "deferral" as const }] };
+      render(<PlanTab view={view} canManage />);
+      const warning = () => screen.queryByText(/^Some contributions are over the IRS limit/);
+      fireEvent.click(trigger());
+      expect(warning()).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Stop contributing today" }));
+      expect(warning()).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      expect(warning()).toBeTruthy();
+    });
+
+    it("labels what would help the scenario", () => {
+      show(saver());
+      fireEvent.click(trigger());
+      spend("24000");
+      const help = within(screen.getByRole("region", { name: "What would help" }));
+      expect(help.getByText("Scenario")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      const planHelp = screen.queryByRole("region", { name: "What would help" });
+      expect(planHelp === null || within(planHelp).queryByText("Scenario") === null).toBe(true);
+    });
+
     it("goes back to the plan on Reset", () => {
       show(saver());
       const before = answerText();

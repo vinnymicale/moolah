@@ -110,6 +110,34 @@ describe("ScenarioPanel", () => {
     ]);
   });
 
+  it.each([[1967, 62], [1964, 63], [1961, 66], [1958, 69]])(
+    "never offers a claiming age already behind someone born in %i",
+    (birthYear, earliest) => {
+      const { onChange } = show(plan({ people: [person({ birthYear, retireAge: 72, claimAge: 70 })] }));
+      const claiming = "Social Security claiming age";
+      expect(range(slider(claiming))).toEqual([earliest, 70, 1]);
+      type(field(claiming), String(earliest - 1));
+      expect(onChange).not.toHaveBeenCalled();
+      type(field(claiming), String(earliest));
+      expect(onChange).toHaveBeenLastCalledWith({ people: { a: { claimAge: earliest } } });
+    },
+  );
+
+  it("hides the savings controls when nobody is working", () => {
+    const retired = person({ birthYear: 1957 });
+    const atHome = person({ id: "b", name: "Sam", birthYear: 1970, salary: 0 });
+    show(plan({ people: [retired, atHome] }));
+    expect(screen.queryByRole("slider", { name: "Extra saved per month" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stop contributing today" })).toBeNull();
+    expect(slider("Yearly spending")).toBeTruthy();
+  });
+
+  it("keeps the savings controls while anyone still works", () => {
+    show(plan({ people: [person({ birthYear: 1957 }), sam] }));
+    expect(slider("Extra saved per month")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Stop contributing today" })).toBeTruthy();
+  });
+
   it("leaves out a person with nothing to change", () => {
     show(plan({ people: [alex, person({ id: "b", name: "Sam", birthYear: 1950, salary: 0 })] }));
     expect(screen.queryByRole("group", { name: "Sam" })).toBeNull();
@@ -179,6 +207,17 @@ describe("ScenarioPanel", () => {
     expect(slider("Cut").value).toBe("0");
     press("Reset");
     expect(screen.queryByRole("slider", { name: "Cut" })).toBeNull();
+  });
+
+  it("drops the cut's year at 0 percent, and brings the usual one back above it", () => {
+    const { onChange } = show(plan({ ssCutStartYear: 2020 }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Cut Social Security" }));
+    expect(onChange).toHaveBeenLastCalledWith({ ssCutPercent: 22, ssCutStartYear: 2033 });
+    type(slider("Cut"), "0");
+    expect(onChange).toHaveBeenLastCalledWith({});
+    expect(field("First year of the cut").disabled).toBe(true);
+    type(slider("Cut"), "10");
+    expect(onChange).toHaveBeenLastCalledWith({ ssCutPercent: 10, ssCutStartYear: 2033 });
   });
 
   it("switches each dated item", () => {

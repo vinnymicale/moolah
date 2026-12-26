@@ -8,7 +8,7 @@ import { earlyAccessGap } from "@/lib/retirement-plan/early-access";
 import { applyOverrides, pruneOverrides, type ScenarioOverrides } from "@/lib/retirement-plan/scenario";
 import { simulateBands } from "@/lib/retirement-plan/simulate";
 import type { SimInput } from "@/lib/retirement-plan/types";
-import { AnswerHeader } from "./AnswerHeader";
+import { AnswerHeader, ScenarioLabel } from "./AnswerHeader";
 import { planLine, shownRetirement } from "./answer-copy";
 import { BalanceChart } from "./BalanceChart";
 import { ScenarioPanel } from "./ScenarioPanel";
@@ -104,7 +104,7 @@ function Plan({ view, input: plan, answer: planAnswer }: { view: RetirementPlanV
         answer={answer}
         picked={picked}
         earlyAccess={earlyAccess}
-        capped={view.capped.length > 0}
+        capped={view.capped.length > 0 && !input.stopContributing}
         comparison={isScenario ? planLine(plan, planAnswer) : null}
         action={
           planAnswer.state.kind !== "missing" && (
@@ -132,6 +132,7 @@ function Plan({ view, input: plan, answer: planAnswer }: { view: RetirementPlanV
       )}
       {answer.planned && extraMonthly !== null && (
         <section aria-labelledby="help-heading" className="card mb-5 p-4">
+          {isScenario && <ScenarioLabel />}
           <h2 id="help-heading" className="text-sm font-semibold">
             What would help
           </h2>

@@ -53,7 +53,10 @@ export function ChatPanel({ open, onClose }: { open: boolean; onClose: () => voi
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      // Marks the key as used, so nothing under this panel closes as well.
+      e.preventDefault();
+      onClose();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -156,7 +159,7 @@ export function ChatPanel({ open, onClose }: { open: boolean; onClose: () => voi
       />
 
       {/* Panel */}
-      <aside className="fixed bottom-0 right-0 top-0 z-50 flex w-full flex-col border-l border-line bg-surface shadow-overlay md:w-96">
+      <aside data-takes-escape className="fixed bottom-0 right-0 top-0 z-50 flex w-full flex-col border-l border-line bg-surface shadow-overlay md:w-96">
         {/* Header */}
         <div className="flex items-center gap-3 border-b border-line px-4 py-3">
           <div className="flex h-8 w-8 items-center justify-center rounded-full bg-brand text-brand-fg">
