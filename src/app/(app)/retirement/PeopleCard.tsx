@@ -7,6 +7,7 @@ import ConfirmDeleteButton from "@/components/ConfirmDeleteButton";
 import { formatUSDWhole } from "@/lib/money";
 import type { PersonDTO, RetirementPlanView } from "@/lib/queries/retirement-plan";
 import { PLAN_DEFAULTS } from "@/lib/retirement-plan/types";
+import { useCardForms, useRequest } from "./card-forms";
 import { CheckboxField, Field, InputField, SummaryItem } from "./SettingsFields";
 
 type Members = RetirementPlanView["members"];
@@ -23,32 +24,34 @@ export function PeopleCard({
   canManage: boolean;
 }) {
   const router = useRouter();
-  const [editing, setEditing] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { cardRef, headingRef, isOpen, openForm, closeForm, focusHeading } = useCardForms();
+  const { error, send } = useRequest();
 
-  async function remove(id: string) {
-    setError(null);
-    const r = await deletePersonAction(id);
-    if (!r.ok) {
-      setError(r.error);
-      return;
-    }
-    router.refresh();
-  }
+  const remove = (id: string) =>
+    send(
+      () => deletePersonAction(id),
+      () => {
+        focusHeading();
+        router.refresh();
+      },
+    );
 
   const formFor = (person: PersonDTO | null) => (
-    <PersonForm
-      key={person?.id ?? NEW}
-      person={person}
-      // A login can label one person, so leave out the ones already taken.
-      members={members.filter((m) => !people.some((p) => p.id !== person?.id && p.userId === m.userId))}
-      onDone={() => setEditing(null)}
-    />
+    <div data-form={person?.id ?? NEW}>
+      <PersonForm
+        person={person}
+        // A login can label one person, so leave out the ones already taken.
+        members={members.filter((m) => !people.some((p) => p.id !== person?.id && p.userId === m.userId))}
+        onDone={() => closeForm(person?.id ?? NEW)}
+      />
+    </div>
   );
 
   return (
-    <div id="people" className="card mb-5 scroll-mt-20 p-4">
-      <h2 className="text-sm font-semibold">People</h2>
+    <div id="people" ref={cardRef} className="card mb-5 scroll-mt-20 p-4">
+      <h2 ref={headingRef} tabIndex={-1} className="text-sm font-semibold">
+        People
+      </h2>
       <p className="mt-1 text-xs text-muted">
         One plan for the whole household. Anyone who can view this page sees these details.
       </p>
@@ -63,7 +66,7 @@ export function PeopleCard({
                   <span className="rounded border border-line px-1.5 py-0.5 text-xs text-muted">You</span>
                 )}
               </h3>
-              {canManage && editing !== p.id && (
+              {canManage && !isOpen(p.id) && (
                 <div className="flex items-center gap-2">
                   {people.length > 1 && (
                     <ConfirmDeleteButton onConfirm={() => remove(p.id)} label={p.name} size="sm" />
@@ -72,17 +75,18 @@ export function PeopleCard({
                     type="button"
                     className="btn-ghost text-xs"
                     aria-label={`Edit ${p.name}`}
-                    onClick={() => setEditing(p.id)}
+                    data-opens={p.id}
+                    onClick={() => openForm(p.id)}
                   >
                     Edit
                   </button>
                 </div>
               )}
             </div>
-            {editing === p.id ? formFor(p) : <PersonSummary person={p} members={members} />}
+            {isOpen(p.id) ? formFor(p) : <PersonSummary person={p} members={members} />}
           </section>
         ))}
-        {editing === NEW && (
+        {isOpen(NEW) && (
           <section>
             <h3 className="mb-3 text-sm font-medium">New person</h3>
             {formFor(null)}
@@ -95,8 +99,13 @@ export function PeopleCard({
           {error}
         </p>
       )}
-      {canManage && editing !== NEW && (
-        <button type="button" className="btn-ghost mt-4 text-xs" onClick={() => setEditing(NEW)}>
+      {canManage && !isOpen(NEW) && (
+        <button
+          type="button"
+          className="btn-ghost mt-4 text-xs"
+          data-opens={NEW}
+          onClick={() => openForm(NEW)}
+        >
           Add a person
         </button>
       )}
@@ -157,8 +166,7 @@ function PersonForm({
     healthcareFrom65: textOf(person?.healthcareFrom65 ?? PLAN_DEFAULTS.healthcareFrom65),
     hsaFamily: person?.hsaFamily ?? false,
   });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, send } = useRequest();
 
   const change =
     <K extends keyof typeof draft>(key: K) =>
@@ -167,21 +175,19 @@ function PersonForm({
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    setBusy(true);
-    setError(null);
-    const r = await savePersonAction(person?.id ?? null, {
-      ...draft,
-      userId: orNull(draft.userId),
-      ssStopWorkAge: orNull(draft.ssStopWorkAge),
-      ssStopWorkMonthly: orNull(draft.ssStopWorkMonthly),
-    });
-    setBusy(false);
-    if (!r.ok) {
-      setError(r.error);
-      return;
-    }
-    onDone();
-    router.refresh();
+    await send(
+      () =>
+        savePersonAction(person?.id ?? null, {
+          ...draft,
+          userId: orNull(draft.userId),
+          ssStopWorkAge: orNull(draft.ssStopWorkAge),
+          ssStopWorkMonthly: orNull(draft.ssStopWorkMonthly),
+        }),
+      () => {
+        onDone();
+        router.refresh();
+      },
+    );
   }
 
   return (

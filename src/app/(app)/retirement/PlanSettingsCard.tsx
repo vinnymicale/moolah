@@ -7,6 +7,7 @@ import type { FilingStatus } from "@/generated/prisma/enums";
 import { formatUSDWhole } from "@/lib/money";
 import type { PlanSettingsDTO } from "@/lib/queries/retirement-plan";
 import { SS_CUT_PRESET } from "@/lib/retirement-plan/types";
+import { useCardForms, useRequest } from "./card-forms";
 import { CheckboxField, Field, InputField, SummaryItem } from "./SettingsFields";
 
 export const FILING_STATUS_LABELS: Record<FilingStatus, string> = {
@@ -16,11 +17,14 @@ export const FILING_STATUS_LABELS: Record<FilingStatus, string> = {
   HEAD_OF_HOUSEHOLD: "Head of household",
 };
 
+const FORM = "settings";
+
 export function PlanSettingsCard({ settings, canManage }: { settings: PlanSettingsDTO; canManage: boolean }) {
-  const [editing, setEditing] = useState(false);
+  const { cardRef, isOpen, openForm, closeForm } = useCardForms();
+  const editing = isOpen(FORM);
 
   return (
-    <div id="plan-settings" className="card mb-5 scroll-mt-20 p-4">
+    <div id="plan-settings" ref={cardRef} className="card mb-5 scroll-mt-20 p-4">
       <div className="mb-3 flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">Plan settings</h2>
         {canManage && !editing && (
@@ -28,14 +32,17 @@ export function PlanSettingsCard({ settings, canManage }: { settings: PlanSettin
             type="button"
             className="btn-ghost text-xs"
             aria-label="Edit plan settings"
-            onClick={() => setEditing(true)}
+            data-opens={FORM}
+            onClick={() => openForm(FORM)}
           >
             Edit
           </button>
         )}
       </div>
       {editing ? (
-        <SettingsForm settings={settings} onDone={() => setEditing(false)} />
+        <div data-form={FORM}>
+          <SettingsForm settings={settings} onDone={() => closeForm(FORM)} />
+        </div>
       ) : (
         <SettingsSummary settings={settings} />
       )}
@@ -85,8 +92,7 @@ function SettingsForm({ settings, onDone }: { settings: PlanSettingsDTO; onDone:
     ssCutPercent: String(settings.ssCutPercent),
     ssCutStartYear: String(settings.ssCutStartYear),
   });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, send } = useRequest();
 
   const change =
     <K extends keyof typeof draft>(key: K) =>
@@ -106,20 +112,15 @@ function SettingsForm({ settings, onDone }: { settings: PlanSettingsDTO; onDone:
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    setBusy(true);
-    setError(null);
-    const r = await savePlanSettingsAction({
-      ...draft,
-      // The year is hidden while the cut is off, so never let an old one block the save.
-      ...(cutOn ? {} : { ssCutPercent: 0, ssCutStartYear: presetCutYear() }),
-    });
-    setBusy(false);
-    if (!r.ok) {
-      setError(r.error);
-      return;
-    }
-    onDone();
-    router.refresh();
+    // Scenarios that only set a percentage take their year from here, so keep it while the cut is off.
+    const cut = cutOn ? {} : { ssCutPercent: 0, ssCutStartYear: settings.ssCutStartYear };
+    await send(
+      () => savePlanSettingsAction({ ...draft, ...cut }),
+      () => {
+        onDone();
+        router.refresh();
+      },
+    );
   }
 
   return (

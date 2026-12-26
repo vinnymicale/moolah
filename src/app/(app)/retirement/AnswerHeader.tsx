@@ -22,9 +22,11 @@ export function AnswerHeader({
   const [lead, ...rest] = detailLines(input, answer);
   const stopping = shown ? stopsBeforeClaiming(input, shown.shift) : [];
 
+  // With no safe year these describe the planned one, not the year with the best odds.
+  const warnedYear = state.kind === "none" ? (shown?.year ?? null) : null;
   const warnings = [
-    earlyAccess && earlyAccessText(earlyAccess),
-    stopping.length > 0 && stopWorkText(stopping),
+    earlyAccess && earlyAccessText(earlyAccess, warnedYear),
+    stopping.length > 0 && stopWorkText(stopping, warnedYear),
     capped && CAPPED_TEXT,
   ].filter((text): text is string => Boolean(text));
 

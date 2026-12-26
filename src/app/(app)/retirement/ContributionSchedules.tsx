@@ -4,6 +4,8 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { deleteScheduleAction, updateScheduleAction } from "@/actions/retirement";
 import { formatUSD } from "@/lib/money";
+import { useRequest } from "./card-forms";
+import { Field } from "./SettingsFields";
 import type { ContributionScheduleDTO, PersonDetails, RetirementAccountDTO } from "@/lib/queries/retirement";
 
 const FREQUENCY_LABEL: Record<ContributionScheduleDTO["frequency"], string> = {
@@ -107,7 +109,12 @@ function ScheduleList({
                 )}
               </span>
               {canManage && (
-                <button type="button" className="btn-ghost text-xs" onClick={() => setEditingId(s.id)}>
+                <button
+                  type="button"
+                  className="btn-ghost text-xs"
+                  aria-label={`Edit ${s.accountName}, ${SOURCE_LABEL[s.source]}, ${formatUSD(s.amount)} ${cadence(s)}`}
+                  onClick={() => setEditingId(s.id)}
+                >
                   Edit
                 </button>
               )}
@@ -140,14 +147,16 @@ function ScheduleForm({
   const [source, setSource] = useState(schedule.source);
   const [frequency, setFrequency] = useState(schedule.frequency);
   const [interval, setInterval] = useState(String(schedule.interval));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, send } = useRequest();
+
+  const finish = () => {
+    onDone();
+    router.refresh();
+  };
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    setBusy(true);
-    setError(null);
-    const r = await updateScheduleAction(schedule.id, {
+    const input = {
       financialAccountId: accountId,
       basis,
       amount: basis === "AMOUNT" ? amount : null,
@@ -160,104 +169,97 @@ function ScheduleForm({
       endDate: schedule.endDate,
       dayOfMonth: schedule.dayOfMonth,
       weekday: schedule.weekday,
-    });
-    if (!r.ok) {
-      setError(r.error);
-      setBusy(false);
-      return;
-    }
-    setBusy(false);
-    onDone();
-    router.refresh();
+    };
+    await send(() => updateScheduleAction(schedule.id, input), finish);
   }
 
-  async function remove() {
-    setBusy(true);
-    setError(null);
-    const r = await deleteScheduleAction(schedule.id);
-    if (!r.ok) {
-      setError(r.error);
-      setBusy(false);
-      return;
-    }
-    setBusy(false);
-    onDone();
-    router.refresh();
-  }
+  const remove = () => send(() => deleteScheduleAction(schedule.id), finish);
 
   return (
-    <form onSubmit={save} className="grid gap-2 rounded border border-line p-3 sm:grid-cols-6">
-      <select
-        className="input w-full"
-        value={accountId}
-        onChange={(e) => setAccountId(e.target.value)}
-      >
-        {accounts.map((a) => (
-          <option key={a.id} value={a.id}>
-            {a.name}
-          </option>
-        ))}
-      </select>
-      <select
-        className="input w-full"
-        value={basis}
-        onChange={(e) => setBasis(e.target.value as ContributionScheduleDTO["basis"])}
-      >
-        <option value="AMOUNT">Dollars</option>
-        <option value="PERCENT_OF_SALARY">% of salary</option>
-      </select>
+    <form onSubmit={save} className="grid gap-2 rounded border border-line p-3 sm:grid-cols-3">
+      <Field label="Account">
+        <select
+          className="input w-full"
+          value={accountId}
+          onChange={(e) => setAccountId(e.target.value)}
+        >
+          {accounts.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.name}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Set as">
+        <select
+          className="input w-full"
+          value={basis}
+          onChange={(e) => setBasis(e.target.value as ContributionScheduleDTO["basis"])}
+        >
+          <option value="AMOUNT">Dollars</option>
+          <option value="PERCENT_OF_SALARY">% of salary</option>
+        </select>
+      </Field>
       {basis === "AMOUNT" ? (
-        <input
-          type="text"
-          inputMode="decimal"
-          className="input w-full"
-          placeholder="Amount"
-          value={amount}
-          onChange={(e) => setAmount(e.target.value)}
-        />
+        <Field label="Amount">
+          <input
+            type="text"
+            inputMode="decimal"
+            className="input w-full"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+          />
+        </Field>
       ) : (
-        <input
-          type="text"
-          inputMode="decimal"
-          className="input w-full"
-          placeholder="Percent"
-          value={percent}
-          onChange={(e) => setPercent(e.target.value)}
-        />
+        <Field label="Percent of salary">
+          <input
+            type="text"
+            inputMode="decimal"
+            className="input w-full"
+            value={percent}
+            onChange={(e) => setPercent(e.target.value)}
+          />
+        </Field>
       )}
-      <select
-        className="input w-full"
-        value={source}
-        onChange={(e) => setSource(e.target.value as ContributionScheduleDTO["source"])}
-      >
-        {Object.entries(SOURCE_LABEL).map(([value, label]) => (
-          <option key={value} value={value}>
-            {label}
-          </option>
-        ))}
-      </select>
-      <select
-        className="input w-full"
-        value={frequency}
-        onChange={(e) => setFrequency(e.target.value as ContributionScheduleDTO["frequency"])}
-      >
-        {Object.entries(FREQUENCY_LABEL).map(([value, label]) => (
-          <option key={value} value={value}>
-            {label}
-          </option>
-        ))}
-      </select>
-      <input
-        type="number"
-        min="1"
-        className="input w-full"
-        value={interval}
-        onChange={(e) => setInterval(e.target.value)}
-      />
+      <Field label="Type">
+        <select
+          className="input w-full"
+          value={source}
+          onChange={(e) => setSource(e.target.value as ContributionScheduleDTO["source"])}
+        >
+          {Object.entries(SOURCE_LABEL).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="How often">
+        <select
+          className="input w-full"
+          value={frequency}
+          onChange={(e) => setFrequency(e.target.value as ContributionScheduleDTO["frequency"])}
+        >
+          {Object.entries(FREQUENCY_LABEL).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Repeat interval">
+        <input
+          type="number"
+          min="1"
+          className="input w-full"
+          value={interval}
+          onChange={(e) => setInterval(e.target.value)}
+        />
+      </Field>
 
-      {error && <p className="text-sm text-expense sm:col-span-6">{error}</p>}
+      {error && <p role="alert" className="text-sm text-expense sm:col-span-3">{error}</p>}
 
-      <div className="flex gap-2 sm:col-span-6">
+      <div className="flex gap-2 sm:col-span-3">
         <button type="submit" className="btn-primary text-xs" disabled={busy}>
           {busy ? "Saving..." : "Save"}
         </button>

@@ -85,12 +85,13 @@ export function shownRetirement(
   }
 }
 
-export function earlyAccessText({ gap }: EarlyAccess): string {
-  return `You'd need about ${formatUSDWhole(gap)} before 59 1/2 that these accounts can't reach without a penalty. This is a rough check. Payments under rule 72(t) are one way around it.`;
+/** `year` is given when the headline doesn't already name it. */
+export function earlyAccessText({ gap }: EarlyAccess, year: number | null = null): string {
+  return `${year === null ? "You" : `If you retire in ${year}, you`}'d need about ${formatUSDWhole(gap)} before 59 1/2 that these accounts can't reach without a penalty. This is a rough check. Payments under rule 72(t) are one way around it.`;
 }
 
-export function stopWorkText(names: string[]): string {
-  return `Social Security for ${joinWithAnd(names)} assumes work continues until claiming. Enter the lower figure from ssa.gov for a more accurate year.`;
+export function stopWorkText(names: string[], year: number | null = null): string {
+  return `${year === null ? "" : `If you retire in ${year}, `}Social Security for ${joinWithAnd(names)} assumes work continues until claiming. Enter the lower figure from ssa.gov for a more accurate year.`;
 }
 
 export const CAPPED_TEXT = "Some contributions are over the IRS limit, so the plan counts only the allowed amount.";

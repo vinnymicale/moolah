@@ -52,6 +52,7 @@ const settings: PlanSettingsDTO = {
   filingStatus: "SINGLE",
 };
 
+const focusedName = () => document.activeElement?.getAttribute("aria-label");
 const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 
 beforeEach(() => {
@@ -100,6 +101,53 @@ describe("PeopleCard", () => {
     render(<PeopleCard people={[sam]} members={members} canManage />);
     expect(screen.queryByRole("button", { name: "Delete Sam" })).toBeNull();
   });
+
+  it("focuses the first field, then the button that opened the form", async () => {
+    render(<PeopleCard people={[sam, alex]} members={members} canManage />);
+    press("Edit Alex");
+    expect((document.activeElement as HTMLInputElement).value).toBe("Alex");
+    press("Cancel");
+    expect(focusedName()).toBe("Edit Alex");
+    press("Edit Alex");
+    press("Save");
+    await waitFor(() => expect(focusedName()).toBe("Edit Alex"));
+    press("Add a person");
+    expect(document.activeElement).toBe(screen.getByLabelText("Name"));
+    press("Cancel");
+    expect(document.activeElement?.textContent).toBe("Add a person");
+  });
+
+  it("focuses the heading after a delete", async () => {
+    actions.deletePersonAction.mockResolvedValue({ ok: true });
+    render(<PeopleCard people={[sam, alex]} members={members} canManage />);
+    press("Delete Alex");
+    press("Confirm delete Alex");
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "People" })));
+  });
+
+  it("keeps what was typed for one person when another's form opens", () => {
+    render(<PeopleCard people={[sam, alex]} members={members} canManage />);
+    press("Edit Sam");
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Samantha" } });
+    press("Edit Alex");
+    const names = screen.getAllByLabelText("Name") as HTMLInputElement[];
+    expect(names.map((n) => n.value)).toEqual(["Samantha", "Alex"]);
+    expect(document.activeElement).toBe(names[1]);
+  });
+
+  it("says so when a save or delete never reaches the server", async () => {
+    actions.savePersonAction.mockRejectedValue(new TypeError("Failed to fetch"));
+    actions.deletePersonAction.mockRejectedValue(new TypeError("Failed to fetch"));
+    render(<PeopleCard people={[sam, alex]} members={members} canManage />);
+    press("Edit Sam");
+    press("Save");
+    expect((await screen.findByRole("alert")).textContent).toMatch(/^That didn't go through/);
+    expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
+    press("Cancel");
+    press("Delete Alex");
+    press("Confirm delete Alex");
+    expect((await screen.findByRole("alert")).textContent).toMatch(/^That didn't go through/);
+  });
 });
 
 describe("PlanSettingsCard", () => {
@@ -109,15 +157,37 @@ describe("PlanSettingsCard", () => {
     expect(screen.queryAllByRole("button")).toHaveLength(0);
   });
 
-  // The saved year is hidden while the cut is off, and one in the past is refused.
-  it("saves with the cut off even when the saved year has passed", async () => {
+  // A saved scenario can hold only a percentage and take its year from here.
+  it("keeps the saved year while the cut is off", async () => {
+    render(<PlanSettingsCard settings={settings} canManage />);
+    press("Edit plan settings");
+    fireEvent.click(screen.getByLabelText("Plan for a Social Security cut"));
+    fireEvent.click(screen.getByLabelText("Plan for a Social Security cut"));
+    press("Save");
+    await waitFor(() => expect(actions.savePlanSettingsAction).toHaveBeenCalled());
+    expect(actions.savePlanSettingsAction).toHaveBeenCalledWith(
+      expect.objectContaining({ ssCutPercent: 0, ssCutStartYear: 2020 }),
+    );
+  });
+
+  it("focuses the first field, then the Edit button after a cancel or a save", async () => {
+    render(<PlanSettingsCard settings={settings} canManage />);
+    press("Edit plan settings");
+    expect(document.activeElement).toBe(screen.getByLabelText("Yearly spending in retirement"));
+    press("Cancel");
+    expect(focusedName()).toBe("Edit plan settings");
+    press("Edit plan settings");
+    press("Save");
+    await waitFor(() => expect(focusedName()).toBe("Edit plan settings"));
+  });
+
+  it("says so when a save never reaches the server", async () => {
+    actions.savePlanSettingsAction.mockRejectedValue(new TypeError("Failed to fetch"));
     render(<PlanSettingsCard settings={settings} canManage />);
     press("Edit plan settings");
     press("Save");
-    await waitFor(() => expect(actions.savePlanSettingsAction).toHaveBeenCalled());
-    const sent = actions.savePlanSettingsAction.mock.calls[0][0];
-    expect(sent.ssCutPercent).toBe(0);
-    expect(sent.ssCutStartYear).toBeGreaterThanOrEqual(new Date().getUTCFullYear());
+    expect((await screen.findByRole("alert")).textContent).toMatch(/^That didn't go through/);
+    expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
   });
 
   it("shows why a save was refused", async () => {
