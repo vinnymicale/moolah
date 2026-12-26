@@ -8,6 +8,7 @@ import type { RetirementPlanView } from "@/lib/queries/retirement-plan";
 import { answerPlan, shownShift } from "@/lib/retirement-plan/answer";
 import { input, person } from "@/lib/retirement-plan/fixtures";
 import * as simulate from "@/lib/retirement-plan/simulate";
+import { survivorCheck } from "@/lib/retirement-plan/survivor";
 import type { SimInput } from "@/lib/retirement-plan/types";
 import { PlanTab } from "./PlanTab";
 
@@ -39,6 +40,7 @@ function viewOf(plan: SimInput): RetirementPlanView {
     answer,
     bands: shift === null ? [] : simulate.simulateBands(plan, shift),
     earlyAccess: null,
+    survivor: shift === null ? null : survivorCheck(plan, shift),
     accessAccounts: [],
     capped: [],
     people: [],

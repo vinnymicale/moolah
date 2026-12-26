@@ -152,6 +152,7 @@ export function settingsOf(draft: SetupDraft): SetupInput["settings"] {
   const saved = draft.savedSettings;
   return {
     annualSpending: draft.annualSpending,
+    survivorSpendingPercent: saved?.survivorSpendingPercent ?? PLAN_DEFAULTS.survivorSpendingPercent,
     taxAllowancePercent: draft.taxAllowancePercent,
     filingStatus: filingStatusOf(draft),
     expectedReturn: saved?.expectedReturn ?? 7,

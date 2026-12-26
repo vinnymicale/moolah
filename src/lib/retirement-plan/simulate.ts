@@ -24,7 +24,8 @@ export function isAtHome(input: SimInput, person: SimPerson): boolean {
 }
 
 export function lastYear(input: SimInput): number {
-  return Math.max(...input.people.map((p) => p.birthYear)) + input.planToAge - 1;
+  const living = input.people.filter((p) => p.id !== input.death?.personId);
+  return Math.max(...living.map((p) => p.birthYear)) + input.planToAge - 1;
 }
 
 export function retirementYears(input: SimInput, shift: number): Map<string, number> {
@@ -68,25 +69,28 @@ function itemAmount(input: SimInput, item: SimItem, retireYears: Map<string, num
 
 /** The year's change to savings, and the part of it that lands in owners' own accounts. */
 function cashFlow(input: SimInput, retireYears: Map<string, number>, year: number): { flow: number; locked: number } {
-  const { startYear, people, partnerCoverage } = input;
+  const { startYear, partnerCoverage, death } = input;
+  const lostId = death && year >= death.year ? death.personId : null;
+  const people = input.people.filter((p) => p.id !== lostId);
   const index = year - startYear;
   const fraction = index === 0 ? input.firstYearFraction : 1;
 
   const earners = people.filter((p) => (retireYears.get(p.id) ?? -Infinity) > year);
   const retired = people.filter((p) => (retireYears.get(p.id) ?? Infinity) <= year);
-  const anyoneRetired = retired.length > 0;
+  // Until someone retires, pay is assumed to cover spending. A death ends that too.
+  const drawing = retired.length > 0 || lostId !== null;
 
   // What comes out of the household's own pocket, and what employers add on top.
   let saved = 0;
   let employer = 0;
   let own = 0;
   if (!input.stopContributing) {
-    for (const p of anyoneRetired ? earners : people) {
+    for (const p of drawing ? earners : people) {
       saved += p.ownContributions[index] ?? 0;
       own += p.ownContributions[index] ?? 0;
       employer += p.employerContributions[index] ?? 0;
     }
-    if (!anyoneRetired || earners.length > 0) {
+    if (!drawing || earners.length > 0) {
       saved += (input.jointContributions[index] ?? 0) + input.extraMonthlySavings * 12 * fraction;
     }
   }
@@ -98,12 +102,13 @@ function cashFlow(input: SimInput, retireYears: Map<string, number>, year: numbe
   let itemIncome = 0;
   let itemCosts = 0;
   for (const item of input.items) {
-    if (!anyoneRetired && !item.affectsSavings) continue;
+    if (!drawing && !item.affectsSavings) continue;
+    if (lostId !== null && item.personId === lostId) continue;
     const amount = itemAmount(input, item, retireYears, year);
     if (item.kind === "income") itemIncome += amount;
     else itemCosts += amount;
   }
-  if (!anyoneRetired) return { flow: contributions + itemIncome - itemCosts, locked };
+  if (!drawing) return { flow: contributions + itemIncome - itemCosts, locked };
 
   // At-home partners only need their own cover once no one's job can provide it.
   const needingCare = earners.length > 0 ? retired : people;
@@ -114,10 +119,12 @@ function cashFlow(input: SimInput, retireYears: Map<string, number>, year: numbe
   }
   healthcare *= (1 + input.healthcareGrowth / 100) ** index;
 
+  const spending = input.annualSpending * (lostId === null ? 1 : input.survivorSpendingPercent / 100);
+  const filingStatus = lostId === null ? input.filingStatus : "SINGLE";
   const need =
-    (input.annualSpending + healthcare) * fraction +
+    (spending + healthcare) * fraction +
     itemCosts -
-    takeHomePay(input, earners, index, fraction, saved) -
+    takeHomePay({ ...input, filingStatus }, earners, index, fraction, saved) -
     annualSocialSecurity(input, retireYears, year) * fraction -
     itemIncome;
 

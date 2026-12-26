@@ -37,6 +37,7 @@ const item = {
 };
 const plan = {
   annualSpending: 60_000,
+  survivorSpendingPercent: 75,
   taxAllowancePercent: 10,
   healthcareGrowth: 1.5,
   ssCutPercent: 0,
@@ -63,6 +64,7 @@ const numbers: Case[] = [
   field(personSchema, person, "salaryGrowthRate", /salary growth/i),
   field(personSchema, person, "claimAge", /claiming age/i),
   field(planSettingsSchema, plan, "taxAllowancePercent", /tax allowance/i),
+  field(planSettingsSchema, plan, "survivorSpendingPercent", /spending if one of you dies/i),
   field(planSettingsSchema, plan, "healthcareGrowth", /healthcare growth/i),
   field(planSettingsSchema, plan, "ssCutPercent", /social security cut/i),
   field(planSettingsSchema, plan, "ssCutStartYear", /cut's first year/i),

@@ -72,6 +72,7 @@ function SettingsSummary({ settings: s }: { settings: PlanSettingsDTO }) {
         label="Yearly spending"
         value={s.annualSpending ? formatUSDWhole(s.annualSpending) : "Not set"}
       />
+      <SummaryItem label="Spending if one of you dies" value={`${s.survivorSpendingPercent}%`} />
       <SummaryItem label="Tax allowance" value={`${s.taxAllowancePercent}%`} />
       <SummaryItem label="Expected return" value={`${s.expectedReturn}%`} />
       <SummaryItem label="Inflation" value={`${s.inflationRate}%`} />
@@ -104,6 +105,7 @@ function SettingsForm({
   const [cutOn, setCutOn] = useState(settings.ssCutPercent > 0);
   const [draft, setDraft] = useState({
     annualSpending: settings.annualSpending ? String(settings.annualSpending) : "",
+    survivorSpendingPercent: String(settings.survivorSpendingPercent),
     taxAllowancePercent: String(settings.taxAllowancePercent),
     expectedReturn: String(settings.expectedReturn),
     inflationRate: String(settings.inflationRate),
@@ -164,6 +166,13 @@ function SettingsForm({
             />
           </div>
         )}
+        <InputField
+          type="number"
+          label="Spending if one of you dies (%)"
+          hint="The share of yearly spending the other person would still need."
+          value={draft.survivorSpendingPercent}
+          onChange={change("survivorSpendingPercent")}
+        />
         <InputField
           type="number"
           label="Tax allowance (%)"

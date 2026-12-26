@@ -23,6 +23,7 @@ import { readItem } from "@/lib/retirement-plan/item-row";
 import { overridesSchema, type ScenarioOverrides } from "@/lib/retirement-plan/scenario";
 import { lastYear, simulateBands, type BandPoint } from "@/lib/retirement-plan/simulate";
 import { suggestSpending, type SpendingSuggestion } from "@/lib/retirement-plan/spending";
+import { survivorCheck, type SurvivorCheck } from "@/lib/retirement-plan/survivor";
 import type { SimInput, SimItem } from "@/lib/retirement-plan/types";
 import type { RetirementPlan } from "@/generated/prisma/client";
 import type { FilingStatus } from "@/generated/prisma/enums";
@@ -84,6 +85,7 @@ export interface LoanSuggestion {
 export interface PlanSettingsDTO {
   /** Null until converted or set up. */
   annualSpending: number | null;
+  survivorSpendingPercent: number;
   taxAllowancePercent: number;
   healthcareGrowth: number;
   ssCutPercent: number;
@@ -104,6 +106,8 @@ export interface RetirementPlanView {
   /** For the headline year, or the best year when none is safe. */
   bands: BandPoint[];
   earlyAccess: EarlyAccess | null;
+  /** Null unless the plan has exactly two people. */
+  survivor: SurvivorCheck | null;
   accessAccounts: AccessAccount[];
   capped: { personId: string; group: LimitGroup }[];
   people: PersonDTO[];
@@ -277,6 +281,7 @@ export async function getRetirementPlanView({
 
   const settings: PlanSettingsDTO | null = plan && {
     annualSpending: plan.annualSpending === null ? null : toNumber(plan.annualSpending),
+    survivorSpendingPercent: toNumber(plan.survivorSpendingPercent),
     taxAllowancePercent: toNumber(plan.taxAllowancePercent),
     healthcareGrowth: toNumber(plan.healthcareGrowth),
     ssCutPercent: toNumber(plan.ssCutPercent),
@@ -295,6 +300,7 @@ export async function getRetirementPlanView({
     answer: null,
     bands: [],
     earlyAccess: null,
+    survivor: null,
     accessAccounts: included.map((a) => ({
       ownerId: a.ownerId,
       kind: a.kind,
@@ -358,6 +364,7 @@ export async function getRetirementPlanView({
     answer,
     bands: shift === null ? [] : simulateBands(input, shift),
     earlyAccess: shift === null ? null : earlyAccessGap(input, view.accessAccounts, shift),
+    survivor: shift === null ? null : survivorCheck(input, shift),
     capped,
     needsReview: plan.convertedAt !== null && plan.reviewedAt === null,
     spendingSource: convertedSpendingSource(plan),

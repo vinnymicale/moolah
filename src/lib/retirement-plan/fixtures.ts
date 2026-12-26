@@ -53,6 +53,7 @@ export function input(over: Partial<SimInput> = {}): SimInput {
     extraMonthlySavings: 0,
     stopContributing: false,
     annualSpending: 30_000,
+    survivorSpendingPercent: 75,
     taxAllowancePercent: 10,
     healthcareGrowth: 0,
     ssCutPercent: 0,
