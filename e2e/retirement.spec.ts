@@ -266,6 +266,13 @@ test.describe("retirement page", () => {
     await expect(main.locator("button[aria-pressed]:visible")).toHaveCount(6);
     const spill = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(spill).toBeLessThanOrEqual(0);
+
+    // The sidebar opens at this width and leaves the strip little more room than a phone.
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await expect(page.getByRole("navigation").first()).toBeVisible();
+    await expect(main.locator("button[aria-pressed]:visible")).toHaveCount(6);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expect(main.locator("button[aria-pressed]:visible")).toHaveCount(12);
   });
 
   test("gives each person a timeline with Medicare on it", async ({ page }) => {

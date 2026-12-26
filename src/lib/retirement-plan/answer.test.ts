@@ -7,6 +7,7 @@ import {
   extraMonthlyFor,
   formatOdds,
   stopsBeforeClaiming,
+  shownShift,
   yearStrip,
   type PlanAnswer,
 } from "./answer";
@@ -267,6 +268,25 @@ describe("assumptionLine", () => {
     expect(assumptionLine({ ...base(), people })).toContain("healthcare at $7,500 each");
   });
 
+  it("describes the year being shown, not the planned one", () => {
+    const people = [person({ retireAge: 65, healthcarePre65: 18000, healthcareFrom65: 7500 })];
+    const late = { ...base(), planToAge: 90, people };
+    expect(assumptionLine(late, -1)).toContain("healthcare before 65 at $18,000 each");
+    expect(assumptionLine(late, 0)).toContain("healthcare at $7,500 each");
+    const early = { ...late, people: [{ ...people[0], retireAge: 62 }] };
+    expect(assumptionLine(early, 2)).toContain("healthcare before 65 at $18,000 each");
+    expect(assumptionLine(early, 3)).toContain("healthcare at $7,500 each");
+  });
+
+  it("counts only the people who pay before 65", () => {
+    // Alex retires at 62 and is covered by Sam's job until 65.
+    const alex = person({ healthcarePre65: 18000, healthcareFrom65: 7500 });
+    const sam = person({ id: "b", name: "Sam", birthYear: 1970, retireAge: 64, healthcarePre65: 12000, healthcareFrom65: 7500 });
+    const couple = { ...base(), planToAge: 90, people: [alex, sam] };
+    expect(assumptionLine(couple)).toContain("healthcare before 65 at $12,000 each");
+    expect(assumptionLine({ ...couple, partnerCoverage: false })).toContain("at $12,000 to $18,000 each");
+  });
+
   it("uses the from-65 cost when everyone is past 65", () => {
     const people = [person({ birthYear: 1950, healthcareFrom65: 7500 })];
     expect(assumptionLine({ ...base(), people })).toBe(
@@ -292,4 +312,9 @@ describe("stopsBeforeClaiming", () => {
     expect(stopsBeforeClaiming(early({ ssMonthlyAtFra: 0 }), 0)).toEqual([]);
     expect(stopsBeforeClaiming(early({ ssStopWorkAge: 62, ssStopWorkMonthly: 1500 }), 0)).toEqual([]);
   });
+});
+
+it("shows the best year, not the planned one, when none is safe", () => {
+  const state = { kind: "none", bestYear: 2040, shift: 11, bestOdds: 60, extraMonthly: null } as const;
+  expect(shownShift({ ...answerPlan(oneWorker()), state })).toBe(11);
 });

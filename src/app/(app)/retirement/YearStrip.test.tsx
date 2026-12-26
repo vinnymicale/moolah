@@ -18,7 +18,7 @@ const answerFor = (year: number, over: Partial<PlanAnswer> = {}): PlanAnswer => 
   ...over,
 });
 const buttons = () => screen.getAllByRole("button");
-const onPhones = () => buttons().filter((b) => !b.className.includes("max-sm:hidden"));
+const alwaysShown = () => buttons().filter((b) => !b.classList.contains("hidden"));
 
 it("names each year with its odds, rounded down", () => {
   render(<YearStrip answer={answerFor(2044)} selectedShift={-2} onSelect={() => {}} />);
@@ -27,11 +27,13 @@ it("names each year with its odds, rounded down", () => {
   expect(buttons().filter((b) => b.getAttribute("aria-pressed") === "true")).toHaveLength(1);
 });
 
-// The safe year isn't always in the middle, so the six phones keep can't be fixed by position.
-it.each([2027, 2029, 2044, 2056])("keeps six years around %i on phones", (year) => {
+// The safe year isn't always in the middle, so the six kept when space is short can't be fixed by position.
+it.each([2027, 2029, 2044, 2056])("keeps six years around %i when space is short", (year) => {
   render(<YearStrip answer={answerFor(year)} selectedShift={null} onSelect={() => {}} />);
-  expect(onPhones()).toHaveLength(6);
-  expect(onPhones().some((b) => b.textContent?.includes(String(year)))).toBe(true);
+  expect(alwaysShown()).toHaveLength(6);
+  // The sidebar takes room too, so the strip's own width decides, not the screen's.
+  for (const b of buttons().filter((b) => b.classList.contains("hidden"))) expect(b.className).toMatch(/@min-\[/);
+  expect(alwaysShown().some((b) => b.textContent?.includes(String(year)))).toBe(true);
 });
 
 it("reports the year that was pressed", () => {

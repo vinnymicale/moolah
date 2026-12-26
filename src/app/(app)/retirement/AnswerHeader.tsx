@@ -38,7 +38,7 @@ export function AnswerHeader({
   const stopping = shown ? stopsBeforeClaiming(input, shown.shift) : [];
 
   // These describe the year being shown, which the headline doesn't name when another
-  // was picked, or when no year is safe and it's the planned one.
+  // was picked, or when no year is safe.
   const warnedYear = picked || state.kind === "none" ? (shown?.year ?? null) : null;
   const warnings = [
     earlyAccess && earlyAccessText(earlyAccess, warnedYear),
@@ -78,7 +78,7 @@ export function AnswerHeader({
               ))}
             </div>
           )}
-          <p className="mt-3 text-sm text-muted">{assumptionLine(input)}</p>
+          <p className="mt-3 text-sm text-muted">{assumptionLine(input, shown?.shift)}</p>
           {input.people.length > 1 && (
             <p className="mt-1 text-sm text-muted">
               This doesn&apos;t check what happens if one person dies early.

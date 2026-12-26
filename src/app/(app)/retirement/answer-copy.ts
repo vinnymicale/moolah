@@ -98,15 +98,16 @@ export function detailLines(
 
 /**
  * The retirement the chart and warnings describe: the headline year, or the
- * planned one when no year is safe. Null when there is no answer.
+ * one with the best odds when no year is safe. Null when there is no answer.
  */
 export function shownRetirement(input: SimInput, answer: PlanAnswer): { year: number | null; shift: number } | null {
-  const { state, planned } = answer;
+  const { state } = answer;
   const shift = shownShift(answer);
   if (shift === null) return null;
   if (state.kind === "safe") return { year: state.year, shift };
   if (state.kind === "now") return { year: input.startYear, shift };
-  return { year: planned?.year ?? null, shift };
+  if (state.kind === "none") return { year: state.bestYear, shift };
+  return { year: null, shift };
 }
 
 /** `year` is given when the headline doesn't already name it. */

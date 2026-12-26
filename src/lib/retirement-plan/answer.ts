@@ -3,6 +3,7 @@
 import { formatUSDWhole } from "@/lib/money";
 import { lastYear, retirementYears, simulateOdds } from "./simulate";
 import { fullRetirementMonths } from "./social-security";
+import { buildLanes } from "./timeline";
 import type { SimInput } from "./types";
 
 export const SAFE_ODDS = 85;
@@ -109,7 +110,7 @@ export function answerPlan(input: SimInput): PlanAnswer {
 /** How far the year on show is from the planned one, or null when there is no answer to draw. */
 export function shownShift({ state, years }: PlanAnswer): number | null {
   if (state.kind === "missing") return null;
-  if (state.kind === "safe") return state.shift;
+  if (state.kind === "safe" || state.kind === "none") return state.shift;
   if (state.kind === "now") return years[0].shift;
   return 0;
 }
@@ -163,9 +164,15 @@ export function extraMonthlyFor(input: SimInput, shift: number): number | null {
   return enough * EXTRA_STEP;
 }
 
-function healthcarePhrase(input: SimInput): string | null {
+function healthcarePhrase(input: SimInput, shift: number): string | null {
   if (input.people.length === 0) return null;
-  const under65 = input.people.filter((p) => input.startYear - p.birthYear < 65 && p.retireAge < 65);
+  // The timeline's gaps are the years the simulation charges the before-65 cost.
+  const gaps = new Set(
+    buildLanes(input, shift)
+      .filter((lanes) => lanes.cover.some((s) => s.kind === "gap"))
+      .map((lanes) => lanes.personId),
+  );
+  const under65 = input.people.filter((p) => gaps.has(p.id));
   const costs = under65.length > 0 ? under65.map((p) => p.healthcarePre65) : input.people.map((p) => p.healthcareFrom65);
   const low = Math.min(...costs);
   const high = Math.max(...costs);
@@ -173,12 +180,13 @@ function healthcarePhrase(input: SimInput): string | null {
   return `healthcare ${under65.length > 0 ? "before 65 " : ""}at ${range} each`;
 }
 
-export function assumptionLine(input: SimInput): string {
+/** `shift` is the year being shown: it decides who pays for healthcare before 65. */
+export function assumptionLine(input: SimInput, shift = 0): string {
   const cut =
     input.ssCutPercent > 0
       ? `Social Security cut ${input.ssCutPercent}% from ${input.ssCutStartYear}`
       : "no Social Security cut";
-  const parts = [`${input.expectedReturn}% growth`, healthcarePhrase(input), `and ${cut}`];
+  const parts = [`${input.expectedReturn}% growth`, healthcarePhrase(input, shift), `and ${cut}`];
   return `Assumes ${parts.filter(Boolean).join(", ")}.`;
 }
 

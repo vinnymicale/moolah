@@ -107,10 +107,10 @@ it("lists any number of ages", () => {
 });
 
 // The server draws the chart and checks early access for this same year.
-it("shows the headline year, or the planned one when no year is safe", () => {
+it("shows the headline year, or the best one when no year is safe", () => {
   expect(shownRetirement(couple, answer(safe))).toEqual({ year: 2044, shift: -2 });
   expect(shownRetirement(couple, answer({ kind: "now", odds: 88 }))).toEqual({ year: 2027, shift: -19 });
-  expect(shownRetirement(couple, answer(none(null)))).toEqual({ year: 2046, shift: 0 });
+  expect(shownRetirement(couple, answer(none(null)))).toEqual({ year: 2058, shift: 12 });
   expect(shownRetirement(couple, answer({ kind: "retired", odds: 90 }, { planned: null }))).toEqual({ year: null, shift: 0 });
   expect(shownRetirement(couple, answer({ kind: "missing", field: "spending" }))).toBeNull();
 });

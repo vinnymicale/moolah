@@ -30,12 +30,12 @@ it("lists early access, then Social Security, then the IRS limit", () => {
   ]);
 });
 
-// The text above the warnings names the best year, but they are about the planned one.
+// The headline names no year here, and the planned one is in the text above the warnings too.
 it("names the year the warnings describe when no year is safe", () => {
   render(<AnswerHeader input={input({ people: [sam] })} answer={answer(none)} earlyAccess={gap} capped />);
   expect(warnings()).toEqual([
-    expect.stringMatching(/^If you retire in 2029, you'd need about \$131,000/),
-    expect.stringMatching(/^If you retire in 2029, Social Security for Sam assumes/),
+    expect.stringMatching(/^If you retire in 2032, you'd need about \$131,000/),
+    expect.stringMatching(/^If you retire in 2032, Social Security for Sam assumes/),
     expect.stringMatching(/^Some contributions/),
   ]);
 });
@@ -63,4 +63,22 @@ it("keeps what it is given above the warnings", () => {
   );
   const after = screen.getByRole("button").compareDocumentPosition(screen.getByRole("list"));
   expect(after & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it("gives the healthcare cost for the year being shown", () => {
+  const plan = input({
+    planToAge: 90,
+    people: [person({ retireAge: 65, healthcarePre65: 18_000, healthcareFrom65: 7_500 })],
+  });
+  const planned = { ...answer({ ...safe, year: 2032 }), planned: { year: 2032, shift: 0, odds: 90 } };
+  const line = () => screen.getByText(/^Assumes/).textContent;
+  const { rerender } = render(<AnswerHeader input={plan} answer={planned} earlyAccess={null} />);
+  expect(line()).toContain("healthcare at $7,500 each");
+
+  rerender(<AnswerHeader input={plan} answer={planned} picked={{ year: 2030, shift: -2, odds: 70 }} earlyAccess={null} />);
+  expect(line()).toContain("healthcare before 65 at $18,000 each");
+
+  const best: AnswerState = { ...none, bestYear: 2031, shift: -1 };
+  rerender(<AnswerHeader input={plan} answer={{ ...planned, state: best }} earlyAccess={null} />);
+  expect(line()).toContain("healthcare before 65 at $18,000 each");
 });

@@ -45,3 +45,25 @@ it("explains the gap color only when someone has one", () => {
   rerender(<Timeline input={couple} shift={10} />);
   expect(screen.queryByText(/^Gap: /)).toBeNull();
 });
+
+it("shows someone at home as not working until their partner's job ends", () => {
+  const home = person({ id: "b", name: "Sam", birthYear: 1969, salary: 0 });
+  render(<Timeline input={input({ planToAge: 90, people: [alex, home] })} shift={0} />);
+  expect(list("Sam")).toEqual(["Not working, 2027 to 2028", "Gap, 2029 to 2033", "Medicare, 2034 to 2058"]);
+});
+
+it("starts someone already retired without any work", () => {
+  const retired = person({ birthYear: 1965, retireAge: 60 });
+  render(<Timeline input={input({ planToAge: 90, people: [retired] })} shift={0} />);
+  expect(list("Alex")).toEqual(["Gap, 2027 to 2029", "Medicare, 2030 to 2054"]);
+  expect(screen.getByTitle("Gap, 2027 to 2029").style.left).toBe("0%");
+});
+
+it("gives a third person their own lanes on the same years", () => {
+  const kim = person({ id: "c", name: "Kim", birthYear: 1975, retireAge: 65 });
+  render(<Timeline input={{ ...couple, people: [alex, sam, kim] }} shift={0} />);
+  expect(screen.getAllByRole("group").map((g) => g.getAttribute("aria-label"))).toEqual(["Alex", "Sam", "Kim"]);
+  expect(list("Kim")).toEqual(["Working, 2027 to 2039", "Medicare, 2040 to 2064"]);
+  // The youngest sets where the chart ends, so everyone's last bar runs to the same year.
+  for (const name of ["Alex", "Sam"]) expect(list(name)).toContainEqual(expect.stringMatching(/^Medicare, .* to 2064$/));
+});

@@ -92,6 +92,36 @@ describe("PlanTab", () => {
     expect(live().textContent).toBe(before.live);
   });
 
+  it("shows the best year when none is safe, until the planned one is pressed", () => {
+    const view = show(saver({ annualSpending: 60_000, people: [person({ retireAge: 66, ssMonthlyAtFra: 1_000 })] }));
+    const { state, planned } = view.answer!;
+    if (state.kind !== "none") throw new Error(`expected no safe year, got ${state.kind}`);
+    expect(state.bestYear).not.toBe(planned!.year);
+    const lastBalance = () => screen.getByRole("status").textContent;
+    const firstBar = () => within(screen.getByRole("group", { name: "Alex" })).getAllByRole("listitem")[0].textContent;
+    const showsYear = (year: number) => {
+      expect(pressed().map((b) => b.getAttribute("aria-label")!.slice(0, 4))).toEqual([String(year)]);
+      expect(screen.getByText(/^Balance if/).textContent).toBe(`Balance if you retire in ${year}`);
+      expect(firstBar()).toBe(`Working, 2027 to ${year - 1}`);
+    };
+
+    showsYear(state.bestYear);
+    expect(live().textContent).toContain(`retiring in ${state.bestYear}`);
+    expect(lastBalance()).toBe(String(view.bands.at(-1)?.p50));
+    expect(simulate.simulateBands).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Social Security for Alex/)).toBeNull();
+
+    const plannedButton = screen.getByRole("button", { name: new RegExp(`^${planned!.year}, `) });
+    fireEvent.click(plannedButton);
+    showsYear(planned!.year);
+    expect(live().textContent).toContain(`If you retire in ${planned!.year}: `);
+    expect(screen.getByText(new RegExp(`^If you retire in ${planned!.year}, Social Security for Alex`))).toBeTruthy();
+
+    fireEvent.click(plannedButton);
+    showsYear(state.bestYear);
+    expect(live().textContent).toContain(`retiring in ${state.bestYear}`);
+  });
+
   it("says what would make the planned year safe", () => {
     const view = viewOf(saver());
     view.answer = { ...view.answer!, planned: { year: 2041, shift: 0, odds: 70 }, extraMonthlyForPlanned: 1_250 };
@@ -138,6 +168,18 @@ describe("PlanTab", () => {
       expect(work()).not.toBe(planWork);
       // The year the scenario plans for isn't the plan's.
       expect(screen.queryByText(/^Your plan is \d{4}/)).toBeNull();
+    });
+
+    it("gives the scenario's healthcare cost for the year picked in it", () => {
+      show(saver({ people: [person({ ssMonthlyAtFra: 1_000, healthcarePre65: 1_800, healthcareFrom65: 750 })] }));
+      fireEvent.click(trigger());
+      spend("16000");
+      const line = () => screen.getByText(/^Assumes/).textContent;
+      // Alex turns 65 in 2032.
+      fireEvent.click(screen.getByRole("button", { name: /^2031, / }));
+      expect(line()).toContain("healthcare before 65 at $1,800 each");
+      fireEvent.click(screen.getByRole("button", { name: /^2033, / }));
+      expect(line()).toContain("healthcare at $750 each");
     });
 
     it("goes back to the plan on Reset", () => {
