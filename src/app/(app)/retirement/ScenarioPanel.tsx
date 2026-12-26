@@ -1,0 +1,311 @@
+"use client";
+
+import { useEffect, useId, useRef, useState } from "react";
+import { X } from "lucide-react";
+import { formatUSD, formatUSDWhole, normalizeMoneyString } from "@/lib/money";
+import { applyOverrides, pruneOverrides, type ScenarioOverrides } from "@/lib/retirement-plan/scenario";
+import { SS_CUT_PRESET, type SimInput, type SimPerson } from "@/lib/retirement-plan/types";
+import { CheckboxField, Field } from "./SettingsFields";
+
+const LAST_CUT_YEAR = 2100;
+
+interface Range {
+  min: number;
+  max: number;
+  step: number;
+}
+
+/** Reaches the given values in whole steps, so the slider's other stops stay round numbers. */
+function widen({ min, max, step }: Range, ...values: number[]): Range {
+  const low = Math.min(min, ...values);
+  const high = Math.max(max, ...values);
+  const lowStop = min - Math.ceil((min - low) / step) * step;
+  return {
+    // A positive amount mustn't open the way to zero, which would mean "not entered".
+    min: lowStop <= 0 && low > 0 ? low : lowStop,
+    max: max + Math.ceil((high - max) / step) * step,
+    step,
+  };
+}
+
+const dollars = (value: number) => (Number.isInteger(value) ? formatUSDWhole(value) : formatUSD(value));
+const percent = (value: number) => `${value}%`;
+
+function parse(text: string): number | null {
+  return normalizeMoneyString(text.replace(/%\s*$/, ""));
+}
+
+interface NumberFieldProps {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  onChange: (value: number) => void;
+  format?: (value: number) => string;
+  whole?: boolean;
+  disabled?: boolean;
+  hint?: string;
+}
+
+/** Reports only valid numbers. What's typed stays put until focus leaves, then the last valid value returns. */
+function NumberField({ label, value, min, max, onChange, format = String, whole, disabled, hint }: NumberFieldProps) {
+  const noteId = useId();
+  const [draft, setDraft] = useState<string | null>(null);
+
+  const accepts = (n: number | null): n is number =>
+    n !== null && n >= min && n <= max && (!whole || Number.isInteger(n));
+  const invalid = draft !== null && !accepts(parse(draft));
+  const note = invalid ? `Enter ${whole ? "a whole number, " : ""}${format(min)} to ${format(max)}.` : hint;
+
+  function change(text: string) {
+    setDraft(text);
+    const n = parse(text);
+    if (accepts(n) && n !== value) onChange(n);
+  }
+
+  return (
+    <div>
+      <Field label={label}>
+        <input
+          type="text"
+          // The iPhone decimal keypad has no minus sign.
+          inputMode={min < 0 ? undefined : "decimal"}
+          className="input disabled:opacity-50"
+          value={draft ?? format(value)}
+          disabled={disabled}
+          aria-invalid={invalid || undefined}
+          aria-describedby={note ? noteId : undefined}
+          onChange={(e) => change(e.target.value)}
+          onBlur={() => setDraft(null)}
+        />
+      </Field>
+      {note && (
+        <p id={noteId} className="mt-1 text-xs text-muted">
+          {note}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function SliderField({ range, ...field }: Omit<NumberFieldProps, "min" | "max"> & { range: Range }) {
+  const { label, value, onChange, format = String, disabled } = field;
+  return (
+    <div>
+      <NumberField {...field} min={range.min} max={range.max} />
+      <input
+        type="range"
+        className="mt-2 block w-full accent-brand disabled:opacity-50"
+        aria-label={label}
+        aria-valuetext={format(value)}
+        {...range}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(Number(e.target.value))}
+      />
+    </div>
+  );
+}
+
+function Group({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <fieldset className="space-y-4">
+      <legend className="mb-2 text-sm font-semibold">{title}</legend>
+      {children}
+    </fieldset>
+  );
+}
+
+/**
+ * Controls for trying changes against the plan. It never holds the scenario
+ * itself: `overrides` come in, and `onChange` gets only what differs from the plan.
+ */
+export function ScenarioPanel({
+  plan,
+  overrides,
+  onChange,
+  onClose,
+}: {
+  plan: SimInput;
+  overrides: ScenarioOverrides;
+  onChange: (overrides: ScenarioOverrides) => void;
+  onClose: () => void;
+}) {
+  const headingId = useId();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  /** Dragging the cut to 0% would otherwise pull the slider out from under the pointer. */
+  const [cutHeldOpen, setCutHeldOpen] = useState(false);
+
+  useEffect(() => headingRef.current?.focus({ preventScroll: true }), []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // A dialog on top of the page takes Escape for itself.
+      if (e.key === "Escape" && !document.querySelector('[aria-modal="true"]')) onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const scenario = applyOverrides(plan, overrides);
+  const stopped = scenario.stopContributing;
+  const cutOn = scenario.ssCutPercent > 0 || cutHeldOpen;
+
+  const change = (next: ScenarioOverrides) => onChange(pruneOverrides(plan, { ...overrides, ...next }));
+
+  function startFrom(start: ScenarioOverrides) {
+    setCutHeldOpen(false);
+    onChange(start);
+  }
+
+  function changePerson(id: string, next: Partial<Pick<SimPerson, "retireAge" | "claimAge" | "healthcarePre65">>) {
+    change({ people: { ...overrides.people, [id]: { ...overrides.people?.[id], ...next } } });
+  }
+
+  function switchCut(on: boolean) {
+    setCutHeldOpen(false);
+    if (!on) change({ ssCutPercent: 0, ssCutStartYear: undefined });
+    else if (plan.ssCutPercent > 0) change({ ssCutPercent: undefined, ssCutStartYear: undefined });
+    else change({ ssCutPercent: SS_CUT_PRESET.percent, ssCutStartYear: SS_CUT_PRESET.startYear });
+  }
+
+  return (
+    <aside
+      aria-labelledby={headingId}
+      className="fixed inset-x-0 bottom-0 z-50 flex max-h-[55vh] flex-col rounded-t-2xl border-t border-line bg-surface shadow-overlay lg:left-auto lg:top-0 lg:max-h-none lg:w-96 lg:rounded-none lg:border-l lg:border-t-0"
+    >
+      <div className="border-b border-line px-4 py-3">
+        <div className="flex items-center justify-between gap-3">
+          <h2 id={headingId} ref={headingRef} tabIndex={-1} className="text-sm font-semibold outline-none">
+            Try a scenario
+          </h2>
+          <button type="button" onClick={onClose} className="btn-ghost h-8 w-8 p-0!" aria-label="Close">
+            <X size={16} />
+          </button>
+        </div>
+        <p className="mt-1 text-sm text-muted">Trying a scenario. Your plan hasn&apos;t changed.</p>
+      </div>
+
+      <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain px-4 py-4">
+        <Group title="Start from">
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={stopped ? "btn-ghost" : "btn-primary"} aria-pressed={!stopped} onClick={() => startFrom({})}>
+              Current plan
+            </button>
+            <button
+              type="button"
+              className={stopped ? "btn-primary" : "btn-ghost"}
+              aria-pressed={stopped}
+              onClick={() => startFrom({ stopContributing: true })}
+            >
+              Stop contributing today
+            </button>
+          </div>
+        </Group>
+
+        {plan.people.map((person, index) => {
+          const tried = scenario.people[index];
+          const age = plan.startYear - person.birthYear;
+          // Judged on the plan, so the control stays when the scenario retires them today.
+          const canMoveRetirement = person.salary > 0 && person.retireAge > age;
+          return (
+            <Group key={person.id} title={person.name}>
+              {canMoveRetirement && (
+                <SliderField
+                  label="Retirement age"
+                  value={tried.retireAge}
+                  // Scenarios can't hold an age under 30.
+                  range={widen({ min: Math.min(75, Math.max(30, age)), max: 75, step: 1 }, person.retireAge, tried.retireAge)}
+                  whole
+                  onChange={(retireAge) => changePerson(person.id, { retireAge })}
+                />
+              )}
+              <SliderField
+                label="Social Security claiming age"
+                value={tried.claimAge}
+                range={{ min: 62, max: 70, step: 1 }}
+                whole
+                onChange={(claimAge) => changePerson(person.id, { claimAge })}
+              />
+              <SliderField
+                label="Healthcare before 65, per year"
+                value={tried.healthcarePre65}
+                range={widen({ min: 0, max: 40_000, step: 500 }, person.healthcarePre65, tried.healthcarePre65)}
+                format={dollars}
+                onChange={(healthcarePre65) => changePerson(person.id, { healthcarePre65 })}
+              />
+            </Group>
+          );
+        })}
+
+        <Group title="Household">
+          <SliderField
+            label="Extra saved per month"
+            value={scenario.extraMonthlySavings}
+            range={widen({ min: -5_000, max: 10_000, step: 50 }, plan.extraMonthlySavings, scenario.extraMonthlySavings)}
+            format={dollars}
+            disabled={stopped}
+            hint={stopped ? "Not used while contributions are stopped." : undefined}
+            onChange={(extraMonthlySavings) => change({ extraMonthlySavings })}
+          />
+          <SliderField
+            label="Yearly spending"
+            value={scenario.annualSpending}
+            range={widen({ min: 10_000, max: 300_000, step: 1_000 }, plan.annualSpending, scenario.annualSpending)}
+            format={dollars}
+            onChange={(annualSpending) => change({ annualSpending })}
+          />
+          <SliderField
+            label="Expected return"
+            value={scenario.expectedReturn}
+            range={widen({ min: 1, max: 12, step: 0.5 }, plan.expectedReturn, scenario.expectedReturn)}
+            format={percent}
+            onChange={(expectedReturn) => change({ expectedReturn })}
+          />
+          <CheckboxField label="Cut Social Security" checked={cutOn} onChange={switchCut} />
+          {cutOn && (
+            <>
+              <SliderField
+                label="Cut"
+                value={scenario.ssCutPercent}
+                range={{ min: 0, max: 100, step: 1 }}
+                format={percent}
+                onChange={(ssCutPercent) => {
+                  setCutHeldOpen(true);
+                  change({ ssCutPercent });
+                }}
+              />
+              <NumberField
+                label="First year of the cut"
+                value={scenario.ssCutStartYear}
+                min={Math.min(plan.startYear, plan.ssCutStartYear, scenario.ssCutStartYear)}
+                max={LAST_CUT_YEAR}
+                whole
+                onChange={(ssCutStartYear) => change({ ssCutStartYear })}
+              />
+            </>
+          )}
+        </Group>
+
+        {plan.items.length > 0 && (
+          <Group title="Dated income and costs">
+            {scenario.items.map((item) => (
+              <CheckboxField
+                key={item.id}
+                label={item.name}
+                checked={item.enabled}
+                onChange={(enabled) => change({ items: { ...overrides.items, [item.id]: enabled } })}
+              />
+            ))}
+          </Group>
+        )}
+      </div>
+
+      <div className="flex flex-wrap gap-2 border-t border-line px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+        <button type="button" className="btn-ghost" onClick={() => startFrom({})}>
+          Reset
+        </button>
+      </div>
+    </aside>
+  );
+}
