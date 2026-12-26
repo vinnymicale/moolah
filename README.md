@@ -152,7 +152,8 @@ Have a request? Open an issue on GitHub.
 
   - **Everyone in one plan** - each person has their own age, salary, retirement age, Social
     Security, healthcare costs and accounts. Contribution limits and employer matches are worked out
-    per person. Someone can be in the plan without a Moolah login.
+    per person. Someone can be in the plan without a Moolah login, and their Social Security is
+    estimated from their salary until you enter the figure from the SSA statement.
   - **Scenarios** - try retiring earlier, saving more, spending less or a Social Security cut, and
     the answer updates as you go. Your plan doesn't change unless you choose **Make this the plan**.
     Saved scenarios are shared with the household and listed with how much sooner or later each one

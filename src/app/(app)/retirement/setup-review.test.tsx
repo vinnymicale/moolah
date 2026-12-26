@@ -149,6 +149,20 @@ describe("SetupWizard", () => {
     });
   });
 
+  it("estimates each person's Social Security until they enter their own", () => {
+    show();
+    press("Add another person");
+    const benefits = () => screen.getAllByLabelText<HTMLInputElement>(/^Monthly Social Security/).map((f) => f.value);
+    for (const at of [0, 1]) {
+      type(/^Birth year$/, "2004", at);
+      type(/^Yearly salary$/, "60,000", at);
+    }
+    expect(benefits()).toEqual(["2350", "2350"]);
+    type(/^Monthly Social Security/, "1,900", 1);
+    for (const at of [0, 1]) type(/^Yearly salary$/, "184,500", at);
+    expect(benefits()).toEqual(["4370", "1,900"]);
+  });
+
   it("moves focus to the new step's heading, but not on load", () => {
     show();
     expect(document.activeElement).toBe(document.body);

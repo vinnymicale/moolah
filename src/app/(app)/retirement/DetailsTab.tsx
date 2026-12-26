@@ -52,6 +52,7 @@ export function DetailsTab({
           items={view.items}
           members={view.members}
           filingStatus={view.settings?.filingStatus}
+          thisYear={thisYear}
           canManage={canManage}
         />
         <AccountSettingsCard
