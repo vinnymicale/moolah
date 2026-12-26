@@ -1,7 +1,7 @@
 import { formatUSDWhole } from "@/lib/money";
 import { CapBar } from "@/components/ui-bits";
-import type { ContributionLimitReport, LimitUsage, MatchResult } from "@/lib/contribution-limits";
-import type { RetirementAccountDTO, YtdContributionDTO } from "@/lib/queries/retirement";
+import type { LimitUsage, MatchResult } from "@/lib/contribution-limits";
+import type { PersonDetails, RetirementAccountDTO, YtdContributionDTO } from "@/lib/queries/retirement";
 import { YtdContributionForm } from "./YtdContributionForm";
 import { TaxYearPicker } from "./TaxYearPicker";
 
@@ -32,27 +32,34 @@ function LimitBar({ usage }: { usage: LimitUsage }) {
   return <CapBar label={usage.label} used={usage.used} limit={usage.limit} />;
 }
 
-export function ContributionLimits({
-  limits,
-  accounts,
-  ytdContributions,
-  availableTaxYears,
-}: {
-  limits: ContributionLimitReport;
-  accounts: RetirementAccountDTO[];
-  ytdContributions: YtdContributionDTO[];
-  availableTaxYears: number[];
-}) {
+function MatchShortfall({ accountName, match }: { accountName: string | null; match: MatchResult }) {
   return (
-    <div className="card mb-5 p-4">
-      <div className="mb-1 flex items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold">Contribution limits ({limits.year})</h2>
-        <TaxYearPicker year={limits.year} years={availableTaxYears} />
-      </div>
-      <p className="mb-3 text-xs text-muted">
-        Counts what you put in between January 1 and December 31, {limits.year}. IRAs get a longer
-        window - see below.
+    <div className="mt-4 rounded-lg border border-expense/30 bg-expense/10 px-3 py-2">
+      <p className="text-sm text-expense">
+        You&apos;re on pace to leave {formatUSDWhole(match.forfeited)} of employer match unclaimed this
+        year{accountName && ` in ${accountName}`}.
       </p>
+      <p className="mt-2 text-xs text-muted">
+        Your employer&apos;s formula: {describeFormula(match)}. You&apos;re deferring{" "}
+        {formatPercent(match.currentDeferralPercent)}% of salary, but it takes{" "}
+        {formatPercent(match.deferralPercentToMaxMatch)}% to capture the full{" "}
+        {formatUSDWhole(match.maxAnnualMatch)} - so you&apos;re on pace for only{" "}
+        {formatUSDWhole(match.projectedMatch)} ({Math.floor(match.capturedPercent)}%).
+      </p>
+      <p className="mt-2 text-xs text-muted">
+        Raise your payroll deferral to at least {formatPercent(match.deferralPercentToMaxMatch)}% of
+        salary to stop leaving this on the table. Matching dollars don&apos;t count toward your employee
+        limit above, though they do count toward total additions.
+      </p>
+    </div>
+  );
+}
+
+function PersonLimits({ person, showName }: { person: PersonDetails; showName: boolean }) {
+  const { limits, matches } = person;
+  return (
+    <section>
+      {showName && <h3 className="mb-2 text-sm font-medium">{person.name}</h3>}
       <div className="space-y-4">
         <LimitBar usage={limits.electiveDeferral} />
         {limits.deferral457 && <LimitBar usage={limits.deferral457} />}
@@ -69,29 +76,49 @@ export function ContributionLimits({
         {limits.hsa && <LimitBar usage={limits.hsa} />}
       </div>
 
-      {limits.match?.forfeitureIsMaterial && (
-        <div className="mt-4 rounded-lg border border-expense/30 bg-expense/10 px-3 py-2">
-          <p className="text-sm text-expense">
-            You&apos;re on pace to leave {formatUSDWhole(limits.match.forfeited)} of employer match
-            unclaimed this year.
-          </p>
-          <p className="mt-2 text-xs text-muted">
-            Your employer&apos;s formula: {describeFormula(limits.match)}. You&apos;re deferring{" "}
-            {formatPercent(limits.match.currentDeferralPercent)}% of salary, but it takes{" "}
-            {formatPercent(limits.match.deferralPercentToMaxMatch)}% to capture the full{" "}
-            {formatUSDWhole(limits.match.maxAnnualMatch)} - so you&apos;re on pace for only{" "}
-            {formatUSDWhole(limits.match.projectedMatch)} ({Math.floor(limits.match.capturedPercent)}
-            %).
-          </p>
-          <p className="mt-2 text-xs text-muted">
-            Raise your payroll deferral to at least {formatPercent(limits.match.deferralPercentToMaxMatch)}%
-            of salary to stop leaving this on the table. Matching dollars don&apos;t count toward your
-            employee limit above, though they do count toward total additions.
-          </p>
-        </div>
-      )}
+      {matches
+        .filter((m) => m.result.forfeitureIsMaterial)
+        .map((m) => (
+          <MatchShortfall
+            key={m.accountId}
+            accountName={matches.length > 1 ? m.accountName : null}
+            match={m.result}
+          />
+        ))}
+    </section>
+  );
+}
 
-      {limits.isFallbackYear && (
+export function ContributionLimits({
+  people,
+  taxYear,
+  accounts,
+  ytdContributions,
+  availableTaxYears,
+}: {
+  people: PersonDetails[];
+  taxYear: number;
+  accounts: RetirementAccountDTO[];
+  ytdContributions: YtdContributionDTO[];
+  availableTaxYears: number[];
+}) {
+  return (
+    <div className="card mb-5 p-4">
+      <div className="mb-1 flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold">Contribution limits ({taxYear})</h2>
+        <TaxYearPicker year={taxYear} years={availableTaxYears} />
+      </div>
+      <p className="mb-3 text-xs text-muted">
+        Counts what you put in between January 1 and December 31, {taxYear}. IRAs get a longer
+        window - see below.
+      </p>
+      <div className="space-y-6">
+        {people.map((p) => (
+          <PersonLimits key={p.personId} person={p} showName={people.length > 1} />
+        ))}
+      </div>
+
+      {people.some((p) => p.limits.isFallbackYear) && (
         <p className="mt-3 text-xs text-muted">
           Figures use the most recent published limits.
         </p>
@@ -100,8 +127,8 @@ export function ContributionLimits({
       <YtdContributionForm
         accounts={accounts}
         ytdContributions={ytdContributions}
-        year={limits.year}
-        usesYtdOverride={limits.usesYtdOverride}
+        year={taxYear}
+        usesYtdOverride={people.some((p) => p.limits.usesYtdOverride)}
       />
     </div>
   );

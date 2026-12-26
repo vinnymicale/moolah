@@ -28,16 +28,24 @@ import { computeRequiredSavings, type RequiredSavings } from "@/lib/required-sav
 import { monthlyEmployerMatch, salaryAfterRealGrowth } from "@/lib/employer-match-monthly";
 import {
   computeContributionLimits,
+  computeMatch,
   taxYearOf,
   type ContributionLimitReport,
+  type MatchResult,
 } from "@/lib/contribution-limits";
 import { attributeGrowth, type GrowthAttribution } from "@/lib/retirement-growth";
 import { buildAccountAdvice, type AccountAdvice } from "@/lib/account-advice";
-import { defaultKind } from "@/lib/retirement-plan/account-kinds";
-import type { ContributionSource } from "@/generated/prisma/enums";
-
-/** Account types that fund retirement. */
-const RETIREMENT_TYPES = ["RETIREMENT", "INVESTMENT"] as const;
+import { isDemoMode } from "@/lib/demo-guard";
+import {
+  defaultIncluded,
+  defaultKind,
+  isWorkplacePlan,
+  limitGroup,
+  type AccountKind,
+} from "@/lib/retirement-plan/account-kinds";
+import { ensurePeople } from "@/lib/retirement-plan/convert";
+import type { Prisma } from "@/generated/prisma/client";
+import type { ContributionSource, FilingStatus } from "@/generated/prisma/enums";
 
 /** Growth attribution looks back this far. */
 const GROWTH_LOOKBACK_MONTHS = 12;
@@ -63,6 +71,17 @@ export interface ContributionDTO {
   note: string | null;
 }
 
+/** One person's side of the Details panels, covering only the accounts they own. */
+export interface PersonDetails {
+  personId: string;
+  name: string;
+  /** Its `match` is always null: a person can have several, so see `matches`. */
+  limits: ContributionLimitReport;
+  matches: { accountId: string; accountName: string; result: MatchResult }[];
+  advice: AccountAdvice;
+  schedules: ContributionScheduleDTO[];
+}
+
 export interface RetirementPageData {
   hasPlan: boolean;
   hasAccounts: boolean;
@@ -73,9 +92,8 @@ export interface RetirementPageData {
   coastProjection: ProjectionResult | null;
   target: RetirementTarget | null;
   requiredSavings: RequiredSavings | null;
-  limits: ContributionLimitReport | null;
-  /** Which accounts to fund next, and the traditional-vs-Roth lean behind them. */
-  accountAdvice: AccountAdvice | null;
+  /** Limits, matches and advice, one entry per person. Empty until a plan is complete. */
+  people: PersonDetails[];
   growth: GrowthAttribution | null;
   recentContributions: ContributionDTO[];
   /** Hand-entered YTD totals for the current tax year. Empty when none are set. */
@@ -90,8 +108,8 @@ export interface RetirementPageData {
   contributionSchedules: ContributionScheduleDTO[];
   /** Monthly employer match earned at that contribution pace. */
   currentMonthlyEmployerMatch: number;
-  /** The saved match formula, for display and editing. Null when none is set. */
-  employerMatch: EmployerMatchDTO | null;
+  /** Every saved match formula, for editing. */
+  employerMatches: EmployerMatchDTO[];
   /** Real return derived from expectedReturn and inflationRate, as a percent. */
   realAnnualReturn: number;
 }
@@ -152,15 +170,46 @@ function scheduleToMonthly(s: ScheduledContribution): number {
  * are about today, so a schedule that hasn't started or has already ended must
  * not count toward them.
  */
-function isActiveOn(s: { startDate: Date; endDate: Date | null }, day: Date): boolean {
+export function isActiveOn(s: { startDate: Date; endDate: Date | null }, day: Date): boolean {
   if (s.startDate.getTime() > day.getTime()) return false;
   return s.endDate === null || s.endDate.getTime() >= day.getTime();
 }
 
-/** IRA-type accounts, matched by name since we don't store a Plaid subtype locally. */
-function looksLikeIra(name: string): boolean {
-  return /\bira\b|roth/i.test(name);
+/** How the plan treats an account. One nobody has set up yet gets the defaults and no owner. */
+export function accountSettings(account: {
+  type: string;
+  name: string;
+  retirementSettings?: { included: boolean; kind: AccountKind; personId: string | null } | null;
+}): { included: boolean; kind: AccountKind; ownerId: string | null } {
+  const saved = account.retirementSettings;
+  return {
+    included: saved?.included ?? defaultIncluded(account.type),
+    kind: saved?.kind ?? defaultKind(account.type, account.name),
+    ownerId: saved?.personId ?? null,
+  };
 }
+
+/** The tiers of a saved match, or null when they no longer parse. */
+export function parseMatchTiers(tiers: Prisma.JsonValue): MatchTier[] | null {
+  const parsed = matchTiersSchema.safeParse(tiers);
+  return parsed.success ? parsed.data : null;
+}
+
+/** The person fields the Details panels calculate from. */
+interface Owner {
+  id: string;
+  name: string;
+  birthYear: number;
+  salary: number;
+  salaryGrowthRate: number;
+  hsaFamily: boolean;
+}
+
+const isElectiveDeferral = (s: { source: ContributionSource }) =>
+  s.source === "EMPLOYEE_PRETAX" || s.source === "EMPLOYEE_ROTH";
+
+const monthlyTotal = (schedules: ScheduledContribution[]) =>
+  Math.round(schedules.reduce((sum, s) => sum + scheduleToMonthly(s), 0) * 100) / 100;
 
 export async function getRetirementPageData(
   householdId: string,
@@ -174,11 +223,21 @@ export async function getRetirementPageData(
   const currentTaxYear =
     selectedTaxYear != null && selectedTaxYear <= thisYear ? selectedTaxYear : thisYear;
 
-  const [planRow, accountRows, contributionRows, scheduleRows, ytdRows] = await Promise.all([
+  if (!isDemoMode()) await ensurePeople(householdId, todayISO);
+
+  const [planRow, accountRows, contributionRows, scheduleRows, ytdRows, personRows, matchRows] = await Promise.all([
     prisma.retirementPlan.findUnique({ where: { householdId } }),
     prisma.financialAccount.findMany({
-      where: { householdId, archived: false, type: { in: [...RETIREMENT_TYPES] } },
-      select: { id: true, name: true, type: true, currentBalance: true, color: true },
+      where: { householdId, isAsset: true },
+      select: {
+        id: true,
+        name: true,
+        type: true,
+        currentBalance: true,
+        color: true,
+        archived: true,
+        retirementSettings: { select: { included: true, kind: true, personId: true } },
+      },
       orderBy: { name: "asc" },
     }),
     prisma.contribution.findMany({
@@ -188,7 +247,46 @@ export async function getRetirementPageData(
     }),
     prisma.contributionSchedule.findMany({ where: { householdId, archived: false } }),
     prisma.ytdContribution.findMany({ where: { householdId } }),
+    prisma.retirementPerson.findMany({
+      where: { householdId },
+      orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+    }),
+    prisma.employerMatch.findMany({ where: { householdId }, orderBy: { createdAt: "asc" } }),
   ]);
+
+  const owners: Owner[] = personRows.map((p) => ({
+    id: p.id,
+    name: p.name,
+    birthYear: p.birthYear,
+    salary: toNumber(p.salary),
+    salaryGrowthRate: toNumber(p.salaryGrowthRate),
+    hsaFamily: p.hsaFamily,
+  }));
+  // Demo mode never converts, so a demo seeded before people existed has only
+  // the old plan. Read it as one person who owns everything.
+  const standIn: Owner | null =
+    owners.length === 0 && planRow?.birthYear != null
+      ? {
+          id: "plan",
+          name: "You",
+          birthYear: planRow.birthYear,
+          salary: toNumber(planRow.currentAnnualSalary),
+          salaryGrowthRate: toNumber(planRow.salaryGrowthRate),
+          hsaFamily: false,
+        }
+      : null;
+  if (standIn) owners.push(standIn);
+
+  const settledAccounts = accountRows.map((a) => {
+    const settings = accountSettings(a);
+    return { ...a, ...settings, ownerId: standIn?.id ?? settings.ownerId };
+  });
+  const accountById = new Map(settledAccounts.map((a) => [a.id, a]));
+  const ownerOf = (accountId: string) =>
+    owners.find((o) => o.id === accountById.get(accountId)?.ownerId) ?? null;
+  const openAccounts = settledAccounts.filter((a) => !a.archived);
+  const includedAccounts = openAccounts.filter((a) => a.included);
+  const includedIds = new Set(includedAccounts.map((a) => a.id));
 
   const ytdRowsForYear = ytdRows.filter((y) => y.year === currentTaxYear);
 
@@ -198,13 +296,13 @@ export async function getRetirementPageData(
     amount: toNumber(y.amount),
   }));
 
-  const accounts: RetirementAccountDTO[] = accountRows.map((a) => ({
+  const accounts: RetirementAccountDTO[] = includedAccounts.map((a) => ({
     id: a.id,
     name: a.name,
     type: a.type,
     balance: toNumber(a.currentBalance),
     color: a.color,
-    isIra: looksLikeIra(a.name),
+    isIra: a.kind.endsWith("_IRA"),
   }));
   const totalBalance = sumMoney(accounts.map((a) => a.balance));
 
@@ -229,11 +327,9 @@ export async function getRetirementPageData(
     .filter((y) => y <= thisYear)
     .sort((a, b) => b - a);
 
-  // Percent-of-salary schedules resolve against salary here so nothing
-  // downstream has to care about the basis. Without a salary on file they
-  // contribute nothing rather than throwing; the page flags that separately.
-  const salaryForSchedules = planRow ? toNumber(planRow.currentAnnualSalary) : 0;
-
+  // Percent-of-salary schedules resolve against the owner's salary here so
+  // nothing downstream has to care about the basis. Without an owner or a salary
+  // they contribute nothing rather than throwing.
   const schedules: (ScheduledContribution & { basis: ContributionBasis })[] = scheduleRows.map((s) => ({
     financialAccountId: s.financialAccountId,
     basis: s.basis,
@@ -241,7 +337,7 @@ export async function getRetirementPageData(
       s.basis === "PERCENT_OF_SALARY"
         ? percentScheduleAmount({
             percentOfSalary: toNumber(s.percentOfSalary),
-            annualSalary: salaryForSchedules,
+            annualSalary: ownerOf(s.financialAccountId)?.salary ?? 0,
             frequency: s.frequency,
             interval: s.interval,
           })
@@ -255,10 +351,9 @@ export async function getRetirementPageData(
     weekday: s.weekday,
   }));
 
-  const accountNames = new Map(accountRows.map((a) => [a.id, a.name]));
-
-  // The projection still sees every schedule - one starting next year belongs in
-  // the future - but everything describing today is drawn from the active ones.
+  // The projection still sees a schedule starting next year, which belongs in
+  // the future, but everything describing today is drawn from the active ones.
+  const includedSchedules = schedules.filter((s) => includedIds.has(s.financialAccountId));
   const activeSchedules = schedules.filter((s) => isActiveOn(s, today));
 
   const contributionSchedules: ContributionScheduleDTO[] = scheduleRows.flatMap((row, i) => {
@@ -266,18 +361,19 @@ export async function getRetirementPageData(
     if (!isActiveOn(s, today)) return [];
     // Dollar schedules get their rate derived too, so a $258 biweekly deferral
     // reads as the 5.8% it actually is rather than the 6% the user intended.
+    const salary = ownerOf(s.financialAccountId)?.salary ?? 0;
     const annual = (s.amount * OCCURRENCES_PER_YEAR[s.frequency]) / (s.interval || 1);
     return [{
       id: row.id,
       financialAccountId: s.financialAccountId,
-      accountName: accountNames.get(s.financialAccountId) ?? "Account",
+      accountName: accountById.get(s.financialAccountId)?.name ?? "Account",
       basis: s.basis,
       amount: s.amount,
       percentOfSalary:
         s.basis === "PERCENT_OF_SALARY"
           ? toNumber(row.percentOfSalary)
-          : salaryForSchedules > 0
-            ? (annual / salaryForSchedules) * 100
+          : salary > 0
+            ? (annual / salary) * 100
             : null,
       source: s.source,
       frequency: s.frequency,
@@ -289,32 +385,25 @@ export async function getRetirementPageData(
     }];
   });
 
-  const currentMonthlyContribution =
-    Math.round(activeSchedules.reduce((sum, s) => sum + scheduleToMonthly(s), 0) * 100) / 100;
+  const currentMonthlyContribution = monthlyTotal(
+    activeSchedules.filter((s) => includedIds.has(s.financialAccountId)),
+  );
 
   // Only elective deferrals earn a match; after-tax and rollover money does not.
-  const monthlyDeferral =
-    Math.round(
-      activeSchedules
-        .filter((s) => s.source === "EMPLOYEE_PRETAX" || s.source === "EMPLOYEE_ROTH")
-        .reduce((sum, s) => sum + scheduleToMonthly(s), 0) * 100,
-    ) / 100;
+  const monthlyDeferralInto = (accountIds: Set<string>) =>
+    monthlyTotal(
+      activeSchedules.filter((s) => isElectiveDeferral(s) && accountIds.has(s.financialAccountId)),
+    );
 
-  const matchRow = await prisma.employerMatch.findFirst({
-    where: { householdId, financialAccountId: { in: accounts.map((a) => a.id) } },
+  const employerMatches: EmployerMatchDTO[] = matchRows.flatMap((row) => {
+    const tiers = parseMatchTiers(row.tiers);
+    if (!tiers || !openAccounts.some((a) => a.id === row.financialAccountId)) return [];
+    return [{
+      financialAccountId: row.financialAccountId,
+      tiers,
+      annualCap: row.annualCap ? toNumber(row.annualCap) : null,
+    }];
   });
-  const parsedTiers = matchRow ? matchTiersSchema.safeParse(matchRow.tiers) : null;
-  const matchTiers: MatchTier[] | null =
-    parsedTiers && parsedTiers.success ? parsedTiers.data : null;
-  const matchAnnualCap = matchRow?.annualCap ? toNumber(matchRow.annualCap) : null;
-  const employerMatch: EmployerMatchDTO | null =
-    matchRow && matchTiers
-      ? {
-          financialAccountId: matchRow.financialAccountId,
-          tiers: matchTiers,
-          annualCap: matchAnnualCap,
-        }
-      : null;
 
   // Scoped to the selected year so the log lines up with the limit bars above
   // it; a deposit backdated to a prior year shows under that year, not this one.
@@ -331,34 +420,89 @@ export async function getRetirementPageData(
       note: c.note,
     }));
 
-  const hasAccounts = accounts.length > 0;
-  const hasPlan = planRow !== null && planRow.completedAt !== null;
+  const hasAccounts = openAccounts.some((a) => a.included || defaultIncluded(a.type));
 
-  if (!hasPlan || planRow === null || planRow.birthYear === null) {
-    return {
-      hasPlan: false,
-      hasAccounts,
-      assumptions: null,
-      accounts,
-      totalBalance,
-      projection: null,
-      coastProjection: null,
-      target: null,
-      requiredSavings: null,
-      limits: null,
-      accountAdvice: null,
-      growth: null,
-      recentContributions,
-      ytdContributions,
-      currentTaxYear,
-      availableTaxYears,
-      currentMonthlyContribution,
-      contributionSchedules,
-      currentMonthlyEmployerMatch: 0,
-      employerMatch,
-      realAnnualReturn: 0,
-    };
+  const unplanned = {
+    hasPlan: false,
+    hasAccounts,
+    assumptions: null,
+    accounts,
+    totalBalance,
+    projection: null,
+    coastProjection: null,
+    target: null,
+    requiredSavings: null,
+    people: [],
+    growth: null,
+    recentContributions,
+    ytdContributions,
+    currentTaxYear,
+    availableTaxYears,
+    currentMonthlyContribution,
+    contributionSchedules,
+    currentMonthlyEmployerMatch: 0,
+    employerMatches,
+    realAnnualReturn: 0,
+  };
+  if (planRow === null || planRow.completedAt === null) return unplanned;
+
+  const people = personDetails({
+    owners,
+    // The conversion uses the same figure when it finds no transaction history.
+    annualSpending:
+      planRow.annualSpending !== null
+        ? toNumber(planRow.annualSpending)
+        : (toNumber(planRow.currentAnnualSalary) * toNumber(planRow.incomeReplacementRatio)) / 100,
+    filingStatus: planRow.filingStatus,
+    taxYear: currentTaxYear,
+    accounts: settledAccounts,
+    contributions,
+    ytdContributions,
+    contributionSchedules,
+    employerMatches,
+    annualDeferralInto: (accountIds) => monthlyDeferralInto(accountIds) * 12,
+  });
+
+  // Growth attribution over the last year of snapshot history, restricted to
+  // the accounts in the plan. endBalance is totalBalance, which sums
+  // only those accounts, so startBalance has to come from the same set - a
+  // whole-portfolio figure here would subtract balances that were never in the
+  // end total and report the difference as market return.
+  //
+  // lookbackStart is inclusive and today is treated as the exclusive-on-both-
+  // sides upper bound inside attributeGrowth (it expands occurrences to
+  // addUTCDays(endDate, -1) and filters contributions with date < endDate), so
+  // passing `today` here as endDate is correct - it does not need to be pushed
+  // forward a day.
+  const lookbackStart = addUTCMonths(today, -GROWTH_LOOKBACK_MONTHS);
+  const retirementAccountIds = accounts.map((a) => a.id);
+  // Each account's last snapshot at or before the lookback start. Accounts with
+  // no snapshot that far back simply do not contribute to the start balance.
+  const priorSnapshots = retirementAccountIds.length
+    ? await prisma.accountSnapshot.findMany({
+        where: { accountId: { in: retirementAccountIds }, date: { lte: lookbackStart } },
+        orderBy: { date: "desc" },
+        select: { accountId: true, balance: true },
+      })
+    : [];
+  const startByAccount = new Map<string, number>();
+  for (const s of priorSnapshots) {
+    if (!startByAccount.has(s.accountId)) startByAccount.set(s.accountId, toNumber(s.balance));
   }
+  const growth =
+    startByAccount.size > 0
+      ? attributeGrowth({
+          startBalance: sumMoney([...startByAccount.values()]),
+          endBalance: totalBalance,
+          contributions: contributions.filter((c) => includedIds.has(c.financialAccountId)),
+          schedules: includedSchedules,
+          startDate: lookbackStart,
+          endDate: today,
+        })
+      : null;
+
+  // Only the old projection needs this. People carry their own birth years.
+  if (planRow.birthYear === null) return { ...unplanned, hasPlan: true, people, growth };
 
   const assumptions: RetirementAssumptions = {
     birthYear: planRow.birthYear,
@@ -376,14 +520,25 @@ export async function getRetirementPageData(
   const realAnnualReturn =
     ((1 + assumptions.expectedReturn / 100) / (1 + assumptions.inflationRate / 100) - 1) * 100;
 
-  const currentMonthlyEmployerMatch = matchTiers
-    ? monthlyEmployerMatch({
-        monthlyDeferral,
-        annualSalary: assumptions.currentAnnualSalary,
-        tiers: matchTiers,
-        annualCap: matchAnnualCap,
-      })
-    : 0;
+  // Each match is judged on its own account's deferrals and its owner's pay.
+  const earnedMatches = employerMatches.flatMap((match) => {
+    const { financialAccountId } = match;
+    const owner = ownerOf(financialAccountId);
+    const monthlyDeferral = monthlyDeferralInto(new Set([financialAccountId]));
+    if (!owner || monthlyDeferral <= 0 || !includedIds.has(financialAccountId)) return [];
+    return [{ ...match, owner, monthlyDeferral }];
+  });
+
+  const currentMonthlyEmployerMatch = sumMoney(
+    earnedMatches.map((m) =>
+      monthlyEmployerMatch({
+        monthlyDeferral: m.monthlyDeferral,
+        annualSalary: m.owner.salary,
+        tiers: m.tiers,
+        annualCap: m.annualCap,
+      }),
+    ),
+  );
 
   // The match is real money landing in the account, so the projection has to
   // compound it alongside the user's own contributions. Modelling it as extra
@@ -402,13 +557,14 @@ export async function getRetirementPageData(
   // gets the same yearly rungs as the match below rather than the flat
   // resolved-today amount. Dollar schedules stay flat: that is what the user
   // literally asked payroll for.
-  const projectedSchedules: ScheduledContribution[] = schedules.flatMap((s) => {
-    if (s.basis !== "PERCENT_OF_SALARY" || assumptions.salaryGrowthRate === 0) {
+  const projectedSchedules: ScheduledContribution[] = includedSchedules.flatMap((s) => {
+    const salaryGrowthRate = ownerOf(s.financialAccountId)?.salaryGrowthRate ?? 0;
+    if (s.basis !== "PERCENT_OF_SALARY" || salaryGrowthRate === 0) {
       return [s];
     }
     const rungs: ScheduledContribution[] = [];
     for (let y = 0; y < yearsToRetirement; y++) {
-      const growth = salaryAfterRealGrowth(1, assumptions.salaryGrowthRate, y * 12);
+      const growth = salaryAfterRealGrowth(1, salaryGrowthRate, y * 12);
       const rungStart = addUTCMonths(startOfHorizon, y * 12);
       const rungEnd =
         y === yearsToRetirement - 1
@@ -426,22 +582,22 @@ export async function getRetirementPageData(
     return rungs;
   });
 
-  if (matchTiers && matchRow && monthlyDeferral > 0) {
+  for (const { financialAccountId, owner, monthlyDeferral, tiers, annualCap } of earnedMatches) {
     for (let y = 0; y < yearsToRetirement; y++) {
       // The deferral is assumed to hold as a share of pay, so it rises with
       // salary; otherwise a raise would shrink the percentage deferred and eat
       // into the match rather than growing it. (Percent schedules already do
       // this literally above; this keeps dollar schedules matched the same way.)
-      const growth = salaryAfterRealGrowth(1, assumptions.salaryGrowthRate, y * 12);
+      const growth = salaryAfterRealGrowth(1, owner.salaryGrowthRate, y * 12);
       const amount = monthlyEmployerMatch({
         monthlyDeferral: monthlyDeferral * growth,
-        annualSalary: assumptions.currentAnnualSalary * growth,
-        tiers: matchTiers,
-        annualCap: matchAnnualCap,
+        annualSalary: owner.salary * growth,
+        tiers,
+        annualCap,
       });
       if (amount <= 0) continue;
       projectedSchedules.push({
-        financialAccountId: matchRow.financialAccountId,
+        financialAccountId,
         amount,
         source: "EMPLOYER_MATCH",
         frequency: "MONTHLY",
@@ -484,94 +640,117 @@ export async function getRetirementPageData(
     annualSalary: assumptions.currentAnnualSalary,
   });
 
-  const age = currentTaxYear - assumptions.birthYear;
-
-  const limits = computeContributionLimits({
-    contributions,
-    ytdContributions,
-    year: currentTaxYear,
-    age,
-    accountKinds: new Map(accountRows.map((a) => [a.id, defaultKind(a.type, a.name)])),
-    hsaFamily: false,
-    annualSalary: assumptions.currentAnnualSalary,
-    matchTiers,
-    matchAnnualCap,
-    annualDeferralPace: monthlyDeferral * 12,
-  });
-
-  const accountAdvice = buildAccountAdvice({
-    age,
-    currentAnnualSalary: assumptions.currentAnnualSalary,
-    incomeReplacementRatio: assumptions.incomeReplacementRatio,
-    filingStatus: assumptions.filingStatus,
-    taxYear: currentTaxYear,
-    annualContribution: monthlyDeferral * 12,
-    match: limits.match,
-    hasWorkplacePlan: accounts.some((a) => !a.isIra),
-    hasIra: accounts.some((a) => a.isIra),
-  });
-
-  // Growth attribution over the last year of snapshot history, restricted to
-  // the retirement/investment accounts. endBalance is totalBalance, which sums
-  // only those accounts, so startBalance has to come from the same set - a
-  // whole-portfolio figure here would subtract balances that were never in the
-  // end total and report the difference as market return.
-  //
-  // lookbackStart is inclusive and today is treated as the exclusive-on-both-
-  // sides upper bound inside attributeGrowth (it expands occurrences to
-  // addUTCDays(endDate, -1) and filters contributions with date < endDate), so
-  // passing `today` here as endDate is correct - it does not need to be pushed
-  // forward a day.
-  const lookbackStart = addUTCMonths(today, -GROWTH_LOOKBACK_MONTHS);
-  const retirementAccountIds = accounts.map((a) => a.id);
-  // Each account's last snapshot at or before the lookback start. Accounts with
-  // no snapshot that far back simply do not contribute to the start balance.
-  const priorSnapshots = retirementAccountIds.length
-    ? await prisma.accountSnapshot.findMany({
-        where: { accountId: { in: retirementAccountIds }, date: { lte: lookbackStart } },
-        orderBy: { date: "desc" },
-        select: { accountId: true, balance: true },
-      })
-    : [];
-  const startByAccount = new Map<string, number>();
-  for (const s of priorSnapshots) {
-    if (!startByAccount.has(s.accountId)) startByAccount.set(s.accountId, toNumber(s.balance));
-  }
-  const growth =
-    startByAccount.size > 0
-      ? attributeGrowth({
-          startBalance: sumMoney([...startByAccount.values()]),
-          endBalance: totalBalance,
-          contributions,
-          schedules,
-          startDate: lookbackStart,
-          endDate: today,
-        })
-      : null;
-
   return {
+    ...unplanned,
     hasPlan: true,
-    hasAccounts,
     assumptions,
-    accounts,
-    totalBalance,
     projection,
     coastProjection,
     target,
     requiredSavings,
-    limits,
-    accountAdvice,
+    people,
     growth,
-    recentContributions,
-    ytdContributions,
-    currentTaxYear,
-    availableTaxYears,
-    currentMonthlyContribution,
-    contributionSchedules,
     currentMonthlyEmployerMatch,
-    employerMatch,
     realAnnualReturn,
   };
+}
+
+function personDetails({
+  owners,
+  annualSpending,
+  filingStatus,
+  taxYear,
+  accounts,
+  contributions,
+  ytdContributions,
+  contributionSchedules,
+  employerMatches,
+  annualDeferralInto,
+}: {
+  owners: Owner[];
+  annualSpending: number;
+  filingStatus: FilingStatus;
+  taxYear: number;
+  accounts: { id: string; name: string; archived: boolean; kind: AccountKind; ownerId: string | null }[];
+  contributions: ContributionRecord[];
+  ytdContributions: YtdContributionDTO[];
+  contributionSchedules: ContributionScheduleDTO[];
+  employerMatches: EmployerMatchDTO[];
+  annualDeferralInto: (accountIds: Set<string>) => number;
+}): PersonDetails[] {
+  const householdSalary = owners.reduce((sum, o) => sum + o.salary, 0);
+  const paidInto = new Set(
+    [...contributions.filter((c) => taxYearOf(c) === taxYear), ...ytdContributions].map(
+      (c) => c.financialAccountId,
+    ),
+  );
+
+  return owners.map((owner) => {
+    const owned = accounts.filter((a) => a.ownerId === owner.id);
+    const ownedIds = new Set(owned.map((a) => a.id));
+    const mine = <T extends { financialAccountId: string }>(rows: T[]) =>
+      rows.filter((row) => ownedIds.has(row.financialAccountId));
+    const open = owned.filter((a) => !a.archived);
+    const age = taxYear - owner.birthYear;
+
+    const limits = computeContributionLimits({
+      contributions: mine(contributions),
+      ytdContributions: mine(ytdContributions),
+      year: taxYear,
+      age,
+      // An archived account still uses up a limit in a year money went into it.
+      accountKinds: new Map(
+        owned.filter((a) => !a.archived || paidInto.has(a.id)).map((a) => [a.id, a.kind]),
+      ),
+      hsaFamily: owner.hsaFamily,
+      annualSalary: owner.salary,
+      matchTiers: null,
+      matchAnnualCap: null,
+      annualDeferralPace: 0,
+    });
+
+    const matches = mine(employerMatches).map(({ financialAccountId, tiers, annualCap }) => ({
+      accountId: financialAccountId,
+      accountName: owned.find((a) => a.id === financialAccountId)!.name,
+      result: computeMatch({
+        annualSalary: owner.salary,
+        annualDeferral: annualDeferralInto(new Set([financialAccountId])),
+        tiers,
+        annualCap,
+      }),
+    }));
+    const worstMatch = matches.reduce<MatchResult | null>(
+      (worst, { result }) => (worst && worst.forfeited >= result.forfeited ? worst : result),
+      null,
+    );
+
+    // A 457(b) has its own limit, so its deferrals only count without a 401(k)-style plan.
+    const deferrable = open.filter((a) => isWorkplacePlan(a.kind) && a.kind !== "K401A");
+    const shared = deferrable.filter((a) => limitGroup(a.kind) === "deferral");
+    const workplacePlans = shared.length > 0 ? shared : deferrable;
+
+    return {
+      personId: owner.id,
+      name: owner.name,
+      limits,
+      matches,
+      advice: buildAccountAdvice({
+        age,
+        currentAnnualSalary: owner.salary,
+        retirementIncome:
+          householdSalary > 0
+            ? (annualSpending * owner.salary) / householdSalary
+            : annualSpending / owners.length,
+        filingStatus,
+        taxYear,
+        annualContribution: annualDeferralInto(new Set(workplacePlans.map((a) => a.id))),
+        match: worstMatch,
+        hasWorkplacePlan: workplacePlans.length > 0,
+        hasIra: open.some((a) => limitGroup(a.kind) === "ira"),
+      }),
+      schedules: mine(contributionSchedules),
+    };
+  });
 }
 
 /**

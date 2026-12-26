@@ -14,10 +14,10 @@ const LEAN_TAG: Record<ContributionLean, string> = {
   SPLIT: "Either",
 };
 
-export function AccountAdvice({ advice }: { advice: AccountAdviceData }) {
+export function AccountAdvice({ advice, name }: { advice: AccountAdviceData; name?: string }) {
   return (
     <div className="card mb-5 p-4">
-      <h2 className="mb-3 text-sm font-semibold">Where to put the next dollar</h2>
+      <h2 className="mb-3 text-sm font-semibold">{name ? `${name}: where to put the next dollar` : "Where to put the next dollar"}</h2>
 
       <div className="rounded-lg border border-line bg-surface2 px-3 py-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">

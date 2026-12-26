@@ -6,7 +6,7 @@ function base(over: Partial<AdviceInput> = {}): AdviceInput {
   return {
     age: 35,
     currentAnnualSalary: 90_000,
-    incomeReplacementRatio: 80,
+    retirementIncome: 72_000,
     filingStatus: "SINGLE",
     taxYear: 2026,
     annualContribution: 10_000,
@@ -50,26 +50,34 @@ describe("buildAccountAdvice", () => {
   });
 
   it("leans Roth in a low bracket regardless of the retirement rate", () => {
-    const advice = buildAccountAdvice(base({ currentAnnualSalary: 38_000, annualContribution: 2_000 }));
+    const advice = buildAccountAdvice(base({ currentAnnualSalary: 38_000, retirementIncome: 30_400, annualContribution: 2_000 }));
     expect(advice.currentMarginalRate).toBe(12);
     expect(advice.lean).toBe("ROTH");
     expect(advice.leanReason).toMatch(/tax-free growth/i);
   });
 
   it("leans traditional at a high marginal rate", () => {
-    const advice = buildAccountAdvice(base({ currentAnnualSalary: 260_000, age: 45, annualContribution: 10_000 }));
+    const advice = buildAccountAdvice(base({ currentAnnualSalary: 260_000, retirementIncome: 208_000, age: 45, annualContribution: 10_000 }));
     expect(advice.currentMarginalRate).toBeGreaterThanOrEqual(32);
     expect(advice.lean).toBe("TRADITIONAL");
   });
 
   it("splits when today's rate and the retirement rate are close", () => {
-    const advice = buildAccountAdvice(base({ currentAnnualSalary: 90_000, incomeReplacementRatio: 95 }));
+    const advice = buildAccountAdvice(base({ currentAnnualSalary: 90_000, retirementIncome: 85_500 }));
     expect(advice.lean).toBe("SPLIT");
     expect(advice.leanReason).toMatch(/hedge/i);
   });
 
+  it("reads the retirement rate from the income it is given, not from salary", () => {
+    const low = buildAccountAdvice(base({ retirementIncome: 30_000 }));
+    const high = buildAccountAdvice(base({ retirementIncome: 300_000 }));
+    expect(low.projectedRetirementRate).toBe(12);
+    expect(high.projectedRetirementRate).toBe(35);
+    expect(high.lean).toBe("ROTH");
+  });
+
   it("nudges a young saver off a middling traditional lean toward a split", () => {
-    const advice = buildAccountAdvice(base({ age: 26, currentAnnualSalary: 120_000, incomeReplacementRatio: 40 }));
+    const advice = buildAccountAdvice(base({ age: 26, currentAnnualSalary: 120_000, retirementIncome: 48_000 }));
     expect(advice.lean).toBe("SPLIT");
     expect(advice.leanReason).toMatch(/26/);
   });

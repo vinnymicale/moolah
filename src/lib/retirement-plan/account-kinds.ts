@@ -68,7 +68,7 @@ export function isWorkplacePlan(kind: AccountKind): boolean {
 const NAME_PATTERNS: [RegExp, AccountKind][] = [
   [/401\s*\(?\s*a\b/i, "K401A"],
   [/403\s*\(?\s*b\b/i, "K403B"],
-  [/457/, "K457B"],
+  [/\b457(?!\d)/, "K457B"],
   [/\btsp\b|thrift/i, "TSP"],
   [/401\s*\(?\s*k\b/i, "K401"],
   [/\bhsa\b|health savings/i, "HSA"],

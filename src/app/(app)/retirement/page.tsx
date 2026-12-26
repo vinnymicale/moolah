@@ -43,7 +43,7 @@ export default async function RetirementPage({
     );
   }
 
-  if (!data.hasPlan) {
+  if (!data.hasPlan || !data.projection) {
     return <SetupWizard accounts={data.accounts} />;
   }
 
@@ -91,25 +91,32 @@ export default async function RetirementPage({
           employerMatchMonthly={data.currentMonthlyEmployerMatch}
         />
         <ContributionLimits
-          limits={data.limits!}
+          people={data.people}
+          taxYear={data.currentTaxYear}
           accounts={data.accounts}
           ytdContributions={data.ytdContributions}
           availableTaxYears={data.availableTaxYears}
         />
-        {data.accountAdvice && <AccountAdvice advice={data.accountAdvice} />}
+        {data.people.map((p) => (
+          <AccountAdvice
+            key={p.personId}
+            advice={p.advice}
+            name={data.people.length > 1 ? p.name : undefined}
+          />
+        ))}
         {data.growth && <GrowthAttribution growth={data.growth} />}
         <ContributionSchedules schedules={data.contributionSchedules} accounts={data.accounts} />
         <ContributionLog
           accounts={data.accounts}
           recentContributions={data.recentContributions}
           currentMonthlyContribution={data.currentMonthlyContribution}
-          limitsUseYtdOverride={data.limits!.usesYtdOverride}
+          limitsUseYtdOverride={data.people.some((p) => p.limits.usesYtdOverride)}
           taxYear={data.currentTaxYear}
         />
         <AssumptionsPanel
           assumptions={data.assumptions!}
           accounts={data.accounts}
-          employerMatch={data.employerMatch}
+          employerMatch={data.employerMatches[0] ?? null}
           schedules={data.contributionSchedules}
         />
       </div>

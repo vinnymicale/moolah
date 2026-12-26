@@ -84,31 +84,28 @@ function phaseOutFor(year: number, filingStatus: FilingStatus) {
 /**
  * The tax rate we assume applies to withdrawals in retirement.
  *
- * Retirement income is modelled as the replacement ratio applied to today's
- * salary - that's the same figure the projection targets - and bracketed with
- * today's tables. Using today's brackets for a future year is a simplification,
+ * Retirement income is this person's share of the household's planned spending,
+ * bracketed with today's tables. Using today's brackets for a future year is a simplification,
  * but bracket thresholds are inflation-indexed and the projection works in
  * today's dollars, so the two are consistent with each other.
  */
 function retirementRate({
-  currentAnnualSalary,
-  incomeReplacementRatio,
+  retirementIncome,
   filingStatus,
   year,
 }: {
-  currentAnnualSalary: number;
-  incomeReplacementRatio: number;
+  retirementIncome: number;
   filingStatus: FilingStatus;
   year: number;
 }): number {
-  const income = currentAnnualSalary * (incomeReplacementRatio / 100);
-  return marginalRate({ grossIncome: income, filingStatus, year }).rate;
+  return marginalRate({ grossIncome: retirementIncome, filingStatus, year }).rate;
 }
 
 export interface AdviceInput {
   age: number;
   currentAnnualSalary: number;
-  incomeReplacementRatio: number;
+  /** Their share of the household's yearly spending in retirement, in today's dollars. */
+  retirementIncome: number;
   filingStatus: FilingStatus;
   taxYear: number;
   /** Annual employee deferral currently scheduled, match excluded. */
@@ -125,7 +122,7 @@ export function buildAccountAdvice(input: AdviceInput): AccountAdvice {
   const {
     age,
     currentAnnualSalary,
-    incomeReplacementRatio,
+    retirementIncome,
     filingStatus,
     taxYear,
     annualContribution,
@@ -146,7 +143,7 @@ export function buildAccountAdvice(input: AdviceInput): AccountAdvice {
     year: taxYear,
   });
   const now = savings.topRate;
-  const later = retirementRate({ currentAnnualSalary, incomeReplacementRatio, filingStatus, year: taxYear });
+  const later = retirementRate({ retirementIncome, filingStatus, year: taxYear });
 
   // The core call. A wide gap either way is decisive; a narrow one isn't, and
   // splitting hedges the risk that future rates or your own income surprise you.

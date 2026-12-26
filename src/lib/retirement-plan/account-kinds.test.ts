@@ -20,6 +20,11 @@ describe("defaultKind", () => {
     ["Company SIMPLE IRA", "SIMPLE_IRA"],
     ["Simple Path Investing", "BROKERAGE"],
     ["Taxable", "BROKERAGE"],
+    ["State 457(b)", "K457B"],
+    ["457b plan", "K457B"],
+    ["Brokerage x4570", "BROKERAGE"],
+    ["Brokerage 4570", "BROKERAGE"],
+    ["Brokerage 1457", "BROKERAGE"],
   ] as const)("reads the investment account %s as %s", (name, kind) => {
     expect(defaultKind("INVESTMENT", name)).toBe(kind);
   });
