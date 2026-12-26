@@ -115,7 +115,37 @@ describe("saveScenarioAction", () => {
     expect(scenario.create).toHaveBeenCalledWith({
       data: { householdId: "h1", createdById: "u1", name: "Retire early", overrides },
     });
-    expect(audited().summary).toContain("Retire early");
+  });
+
+  it("keeps the name out of the audit log, since names often hold amounts", async () => {
+    await saveScenarioAction(null, { name: "Save $500 more a month", overrides: {} });
+    expect(audited().summary).toBe("Saved a retirement scenario");
+  });
+
+  it.each([
+    ["creating", null, scenario.create],
+    ["renaming", "s1", scenario.update],
+  ])("says the name is taken when %s loses a race for it", async (_, id, write) => {
+    existing({ id: "s1", name: "Plan B" });
+    write.mockRejectedValueOnce(Object.assign(new Error("Unique constraint"), { code: "P2002" }));
+    expect(await saveScenarioAction(id, { name: "Plan B", overrides: {} })).toEqual({
+      ok: false,
+      error: "You already have a scenario with that name.",
+    });
+    expect(recordAudit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ annualSpending: 0.001 }, "Yearly spending must be at least 0.01."],
+    [{ people: { p1: { retireAge: 12 } } }, "Retirement age must be a whole number from 30 to 100."],
+    [{ people: { p1: { healthcarePre65: 1e15 } } }, "Healthcare before 65 must be less than 1 trillion."],
+    [{ ssCutStartYear: 1800 }, "The cut's first year must be a whole number from 1900 to 2100."],
+  ])("won't save %j, which could never be applied", async (overrides, error) => {
+    expect(await saveScenarioAction(null, { name: "Plan B", overrides })).toEqual({
+      ok: false,
+      error,
+    });
+    expect(scenario.create).not.toHaveBeenCalled();
   });
 
   it("updates an existing scenario without changing who made it", async () => {
@@ -123,7 +153,7 @@ describe("saveScenarioAction", () => {
     const result = await saveScenarioAction("s1", { name: "New name", overrides: {} });
     expect(result).toEqual({ ok: true, data: { id: "s1" } });
     expect(scenario.update).toHaveBeenCalledWith({
-      where: { id: "s1" },
+      where: { id: "s1", householdId: "h1" },
       data: { name: "New name", overrides: {} },
     });
     expect(scenario.create).not.toHaveBeenCalled();
@@ -151,6 +181,15 @@ describe("saveScenarioAction", () => {
 
     existing({ id: "s1", name: "Plan B" });
     expect((await saveScenarioAction("s1", { name: "Plan B", overrides: {} })).ok).toBe(true);
+  });
+});
+
+describe("deleteScenarioAction", () => {
+  it("deletes only within the household, and logs no name", async () => {
+    existing({ id: "s1", name: "Save $500 more a month" });
+    expect(await deleteScenarioAction("s1")).toEqual({ ok: true });
+    expect(scenario.delete).toHaveBeenCalledWith({ where: { id: "s1", householdId: "h1" } });
+    expect(audited().summary).toBe("Deleted a retirement scenario");
   });
 });
 
@@ -190,7 +229,7 @@ describe("applyScenarioAction", () => {
     expect(result).toEqual({ ok: true });
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     expect(person.update).toHaveBeenCalledWith({
-      where: { id: "p1" },
+      where: { id: "p1", householdId: "h1" },
       data: { retireAge: 60, claimAge: 70, healthcarePre65: 12_000 },
     });
     expect(plan.update).toHaveBeenCalledWith({
@@ -200,7 +239,9 @@ describe("applyScenarioAction", () => {
     expect(item.deleteMany).toHaveBeenCalledWith({
       where: { householdId: "h1", id: { in: ["i1"] } },
     });
-    expect(audited().summary).not.toMatch(/\d/);
+    expect(audited().summary).toBe(
+      "Applied a scenario to the retirement plan and removed switched-off items",
+    );
   });
 
   it.each([
@@ -211,6 +252,27 @@ describe("applyScenarioAction", () => {
   ])("applies the form's rules to %s", async (_, overrides) => {
     expect((await applyScenarioAction(overrides)).ok).toBe(false);
     for (const write of writes()) expect(write).not.toHaveBeenCalled();
+  });
+
+  it("doesn't mention removed items when nothing was switched off", async () => {
+    await applyScenarioAction({ items: { i2: true }, annualSpending: 50_000 });
+    expect(audited().summary).toBe("Applied a scenario to the retirement plan");
+  });
+
+  it("reads the saved cut inside the transaction that writes it", async () => {
+    // A transaction client that sees a different plan from the one outside it.
+    const tx = {
+      ...prisma,
+      retirementPlan: {
+        findUnique: vi.fn(async () => ({ ssCutPercent: 0, ssCutStartYear: 2020 })),
+        update: vi.fn(),
+      },
+    };
+    vi.mocked(prisma.$transaction).mockImplementation((async (fn: (client: unknown) => unknown) =>
+      fn(tx)) as never);
+    expect((await applyScenarioAction({ ssCutPercent: 20 })).ok).toBe(false);
+    expect(tx.retirementPlan.findUnique).toHaveBeenCalled();
+    expect(plan.findUnique).not.toHaveBeenCalled();
   });
 
   const cutError = { ok: false, error: "The Social Security cut can't start before this year." };

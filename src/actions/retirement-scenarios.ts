@@ -14,9 +14,8 @@ import { userTodayISO } from "@/lib/user-tz";
 const MAX_SCENARIOS = 20;
 const NAME_TAKEN = "You already have a scenario with that name.";
 
-const scenarioSchema = z.object({ name: personSchema.shape.name, overrides: overridesSchema });
-
-// Applying writes into the plan, so each value has to pass the rule its form field has.
+// Applying writes into the plan, so each value has to pass the rule its form field has,
+// and saving checks the same so every saved scenario can be applied.
 // What-ifs with nowhere to be saved (extra savings, stopping contributions) are dropped.
 const appliedSchema = z.object({
   people: z
@@ -34,6 +33,12 @@ const appliedSchema = z.object({
   ssCutPercent: planSettingsSchema.shape.ssCutPercent.optional(),
   ssCutStartYear: planSettingsSchema.shape.ssCutStartYear.optional(),
 });
+
+function parseOverrides(input: ScenarioOverrides) {
+  // The form rules go first so their messages win over the generic range errors.
+  const applied = appliedSchema.parse(input);
+  return { overrides: overridesSchema.parse(input), applied };
+}
 
 async function checkOwnIds(householdId: string, overrides: ScenarioOverrides): Promise<void> {
   const personIds = Object.keys(overrides.people ?? {});
@@ -68,7 +73,8 @@ export async function saveScenarioAction(
   if (isDemoMode()) return { ok: true, data: { id: id ?? "demo" } };
   return run(async () => {
     const { householdId, userId } = await requireCapability("MANAGE_RETIREMENT");
-    const { name, overrides } = scenarioSchema.parse(input);
+    const name = personSchema.shape.name.parse(input.name);
+    const { overrides } = parseOverrides(input.overrides);
     await checkOwnIds(householdId, overrides);
     if (id) await findScenario(householdId, id);
     else if ((await prisma.retirementScenario.count({ where: { householdId } })) >= MAX_SCENARIOS) {
@@ -81,16 +87,22 @@ export async function saveScenarioAction(
     if (namesake) throw new UserError(NAME_TAKEN);
 
     let scenarioId = id;
-    if (scenarioId) {
-      await prisma.retirementScenario.update({
-        where: { id: scenarioId },
-        data: { name, overrides },
-      });
-    } else {
-      const created = await prisma.retirementScenario.create({
-        data: { householdId, createdById: userId, name, overrides },
-      });
-      scenarioId = created.id;
+    try {
+      if (scenarioId) {
+        await prisma.retirementScenario.update({
+          where: { id: scenarioId, householdId },
+          data: { name, overrides },
+        });
+      } else {
+        const created = await prisma.retirementScenario.create({
+          data: { householdId, createdById: userId, name, overrides },
+        });
+        scenarioId = created.id;
+      }
+    } catch (e) {
+      // Someone else took the name between the check above and the write.
+      if ((e as { code?: string }).code === "P2002") throw new UserError(NAME_TAKEN);
+      throw e;
     }
     await recordAudit({
       householdId,
@@ -98,7 +110,8 @@ export async function saveScenarioAction(
       action: "retirement.scenario.save",
       entityType: "RetirementScenario",
       entityId: scenarioId,
-      summary: `Saved the retirement scenario "${name}"`,
+      // Names often hold amounts, so they stay out of the log.
+      summary: "Saved a retirement scenario",
     });
     revalidatePath("/retirement");
     return { id: scenarioId };
@@ -109,15 +122,15 @@ export async function deleteScenarioAction(id: string): Promise<ActionResult> {
   if (isDemoMode()) return { ok: true };
   return run(async () => {
     const { householdId, userId } = await requireCapability("MANAGE_RETIREMENT");
-    const scenario = await findScenario(householdId, id);
-    await prisma.retirementScenario.delete({ where: { id } });
+    await findScenario(householdId, id);
+    await prisma.retirementScenario.delete({ where: { id, householdId } });
     await recordAudit({
       householdId,
       actorId: userId,
       action: "retirement.scenario.delete",
       entityType: "RetirementScenario",
       entityId: id,
-      summary: `Deleted the retirement scenario "${scenario.name}"`,
+      summary: "Deleted a retirement scenario",
     });
     revalidatePath("/retirement");
   });
@@ -128,28 +141,29 @@ export async function applyScenarioAction(overrides: ScenarioOverrides): Promise
   if (isDemoMode()) return { ok: true };
   return run(async () => {
     const { householdId, userId } = await requireCapability("MANAGE_RETIREMENT");
-    const parsed = overridesSchema.parse(overrides);
-    const { people = {}, ...settings } = appliedSchema.parse(parsed);
+    const {
+      overrides: parsed,
+      applied: { people = {}, ...settings },
+    } = parseOverrides(overrides);
     await checkOwnIds(householdId, parsed);
 
-    const saved = await prisma.retirementPlan.findUnique({ where: { householdId } });
-    if (!saved) throw new UserError("Save your plan settings before applying a scenario.");
-    const cutPercent = settings.ssCutPercent ?? Number(saved.ssCutPercent);
-    const cutStartYear = settings.ssCutStartYear ?? saved.ssCutStartYear;
     const changesCut =
       settings.ssCutPercent !== undefined || settings.ssCutStartYear !== undefined;
     const thisYear = Number((await userTodayISO()).slice(0, 4));
-    if (changesCut && cutPercent > 0 && cutStartYear < thisYear) {
-      throw new UserError("The Social Security cut can't start before this year.");
-    }
-
     const switchedOff = Object.entries(parsed.items ?? {})
       .filter(([, enabled]) => !enabled)
       .map(([id]) => id);
 
     await prisma.$transaction(async (tx) => {
+      const saved = await tx.retirementPlan.findUnique({ where: { householdId } });
+      if (!saved) throw new UserError("Save your plan settings before applying a scenario.");
+      const cutPercent = settings.ssCutPercent ?? Number(saved.ssCutPercent);
+      const cutStartYear = settings.ssCutStartYear ?? saved.ssCutStartYear;
+      if (changesCut && cutPercent > 0 && cutStartYear < thisYear) {
+        throw new UserError("The Social Security cut can't start before this year.");
+      }
       for (const [id, data] of Object.entries(people)) {
-        await tx.retirementPerson.update({ where: { id }, data });
+        await tx.retirementPerson.update({ where: { id, householdId }, data });
       }
       await tx.retirementPlan.update({ where: { householdId }, data: settings });
       if (switchedOff.length > 0) {
@@ -162,7 +176,9 @@ export async function applyScenarioAction(overrides: ScenarioOverrides): Promise
       actorId: userId,
       action: "retirement.scenario.apply",
       entityType: "RetirementPlan",
-      summary: "Applied a scenario to the retirement plan",
+      summary: switchedOff.length
+        ? "Applied a scenario to the retirement plan and removed switched-off items"
+        : "Applied a scenario to the retirement plan",
     });
     revalidatePath("/retirement");
   });

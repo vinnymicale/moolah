@@ -57,11 +57,12 @@ beforeEach(async () => {
     prisma.retirementItem.create({
       data: {
         householdId,
+        personId,
         name,
-        kind: "EXPENSE",
+        kind: "cost",
         annualAmount: 1000,
-        start: { type: "atRetirement" },
-        end: { type: "forLife" },
+        start: { type: "retirement" },
+        end: { type: "never" },
       },
     });
   itemId = (await addItem("Boat")).id;
@@ -127,11 +128,78 @@ describe("retirement scenarios", () => {
     });
   });
 
+  it("gives the same message to the loser of two saves at once", async () => {
+    const save = () => saveScenarioAction(null, { name: "Plan B", overrides: {} });
+    const results = await Promise.all([save(), save()]);
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.find((r) => !r.ok)).toEqual({
+      ok: false,
+      error: "You already have a scenario with that name.",
+    });
+  });
+
   it("applies to the plan", async () => {
     expect(await applyScenarioAction(overrides())).toEqual({ ok: true });
     expect((await savedPerson()).retireAge).toBe(60);
     expect(Number((await savedPlan()).annualSpending)).toBe(45_000);
     expect(await itemIds()).toEqual([keptItemId]);
+  });
+
+  it("can't reach another household's person or item", async () => {
+    const { householdId: otherId } = await makeHousehold("Neighbor");
+    const theirs = await prisma.retirementPerson.create({
+      data: { householdId: otherId, name: "Alex", birthYear: 1985 },
+    });
+    const theirItem = await prisma.retirementItem.create({
+      data: {
+        householdId: otherId,
+        personId: theirs.id,
+        name: "Cabin",
+        kind: "cost",
+        annualAmount: 1000,
+        start: { type: "retirement" },
+        end: { type: "never" },
+      },
+    });
+
+    for (const sneaky of [
+      { people: { [theirs.id]: { retireAge: 60 } } },
+      { items: { [theirItem.id]: false } },
+    ]) {
+      expect((await saveScenarioAction(null, { name: "Sneaky", overrides: sneaky })).ok).toBe(false);
+      expect((await applyScenarioAction(sneaky)).ok).toBe(false);
+    }
+
+    expect(await prisma.retirementScenario.count()).toBe(0);
+    expect(
+      await prisma.retirementPerson.findUniqueOrThrow({ where: { id: theirs.id } }),
+    ).toMatchObject({ retireAge: 65 });
+    expect(await prisma.retirementItem.count({ where: { id: theirItem.id } })).toBe(1);
+  });
+
+  it("leaves contribution schedules alone, even when told to stop contributing", async () => {
+    const account = await prisma.financialAccount.create({
+      data: { householdId, name: "Work plan", type: "RETIREMENT" },
+    });
+    const before = await prisma.contributionSchedule.create({
+      data: {
+        householdId,
+        financialAccountId: account.id,
+        amount: 500,
+        source: "EMPLOYEE_PRETAX",
+        frequency: "MONTHLY",
+        startDate: new Date("2026-01-01"),
+      },
+    });
+
+    const result = await applyScenarioAction({
+      ...overrides(),
+      stopContributing: true,
+      extraMonthlySavings: 200,
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(await prisma.contributionSchedule.findMany()).toEqual([before]);
   });
 
   it("changes nothing when part of the apply fails", async () => {
