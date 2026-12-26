@@ -6,8 +6,8 @@ import { createScheduleAction, deleteScheduleAction, updateScheduleAction } from
 import { formatUSD } from "@/lib/money";
 import { distinctLabels, useCardForms, useRequest } from "./card-forms";
 import { Field } from "./SettingsFields";
-import { usualSource } from "./setup-draft";
-import type { ContributionScheduleDTO, PersonDetails } from "@/lib/queries/retirement";
+import { matchPays, usualSource } from "./setup-draft";
+import type { ContributionScheduleDTO, EmployerMatchDTO, PersonDetails } from "@/lib/queries/retirement";
 import type { PlanAccountDTO } from "@/lib/queries/retirement-plan";
 
 const NEW = "new";
@@ -43,6 +43,7 @@ export function ContributionSchedules({
   people,
   schedules,
   accounts,
+  employerMatches,
   todayISO,
   canManage,
 }: {
@@ -50,6 +51,7 @@ export function ContributionSchedules({
   schedules: ContributionScheduleDTO[];
   /** Every account, included in the plan or not. */
   accounts: PlanAccountDTO[];
+  employerMatches: EmployerMatchDTO[];
   /** The page's date. The browser's can be a day ahead, which would hide a new schedule until then. */
   todayISO: string;
   canManage: boolean;
@@ -80,6 +82,7 @@ export function ContributionSchedules({
     })),
   );
   const choices = accounts.map((a) => ({ ...a, name: accountLabels.get(a.id)! }));
+  const matched = new Set(employerMatches.filter(matchPays).map((m) => m.financialAccountId));
   const canAdd = canManage && accounts.some((a) => a.included);
 
   return (
@@ -94,6 +97,7 @@ export function ContributionSchedules({
             <ScheduleList
               schedules={g.schedules}
               accounts={choices}
+              matched={matched}
               todayISO={todayISO}
               canManage={canManage}
               labels={labels}
@@ -119,7 +123,13 @@ export function ContributionSchedules({
       {isOpen(NEW) && (
         <section className="mt-4 border-t border-line pt-3" data-form={NEW}>
           <h3 className="mb-3 text-sm font-medium">New schedule</h3>
-          <ScheduleForm schedule={null} accounts={choices} todayISO={todayISO} onDone={() => closeForm(NEW)} />
+          <ScheduleForm
+            schedule={null}
+            accounts={choices}
+            matched={matched}
+            todayISO={todayISO}
+            onDone={() => closeForm(NEW)}
+          />
         </section>
       )}
       {canAdd && !isOpen(NEW) && (
@@ -139,6 +149,7 @@ export function ContributionSchedules({
 function ScheduleList({
   schedules,
   accounts,
+  matched,
   todayISO,
   canManage,
   labels,
@@ -146,6 +157,7 @@ function ScheduleList({
 }: {
   schedules: ContributionScheduleDTO[];
   accounts: PlanAccountDTO[];
+  matched: ReadonlySet<string>;
   todayISO: string;
   canManage: boolean;
   labels: Map<string, string>;
@@ -159,6 +171,7 @@ function ScheduleList({
             <ScheduleForm
               schedule={s}
               accounts={accounts}
+              matched={matched}
               todayISO={todayISO}
               onDone={() => closeForm(s.id)}
               onDeleted={() => {
@@ -206,6 +219,7 @@ function ScheduleList({
 function ScheduleForm({
   schedule,
   accounts,
+  matched,
   todayISO,
   onDone,
   onDeleted,
@@ -213,6 +227,8 @@ function ScheduleForm({
   /** Null to add one. */
   schedule: ContributionScheduleDTO | null;
   accounts: PlanAccountDTO[];
+  /** Accounts whose match formula pays something. */
+  matched: ReadonlySet<string>;
   todayISO: string;
   onDone: () => void;
   onDeleted?: () => void;
@@ -241,6 +257,8 @@ function ScheduleForm({
   const source = chosenSource ?? (account ? usualSource(account) : "EMPLOYEE_PRETAX");
   const byPercent = basis === "PERCENT_OF_SALARY";
   const hasOwner = (a: PlanAccountDTO | undefined) => a !== undefined && a.ownerId !== null;
+  // The plan leaves out the match of an account that has no owner or isn't in it.
+  const matchCounted = account !== undefined && account.included && hasOwner(account) && matched.has(account.id);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -356,6 +374,11 @@ function ScheduleForm({
         />
       </Field>
 
+      {source === "EMPLOYER_MATCH" && matchCounted && (
+        <p className="text-xs text-muted sm:col-span-3">
+          The match formula is already counted. Use this only for other employer money.
+        </p>
+      )}
       {!schedule && (
         <p className="text-xs text-muted sm:col-span-3">
           {account

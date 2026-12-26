@@ -7,6 +7,7 @@ import ConfirmDeleteButton from "@/components/ConfirmDeleteButton";
 import { formatUSD } from "@/lib/money";
 import type { RetirementAccountDTO, ContributionDTO } from "@/lib/queries/retirement";
 import type { ContributionSource } from "@/generated/prisma/enums";
+import { joinWithAnd } from "./answer-copy";
 
 const SOURCE_OPTIONS: { value: ContributionSource; label: string }[] = [
   { value: "EMPLOYEE_PRETAX", label: "Pre-tax" },
@@ -53,18 +54,19 @@ export function ContributionLog({
   accounts,
   recentContributions,
   currentMonthlyContribution,
-  limitsUseYtdOverride,
+  people,
   taxYear,
   canManage,
 }: {
   accounts: RetirementAccountDTO[];
   recentContributions: ContributionDTO[];
   currentMonthlyContribution: number;
-  limitsUseYtdOverride: boolean;
+  people: { name: string; limits: { usesYtdOverride: boolean } }[];
   taxYear: number;
   canManage: boolean;
 }) {
   const router = useRouter();
+  const withTotals = joinWithAnd(people.filter((p) => p.limits.usesYtdOverride).map((p) => p.name));
   const [accountId, setAccountId] = useState(accounts[0]?.id ?? "");
   const [date, setDate] = useState(todayISO());
   const [amount, setAmount] = useState("");
@@ -116,10 +118,11 @@ export function ContributionLog({
     <div className="card mb-5 p-4">
       <h2 className="mb-3 text-sm font-semibold">Contributions counting toward {taxYear}</h2>
 
-      {limitsUseYtdOverride && (
+      {withTotals && (
         <p className="mb-3 text-sm text-muted">
-          Your {taxYear} contribution limits come from the YTD totals you entered above, so
-          entries here don&apos;t count toward them.
+          {people.length > 1
+            ? `The ${taxYear} contribution limits for ${withTotals} come from the YTD totals entered above, so entries here for ${withTotals} don't count toward them.`
+            : `Your ${taxYear} contribution limits come from the YTD totals you entered above, so entries here don't count toward them.`}
         </p>
       )}
 

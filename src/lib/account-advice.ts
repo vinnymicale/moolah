@@ -41,7 +41,7 @@ export interface AccountAdvice {
   currentMarginalRate: number;
   /** Rate we assume applies to withdrawals in retirement, as a percent. */
   projectedRetirementRate: number;
-  /** True when the tax tables had to fall back to a nearby year. */
+  /** True when the contribution or Roth income limits had to fall back to a nearby year. */
   isFallbackYear: boolean;
   /** True when the IRA choice is forced by the Roth income phase-out. */
   rothIraPhasedOut: boolean;
@@ -55,8 +55,9 @@ export interface AccountAdvice {
  *
  * - 2025: Notice 2024-80
  * - 2026: Notice 2025-67
+ * - 2027: Notice 2026-66, https://www.irs.gov/newsroom/401k-limit-increases-to-25500-for-2027-ira-limit-remains-7500
  */
-const ROTH_IRA_PHASE_OUT: Record<number, Partial<Record<FilingStatus, { start: number; end: number }>>> = {
+const ROTH_IRA_PHASE_OUT: Record<number, Record<FilingStatus, { start: number; end: number }>> = {
   2025: {
     SINGLE: { start: 150_000, end: 165_000 },
     HEAD_OF_HOUSEHOLD: { start: 150_000, end: 165_000 },
@@ -69,16 +70,26 @@ const ROTH_IRA_PHASE_OUT: Record<number, Partial<Record<FilingStatus, { start: n
     MARRIED_JOINT: { start: 242_000, end: 252_000 },
     MARRIED_SEPARATE: { start: 0, end: 10_000 },
   },
+  2027: {
+    SINGLE: { start: 158_000, end: 173_000 },
+    HEAD_OF_HOUSEHOLD: { start: 158_000, end: 173_000 },
+    MARRIED_JOINT: { start: 250_000, end: 260_000 },
+    MARRIED_SEPARATE: { start: 0, end: 10_000 },
+  },
 };
 
-function phaseOutFor(year: number, filingStatus: FilingStatus) {
+/** A year outside the table gets the nearest one's range, with isFallback set. */
+export function rothIncomeLimits(
+  year: number,
+  filingStatus: FilingStatus,
+): { start: number; end: number; isFallback: boolean } {
   const years = Object.keys(ROTH_IRA_PHASE_OUT).map(Number).sort((a, b) => a - b);
   const known = ROTH_IRA_PHASE_OUT[year]
     ? year
     : year < years[0]
       ? years[0]
       : years[years.length - 1];
-  return ROTH_IRA_PHASE_OUT[known][filingStatus] ?? ROTH_IRA_PHASE_OUT[known].SINGLE ?? null;
+  return { ...ROTH_IRA_PHASE_OUT[known][filingStatus], isFallback: known !== year };
 }
 
 /**
@@ -153,7 +164,7 @@ export function buildAccountAdvice(input: AdviceInput): AccountAdvice {
   let leanReason: string;
   if (currentIncome <= 0) {
     lean = "SPLIT";
-    leanReason = "Add your salary in assumptions and this can weigh the tax rates for you.";
+    leanReason = "Add a salary under People and this can weigh the tax rates for you.";
   } else if (now - later >= 10) {
     lean = "TRADITIONAL";
     leanReason = `You'd deduct at ${now}% today and likely withdraw around ${later}%. Deferring the tax is worth roughly ${now - later} points.`;
@@ -198,10 +209,9 @@ export function buildAccountAdvice(input: AdviceInput): AccountAdvice {
     });
   }
 
-  const phaseOut = phaseOutFor(taxYear, filingStatus);
-  const rothIraPhasedOut = phaseOut !== null && currentIncome >= phaseOut.end;
-  const rothIraPartial =
-    phaseOut !== null && !rothIraPhasedOut && currentIncome > phaseOut.start;
+  const phaseOut = rothIncomeLimits(taxYear, filingStatus);
+  const rothIraPhasedOut = currentIncome >= phaseOut.end;
+  const rothIraPartial = !rothIraPhasedOut && currentIncome > phaseOut.start;
 
   if (hasIra || !hasWorkplacePlan) {
     if (rothIraPhasedOut) {
@@ -269,7 +279,7 @@ export function buildAccountAdvice(input: AdviceInput): AccountAdvice {
     leanReason,
     currentMarginalRate: now,
     projectedRetirementRate: later,
-    isFallbackYear: limitsFallback,
+    isFallbackYear: limitsFallback || phaseOut.isFallback,
     rothIraPhasedOut,
   };
 }

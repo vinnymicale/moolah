@@ -39,6 +39,7 @@ export function ApplyScenarioDialog({
    */
   const [confirmed, setConfirmed] = useState<{ plan: SimInput; overrides: ScenarioOverrides } | null>(null);
   const [done, setDone] = useState(false);
+  const [notSaved, setNotSaved] = useState(false);
   const { plan, overrides } = confirmed ?? { plan: currentPlan, overrides: currentOverrides };
 
   // Read through a ref because Modal's onClose has to stay the same function.
@@ -64,7 +65,13 @@ export function ApplyScenarioDialog({
     setConfirmed({ plan, overrides });
     return send(
       () => applyScenarioAction(applied, planBasis(plan, applied)),
-      () => {
+      ({ applied: saved }) => {
+        if (!saved) {
+          working.current = false;
+          setConfirmed(null);
+          setNotSaved(true);
+          return;
+        }
         setDone(true);
         startRefresh(() => router.refresh());
       },
@@ -120,6 +127,11 @@ export function ApplyScenarioDialog({
             {error}
           </p>
         )}
+
+        {/* Always there, because a region added along with its text may not be read out. */}
+        <p role="status" className="text-muted empty:hidden">
+          {notSaved && "This is a demo, so nothing is saved."}
+        </p>
 
         <div className="flex justify-end gap-2">
           <button type="button" className="btn-ghost" disabled={confirmed !== null} onClick={close}>

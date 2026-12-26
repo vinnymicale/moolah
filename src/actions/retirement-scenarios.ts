@@ -19,7 +19,7 @@ const MAX_SCENARIOS = 20;
 const NAME_TAKEN = "You already have a scenario with that name.";
 const SCENARIO_DELETED = "Someone deleted this scenario. Use Save as new to keep your changes.";
 const SCENARIO_CHANGED =
-  "Someone else changed this scenario. Use Save as new to keep your changes, or open it again to see theirs.";
+  "Someone else changed this scenario. Use Save as new with a different name to keep your changes, or open it again to see theirs.";
 const PLAN_CHANGED = "The plan has changed. Check the changes again.";
 const removedMeanwhile = (what: string) =>
   `Someone removed ${what} this scenario uses. Check the changes and try again.`;
@@ -182,9 +182,13 @@ async function savedBasis(
 /**
  * Makes a scenario's changes the real plan. Switched-off items are deleted.
  * `shown` is `planBasis` of the plan the person confirmed the changes against.
+ * `applied` is false only in the demo, which saves nothing.
  */
-export async function applyScenarioAction(overrides: ScenarioOverrides, shown: PlanBasis): Promise<ActionResult> {
-  if (isDemoMode()) return { ok: true };
+export async function applyScenarioAction(
+  overrides: ScenarioOverrides,
+  shown: PlanBasis,
+): Promise<ActionResult<{ applied: boolean }>> {
+  if (isDemoMode()) return { ok: true, data: { applied: false } };
   return run(async () => {
     const { householdId, userId } = await requireCapability("MANAGE_RETIREMENT");
     const {
@@ -239,5 +243,6 @@ export async function applyScenarioAction(overrides: ScenarioOverrides, shown: P
         : "Applied a scenario to the retirement plan",
     });
     revalidatePath("/retirement");
+    return { applied: true };
   });
 }

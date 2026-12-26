@@ -133,6 +133,18 @@ describe("AccountSettingsCard", () => {
     expect(screen.queryAllByRole("button")).toHaveLength(0);
   });
 
+  it("shows a match on any kind of account that has one", () => {
+    show([{ ...k401, kind: "BROKERAGE" }, { ...k401, id: "b", name: "Other", kind: "BROKERAGE" }]);
+    expect(screen.getAllByText("Employer match:")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Edit match for Work plan (Sam)" })).toBeTruthy();
+  });
+
+  it("doesn't call an account joint while asking for its owner", () => {
+    show([{ ...k401, kind: "BROKERAGE", ownerId: null, needsOwner: true }]);
+    expect(screen.getByText("Work plan needs an owner.")).toBeTruthy();
+    expect(screen.getByText("Brokerage · No owner")).toBeTruthy();
+  });
+
   it("offers joint ownership only for kinds that can be joint", () => {
     show([k401]);
     press("Edit Work plan (Sam)");
@@ -307,6 +319,22 @@ describe("DatedItemsCard", () => {
     expect(screen.getByLabelText("Name")).toBeTruthy();
   });
 
+  it("warns about counting a loan twice, in the list and while adding it", () => {
+    show([], [mortgage]);
+    expect(screen.getByRole("heading", { name: "Loans you can add with an end date" })).toBeTruthy();
+    expect(screen.getByText(/^If yearly spending includes a loan's payments, take them out/)).toBeTruthy();
+    press("Add as a cost: Mortgage");
+    expect(screen.getAllByText(/^If yearly spending includes/).map((p) => p.textContent)).toEqual([
+      "If yearly spending includes these payments, take them out there, or they'll be counted twice.",
+    ]);
+  });
+
+  it("doesn't mention loans when adding anything else", () => {
+    show([], []);
+    press("Add income or a cost");
+    expect(screen.queryByText(/^If yearly spending includes/)).toBeNull();
+  });
+
   it("opens a loan as a filled-in cost whose payment stays fixed", async () => {
     show([], [mortgage]);
     expect(screen.getByText("Mortgage: $24,000 a year until 2041")).toBeTruthy();
@@ -334,7 +362,7 @@ describe("SpendingPicker", () => {
     included: reason === null,
     reason,
   });
-  const lines = [line("Food", 12_000), line("Rent", 24_000), line("Car loan", 6_000, "loan"), line("Roof", 9_000, "one-off")];
+  const lines = [line("Food", 12_000), line("Doctor", 3_000, "health"), line("Rent", 24_000), line("Car loan", 6_000, "loan"), line("Roof", 9_000, "one-off")];
   const open = () => {
     const onUse = vi.fn();
     render(<SpendingPicker suggestion={{ months: 12, lines, amount: 36_000 }} onUse={onUse} />);
@@ -345,10 +373,27 @@ describe("SpendingPicker", () => {
   it("groups lines by why they were left out", () => {
     open();
     const left = screen.getByRole("group", { name: "Left out because the plan counts it elsewhere" });
-    expect(within(left).getByText("Add loans as costs with an end date, or tick them here.")).toBeTruthy();
     expect(within(left).getAllByRole("checkbox")).toHaveLength(1);
+    const loans = screen.getByRole("group", { name: "Loan payments" });
+    expect(
+      within(loans).getByText("Left out at first. Tick them here or add each loan as a cost with an end date, not both."),
+    ).toBeTruthy();
+    expect((within(loans).getByRole("checkbox") as HTMLInputElement).checked).toBe(false);
     const large = screen.getByRole("group", { name: "Large one-off purchases" });
     expect(within(large).getAllByRole("checkbox")).toHaveLength(1);
+  });
+
+  // "Rent / Mortgage" is a default category, and it starts ticked because it may be rent.
+  it("warns about a ticked line that may hold a loan", () => {
+    const note = (label: string) => `If ${label} includes a loan you add as a cost with an end date, untick it here.`;
+    const { unmount } = render(
+      <SpendingPicker suggestion={{ months: 12, lines: [line("Rent / Mortgage", 24_000)], amount: 24_000 }} onUse={vi.fn()} />,
+    );
+    press("Suggest from my transactions");
+    expect(screen.getByText(note("Rent / Mortgage"))).toBeTruthy();
+    unmount();
+    open();
+    expect(screen.queryByText(/untick it here/)).toBeNull();
   });
 
   it("says the total is rounded", () => {

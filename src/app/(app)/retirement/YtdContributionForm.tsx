@@ -43,20 +43,25 @@ export function YtdContributionForm({
   canManage: boolean;
 }) {
   const router = useRouter();
+  // Totals can be on an account that has since left the plan.
+  const isOffered = (id: string) => accounts.some((a) => a.id === id);
   // Default to whichever account already has totals, so reopening the form
   // shows the numbers that are actually driving the bars.
-  const initialAccount = ytdContributions[0]?.financialAccountId ?? accounts[0]?.id ?? "";
+  const initialAccount =
+    ytdContributions.find((y) => isOffered(y.financialAccountId))?.financialAccountId ?? accounts[0]?.id ?? "";
   const [open, setOpen] = useState(false);
-  const [accountId, setAccountId] = useState(initialAccount);
-  const [amounts, setAmounts] = useState<Amounts>(() =>
-    amountsFor(ytdContributions, initialAccount),
-  );
+  const [chosen, setChosen] = useState(() => ({
+    accountId: initialAccount,
+    amounts: amountsFor(ytdContributions, initialAccount),
+  }));
+  const { accountId, amounts } = isOffered(chosen.accountId)
+    ? chosen
+    : { accountId: initialAccount, amounts: amountsFor(ytdContributions, initialAccount) };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   function selectAccount(id: string) {
-    setAccountId(id);
-    setAmounts(amountsFor(ytdContributions, id));
+    setChosen({ accountId: id, amounts: amountsFor(ytdContributions, id) });
   }
 
   async function submit(e: React.FormEvent) {
@@ -90,7 +95,7 @@ export function YtdContributionForm({
       setError(r.error);
       return;
     }
-    setAmounts(amountsFor([], accountId));
+    setChosen({ accountId, amounts: amountsFor([], accountId) });
     setOpen(false);
     router.refresh();
   }
@@ -145,7 +150,7 @@ export function YtdContributionForm({
                   placeholder="0"
                   value={amounts[value] ?? ""}
                   onChange={(e) =>
-                    setAmounts((prev) => ({ ...prev, [value]: e.target.value }))
+                    setChosen({ accountId, amounts: { ...amounts, [value]: e.target.value } })
                   }
                 />
               </label>

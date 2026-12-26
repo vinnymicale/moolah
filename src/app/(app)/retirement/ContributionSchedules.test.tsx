@@ -5,7 +5,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { run } from "@/lib/action-result";
-import type { ContributionScheduleDTO } from "@/lib/queries/retirement";
+import type { ContributionScheduleDTO, EmployerMatchDTO } from "@/lib/queries/retirement";
 import type { PlanAccountDTO } from "@/lib/queries/retirement-plan";
 import { scheduleSchema } from "@/lib/retirement-plan/inputs";
 import { ContributionSchedules } from "./ContributionSchedules";
@@ -55,7 +55,7 @@ const schedule: ContributionScheduleDTO = {
 
 function show() {
   const schedules = [schedule, { ...schedule, id: "s2", amount: 100 }];
-  render(<ContributionSchedules todayISO={TODAY} people={[]} schedules={schedules} accounts={[account]} canManage />);
+  render(<ContributionSchedules employerMatches={[]} todayISO={TODAY} people={[]} schedules={schedules} accounts={[account]} canManage />);
   return screen.getAllByRole("button", { name: /^Edit / });
 }
 
@@ -71,6 +71,7 @@ it("gives each Edit button its own name", () => {
 it("names schedules apart when they are otherwise the same", () => {
   render(
     <ContributionSchedules
+        employerMatches={[]}
       todayISO={TODAY}
       people={[]}
       schedules={[schedule, { ...schedule, id: "s2" }]}
@@ -134,7 +135,7 @@ it("moves focus into the form, back to its button, and to the heading after a de
 
 describe("adding a schedule", () => {
   const open = (accounts: PlanAccountDTO[]) => {
-    render(<ContributionSchedules todayISO={TODAY} people={[]} schedules={[]} accounts={accounts} canManage />);
+    render(<ContributionSchedules employerMatches={[]} todayISO={TODAY} people={[]} schedules={[]} accounts={accounts} canManage />);
     fireEvent.click(screen.getByRole("button", { name: "Add a schedule" }));
   };
   const type = (label: string, value: string) =>
@@ -143,16 +144,16 @@ describe("adding a schedule", () => {
 
   it("shows an empty card to someone who can add, and nothing to someone who can't", () => {
     const props = { todayISO: TODAY, people: [], schedules: [], accounts: [account] };
-    const { rerender, container } = render(<ContributionSchedules {...props} canManage />);
+    const { rerender, container } = render(<ContributionSchedules employerMatches={[]} {...props} canManage />);
     expect(container.querySelector("#contributions")).toBeTruthy();
     expect(screen.getByText(/^No schedules yet\./)).toBeTruthy();
-    rerender(<ContributionSchedules {...props} canManage={false} />);
+    rerender(<ContributionSchedules employerMatches={[]} {...props} canManage={false} />);
     expect(container.innerHTML).toBe("");
   });
 
   it("doesn't offer to add without an account to add to", () => {
     render(
-      <ContributionSchedules todayISO={TODAY} people={[]} schedules={[]} accounts={[{ ...account, included: false }]} canManage />,
+      <ContributionSchedules employerMatches={[]} todayISO={TODAY} people={[]} schedules={[]} accounts={[{ ...account, included: false }]} canManage />,
     );
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.getByText(/Include an account in the plan first/)).toBeTruthy();
@@ -160,7 +161,7 @@ describe("adding a schedule", () => {
 
   it("shows the values but no way to add to someone who can't edit", () => {
     render(
-      <ContributionSchedules todayISO={TODAY} people={[]} schedules={[schedule]} accounts={[account]} canManage={false} />,
+      <ContributionSchedules employerMatches={[]} todayISO={TODAY} people={[]} schedules={[schedule]} accounts={[account]} canManage={false} />,
     );
     expect(screen.queryAllByRole("button")).toHaveLength(0);
   });
@@ -246,7 +247,7 @@ describe("adding a schedule", () => {
   it("saves to the account on show when the chosen one leaves the plan", async () => {
     actions.createScheduleAction.mockResolvedValue({ ok: true });
     const card = (accounts: PlanAccountDTO[]) => (
-      <ContributionSchedules todayISO={TODAY} people={[]} schedules={[]} accounts={accounts} canManage />
+      <ContributionSchedules employerMatches={[]} todayISO={TODAY} people={[]} schedules={[]} accounts={accounts} canManage />
     );
     const { rerender } = render(card([account, brokerage]));
     fireEvent.click(screen.getByRole("button", { name: "Add a schedule" }));
@@ -264,6 +265,7 @@ describe("adding a schedule", () => {
   it("can't save once no account is left in the plan", () => {
     const card = (included: boolean) => (
       <ContributionSchedules
+        employerMatches={[]}
         todayISO={TODAY}
         people={[]}
         schedules={[]}
@@ -283,6 +285,7 @@ describe("adding a schedule", () => {
 it("keeps the account of a schedule that is no longer in the plan", () => {
   render(
     <ContributionSchedules
+        employerMatches={[]}
       todayISO={TODAY}
       people={[]}
       schedules={[schedule]}
@@ -298,6 +301,7 @@ it("goes back to a schedule's own account when the one chosen for it leaves the 
   actions.updateScheduleAction.mockResolvedValue({ ok: true });
   const card = (included: boolean) => (
     <ContributionSchedules
+        employerMatches={[]}
       todayISO={TODAY}
       people={[]}
       schedules={[schedule]}
@@ -316,4 +320,47 @@ it("goes back to a schedule's own account when the one chosen for it leaves the 
       expect.objectContaining({ financialAccountId: "k", startDate: "2026-01-01" }),
     ),
   );
+});
+
+describe("employer money beside a match formula", () => {
+  const match = (matchPercent: number, financialAccountId = "k") => ({
+    financialAccountId,
+    tiers: [{ matchPercent, upToPercentOfSalary: 3 }],
+    annualCap: null,
+  });
+  const note = () => screen.queryByText("The match formula is already counted. Use this only for other employer money.");
+  const add = (employerMatches: EmployerMatchDTO[], over: Partial<PlanAccountDTO> = {}) => {
+    render(
+      <ContributionSchedules
+        employerMatches={employerMatches}
+        todayISO={TODAY}
+        people={[]}
+        schedules={[]}
+        accounts={[{ ...account, ...over }]}
+        canManage
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add a schedule" }));
+  };
+  const pick = (source: string) => fireEvent.change(screen.getByLabelText("Type"), { target: { value: source } });
+
+  it("says the formula is already counted, without blocking the save", () => {
+    add([match(50)]);
+    expect(note()).toBeNull();
+    pick("EMPLOYER_MATCH");
+    expect(note()).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
+    pick("EMPLOYEE_ROTH");
+    expect(note()).toBeNull();
+  });
+
+  it.each<[string, EmployerMatchDTO[], Partial<PlanAccountDTO>]>([
+    ["the match is on another account", [match(50, "other")], {}],
+    ["the formula matches nothing", [match(0)], {}],
+    ["nobody owns the account, so its match isn't counted", [match(50)], { ownerId: null }],
+  ])("stays quiet when %s", (_, matches, over) => {
+    add(matches, over);
+    pick("EMPLOYER_MATCH");
+    expect(note()).toBeNull();
+  });
 });

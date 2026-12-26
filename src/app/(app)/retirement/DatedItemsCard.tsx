@@ -150,7 +150,13 @@ export function DatedItemsCard({
 
       {loans.length > 0 && (
         <section className="mt-4 border-t border-line pt-3">
-          <h3 className="text-xs font-semibold text-muted">Loans that aren&apos;t in the plan yet</h3>
+          <h3 className="text-xs font-semibold text-muted">Loans you can add with an end date</h3>
+          {/* The form for adding one says this itself. */}
+          {!loans.some((loan) => isOpen(loan.accountId)) && (
+            <p className="mt-1 text-xs text-muted">
+              If yearly spending includes a loan&apos;s payments, take them out when you add it.
+            </p>
+          )}
           <ul className="mt-2 space-y-2">
             {loans.map((loan) => (
               <li key={loan.accountId}>
@@ -350,6 +356,11 @@ function ItemForm({
 
   return (
     <form onSubmit={save} className="space-y-4">
+      {loan && (
+        <p className="text-xs text-muted">
+          If yearly spending includes these payments, take them out there, or they&apos;ll be counted twice.
+        </p>
+      )}
       <div className="grid items-start gap-3 sm:grid-cols-2">
         <Field label="Income or cost">
           <select

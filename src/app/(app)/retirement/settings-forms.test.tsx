@@ -3,8 +3,9 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { PersonDTO, PlanSettingsDTO } from "@/lib/queries/retirement-plan";
+import { item } from "@/lib/retirement-plan/fixtures";
 import { PeopleCard } from "./PeopleCard";
 import { PlanSettingsCard } from "./PlanSettingsCard";
 
@@ -63,13 +64,13 @@ beforeEach(() => {
 
 describe("PeopleCard", () => {
   it("shows values and no controls to someone who can't edit", () => {
-    render(<PeopleCard people={[sam, alex]} members={members} canManage={false} />);
+    render(<PeopleCard items={[]} people={[sam, alex]} members={members} canManage={false} />);
     expect(screen.getAllByText("$80,000")).toHaveLength(2);
     expect(screen.queryAllByRole("button")).toHaveLength(0);
   });
 
   it("sends cleared stop-work fields as null", async () => {
-    render(<PeopleCard people={[sam]} members={members} canManage />);
+    render(<PeopleCard items={[]} people={[sam]} members={members} canManage />);
     press("Edit Sam");
     fireEvent.change(screen.getByLabelText(/^Age you stop working/), { target: { value: "" } });
     fireEvent.change(screen.getByLabelText(/^Monthly benefit if you stop/), { target: { value: "" } });
@@ -82,14 +83,14 @@ describe("PeopleCard", () => {
   });
 
   it("offers only logins nobody else has", () => {
-    render(<PeopleCard people={[sam, alex]} members={members} canManage />);
+    render(<PeopleCard items={[]} people={[sam, alex]} members={members} canManage />);
     press("Edit Alex");
     expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["No login", "Alex's login"]);
   });
 
   it("shows why a save was refused and keeps what was typed", async () => {
     actions.savePersonAction.mockResolvedValue({ ok: false, error: "Birth year can't be in the future." });
-    render(<PeopleCard people={[sam]} members={members} canManage />);
+    render(<PeopleCard items={[]} people={[sam]} members={members} canManage />);
     press("Edit Sam");
     fireEvent.change(screen.getByLabelText("Birth year"), { target: { value: "2999" } });
     press("Save");
@@ -98,12 +99,12 @@ describe("PeopleCard", () => {
   });
 
   it("can't remove the only person", () => {
-    render(<PeopleCard people={[sam]} members={members} canManage />);
+    render(<PeopleCard items={[]} people={[sam]} members={members} canManage />);
     expect(screen.queryByRole("button", { name: "Delete Sam" })).toBeNull();
   });
 
   it("focuses the first field, then the button that opened the form", async () => {
-    render(<PeopleCard people={[sam, alex]} members={members} canManage />);
+    render(<PeopleCard items={[]} people={[sam, alex]} members={members} canManage />);
     press("Edit Alex");
     expect((document.activeElement as HTMLInputElement).value).toBe("Alex");
     press("Cancel");
@@ -119,10 +120,36 @@ describe("PeopleCard", () => {
 
   it("focuses the heading after a delete", async () => {
     actions.deletePersonAction.mockResolvedValue({ ok: true });
-    render(<PeopleCard people={[sam, alex]} members={members} canManage />);
+    render(<PeopleCard items={[]} people={[sam, alex]} members={members} canManage />);
     press("Delete Alex");
     press("Confirm delete Alex");
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "People" })));
+  });
+
+  it("says which dated items go with a person before deleting them", async () => {
+    actions.deletePersonAction.mockResolvedValue({ ok: true });
+    const items = [
+      item({ id: "1", name: "Pension", personId: "alex" }),
+      item({ id: "2", name: "Rental", personId: "alex" }),
+      item({ id: "3", name: "Mortgage" }),
+    ];
+    render(<PeopleCard items={items} people={[sam, alex]} members={members} canManage />);
+    press("Delete Alex");
+    const dialog = within(screen.getByRole("dialog", { name: "Delete Alex?" }));
+    expect(dialog.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Pension", "Rental"]);
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(focusedName()).toBe("Delete Alex");
+    expect(actions.deletePersonAction).not.toHaveBeenCalled();
+
+    press("Delete Alex");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "People" })));
+    expect(actions.deletePersonAction).toHaveBeenCalledExactlyOnceWith("alex");
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    press("Delete Sam");
+    expect(screen.getByRole("button", { name: "Confirm delete Sam" })).toBeTruthy();
   });
 
   it("leaves focus alone when a save or delete finishes after someone has moved on", async () => {
@@ -130,7 +157,7 @@ describe("PeopleCard", () => {
     let finishDelete: (result: unknown) => void = () => {};
     actions.savePersonAction.mockReturnValue(new Promise((resolve) => (finishSave = resolve)));
     actions.deletePersonAction.mockReturnValue(new Promise((resolve) => (finishDelete = resolve)));
-    render(<PeopleCard people={[sam, alex, { ...alex, id: "kim", name: "Kim" }]} members={members} canManage />);
+    render(<PeopleCard items={[]} people={[sam, alex, { ...alex, id: "kim", name: "Kim" }]} members={members} canManage />);
 
     press("Edit Sam");
     press("Save");
@@ -153,7 +180,7 @@ describe("PeopleCard", () => {
   it("leaves focus alone after a delete that started with nothing focused", async () => {
     let finishDelete: (result: unknown) => void = () => {};
     actions.deletePersonAction.mockReturnValue(new Promise((resolve) => (finishDelete = resolve)));
-    render(<PeopleCard people={[sam, alex]} members={members} canManage />);
+    render(<PeopleCard items={[]} people={[sam, alex]} members={members} canManage />);
     press("Delete Alex");
     press("Confirm delete Alex");
     expect(document.activeElement).toBe(document.body);
@@ -167,7 +194,7 @@ describe("PeopleCard", () => {
   it("goes to the heading when focus is elsewhere in the row being deleted", async () => {
     let finishDelete: (result: unknown) => void = () => {};
     actions.deletePersonAction.mockReturnValue(new Promise((resolve) => (finishDelete = resolve)));
-    render(<PeopleCard people={[sam, alex]} members={members} canManage />);
+    render(<PeopleCard items={[]} people={[sam, alex]} members={members} canManage />);
     screen.getByRole("button", { name: "Delete Alex" }).focus();
     press("Delete Alex");
     press("Confirm delete Alex");
@@ -177,13 +204,13 @@ describe("PeopleCard", () => {
   });
 
   it("names two people apart when they share a name", () => {
-    render(<PeopleCard people={[sam, { ...alex, name: "Sam", birthYear: 1962 }]} members={members} canManage />);
+    render(<PeopleCard items={[]} people={[sam, { ...alex, name: "Sam", birthYear: 1962 }]} members={members} canManage />);
     expect(screen.getByRole("button", { name: "Edit Sam, born 1990" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Edit Sam, born 1962" })).toBeTruthy();
   });
 
   it("keeps what was typed for one person when another's form opens", () => {
-    render(<PeopleCard people={[sam, alex]} members={members} canManage />);
+    render(<PeopleCard items={[]} people={[sam, alex]} members={members} canManage />);
     press("Edit Sam");
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Samantha" } });
     press("Edit Alex");
@@ -195,7 +222,7 @@ describe("PeopleCard", () => {
   it("says so when a save or delete never reaches the server", async () => {
     actions.savePersonAction.mockRejectedValue(new TypeError("Failed to fetch"));
     actions.deletePersonAction.mockRejectedValue(new TypeError("Failed to fetch"));
-    render(<PeopleCard people={[sam, alex]} members={members} canManage />);
+    render(<PeopleCard items={[]} people={[sam, alex]} members={members} canManage />);
     press("Edit Sam");
     press("Save");
     expect((await screen.findByRole("alert")).textContent).toMatch(/^That didn't go through/);

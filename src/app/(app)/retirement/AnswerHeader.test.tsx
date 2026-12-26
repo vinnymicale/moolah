@@ -2,10 +2,11 @@
  * @vitest-environment jsdom
  */
 
-import { expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
 import type { AnswerState, PlanAnswer } from "@/lib/retirement-plan/answer";
 import { input, person } from "@/lib/retirement-plan/fixtures";
+import type { SimPerson } from "@/lib/retirement-plan/types";
 import { AnswerHeader } from "./AnswerHeader";
 
 const gap = { gap: 131_000, fromYear: 2029, untilYear: 2031 };
@@ -81,4 +82,53 @@ it("gives the healthcare cost for the year being shown", () => {
   const best: AnswerState = { ...none, bestYear: 2031, shift: -1 };
   rerender(<AnswerHeader input={plan} answer={{ ...planned, state: best }} earlyAccess={null} />);
   expect(line()).toContain("healthcare before 65 at $18,000 each");
+});
+
+describe("someone still earning who has reached their planned year", () => {
+  const retired = person({ name: "Sam", birthYear: 1970, retireAge: 57 });
+  const later = person({ id: "b", name: "Alex", birthYear: 1970, retireAge: 65 });
+  type Props = Partial<React.ComponentProps<typeof AnswerHeader>>;
+  const show = (people: SimPerson[], props: Props = {}) =>
+    render(<AnswerHeader input={input({ people })} answer={answer(safe)} earlyAccess={null} canManage {...props} />);
+  const notice =
+    "The plan counts Sam as retired, because they've reached the retirement age set for them (57). Still working? Change it under People.";
+
+  it("says they are counted as retired, and where to change it", () => {
+    show([retired, later]);
+    expect(warnings()).toEqual([notice]);
+    expect(screen.getByRole("link", { name: "People" }).getAttribute("href")).toBe("/retirement?tab=details#people");
+  });
+
+  it("has no link for someone who can't edit", () => {
+    show([retired, later], { canManage: false });
+    expect(warnings()).toEqual([notice]);
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("names several people in one notice", () => {
+    show([retired, { ...later, retireAge: 55 }]);
+    expect(warnings()).toEqual([
+      "The plan counts Sam and Alex as retired, because they've reached the retirement ages set for them (57 and 55). Still working? Change them under People.",
+    ]);
+  });
+
+  it("says nothing about someone without a salary, or before there is an answer", () => {
+    show([{ ...retired, salary: 0 }, later]);
+    expect(warnings()).toEqual([]);
+    cleanup();
+    show([retired], { answer: answer({ kind: "missing", field: "spending" }) });
+    expect(warnings()).toEqual([]);
+  });
+
+  // Their age under People isn't what retired them here.
+  it("points to the scenario when that is what retires them", () => {
+    const plan = input({ people: [{ ...retired, retireAge: 65 }, later] });
+    show([retired, later], { plan, comparison: "Your plan: you can both retire in 2035, 90%." });
+    expect(warnings()).toEqual([
+      "This scenario counts Sam as retired, because they've reached the retirement age set for them (57). Still working? Choose a later age in the scenario.",
+    ]);
+    cleanup();
+    show([retired, later], { plan: input({ people: [retired, later] }), comparison: "Your plan: not there yet." });
+    expect(warnings()).toEqual([notice]);
+  });
 });

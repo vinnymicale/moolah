@@ -59,7 +59,7 @@ export interface PlanAccountDTO {
   governmental: boolean;
   rothContributions: number;
   ownerId: string | null;
-  /** In the plan, but its kind belongs to one person and nobody is set. */
+  /** In the plan with nobody set, but its kind or a percent-of-salary contribution needs one person. */
   needsOwner: boolean;
   hasActiveSchedule: boolean;
 }
@@ -215,6 +215,12 @@ export async function getRetirementPlanView({
   const scheduledAccounts = new Set(
     scheduleRows.filter((s) => isActiveOn(s, today)).map((s) => s.financialAccountId),
   );
+  // Deleting a person can leave a joint kind of account with one of these and no salary to go by.
+  const percentAccounts = new Set(
+    scheduleRows
+      .filter((s) => s.basis === "PERCENT_OF_SALARY" && (s.endDate === null || s.endDate >= today))
+      .map((s) => s.financialAccountId),
+  );
   const accounts: PlanAccountDTO[] = accountRows
     .filter((a) => a.isAsset)
     .map((a) => {
@@ -232,7 +238,7 @@ export async function getRetirementPlanView({
         governmental: saved?.governmental ?? true,
         rothContributions: toNumber(saved?.rothContributions),
         ownerId,
-        needsOwner: included && needsOwner(kind) && ownerId === null,
+        needsOwner: included && ownerId === null && (needsOwner(kind) || percentAccounts.has(a.id)),
         hasActiveSchedule: scheduledAccounts.has(a.id),
       };
     })

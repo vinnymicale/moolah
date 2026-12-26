@@ -22,7 +22,11 @@ function safeYear(plan: SimInput, { state }: PlanAnswer): number | null {
 function resultText(plan: SimInput, answer: PlanAnswer): string {
   const year = safeYear(plan, answer);
   if (year !== null) return `${year}, ${agesText(agesIn(plan, year).map((p) => p.age))}`;
-  if (answer.state.kind === "none") return "Not by 75";
+  if (answer.state.kind === "none") {
+    // The search stops when the youngest is 75, but runs on to a later planned year.
+    const searchedTo = agesIn(plan, answer.years.at(-1)!.year).map((p) => p.age);
+    return `Not by ${Math.min(...searchedTo)}`;
+  }
   return headline(answer.state, plan.people.length, plan.planToAge);
 }
 

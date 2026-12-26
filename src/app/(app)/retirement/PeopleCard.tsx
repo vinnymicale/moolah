@@ -1,12 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
+import { Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { deletePersonAction, savePersonAction } from "@/actions/retirement-people";
 import ConfirmDeleteButton from "@/components/ConfirmDeleteButton";
+import { Modal } from "@/components/Modal";
 import { formatUSDWhole } from "@/lib/money";
 import type { PersonDTO, RetirementPlanView } from "@/lib/queries/retirement-plan";
-import { PLAN_DEFAULTS } from "@/lib/retirement-plan/types";
+import { PLAN_DEFAULTS, type SimItem } from "@/lib/retirement-plan/types";
 import { distinctLabels, useCardForms, useRequest } from "./card-forms";
 import { CheckboxField, Field, FormButtons, InputField, SummaryItem } from "./SettingsFields";
 
@@ -16,16 +18,22 @@ const NEW = "new";
 
 export function PeopleCard({
   people,
+  items,
   members,
   canManage,
 }: {
   people: PersonDTO[];
+  /** Every dated item. Deleting a person deletes theirs. */
+  items: SimItem[];
   members: Members;
   canManage: boolean;
 }) {
   const router = useRouter();
   const { cardRef, headingRef, isOpen, openForm, closeForm, focusHeading, findRow } = useCardForms();
   const { error, send } = useRequest();
+  const [deleting, setDeleting] = useState<PersonDTO | null>(null);
+  const stopDeleting = useCallback(() => setDeleting(null), []);
+  const itemsOf = (id: string) => items.filter((item) => item.personId === id);
 
   const labels = distinctLabels(people.map((p) => ({ id: p.id, label: p.name, detail: `born ${p.birthYear}` })));
 
@@ -70,9 +78,25 @@ export function PeopleCard({
               </h3>
               {canManage && !isOpen(p.id) && (
                 <div className="flex items-center gap-2">
-                  {people.length > 1 && (
-                    <ConfirmDeleteButton onConfirm={() => remove(p.id)} label={labels.get(p.id)!} size="sm" />
-                  )}
+                  {people.length > 1 &&
+                    (itemsOf(p.id).length > 0 ? (
+                      // Matches ConfirmDeleteButton, which has no room to say what else goes.
+                      <button
+                        type="button"
+                        className="btn-ghost h-7 w-7 shrink-0 p-0! text-muted hover:text-expense"
+                        title="Delete"
+                        aria-label={`Delete ${labels.get(p.id)}`}
+                        onClick={(e) => {
+                          // Safari doesn't focus a clicked button, and the dialog hands focus back here.
+                          e.currentTarget.focus();
+                          setDeleting(p);
+                        }}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    ) : (
+                      <ConfirmDeleteButton onConfirm={() => remove(p.id)} label={labels.get(p.id)!} size="sm" />
+                    ))}
                   <button
                     type="button"
                     className="btn-ghost text-xs"
@@ -110,6 +134,35 @@ export function PeopleCard({
         >
           Add a person
         </button>
+      )}
+      {deleting && (
+        <Modal open onClose={stopDeleting} title={`Delete ${deleting.name}?`} widthClass="max-w-md">
+          <div className="space-y-2 text-sm">
+            <p>Their income and costs with dates are deleted too:</p>
+            <ul className="list-disc pl-5">
+              {itemsOf(deleting.id).map((item) => (
+                <li key={item.id} className="wrap-anywhere">
+                  {item.name}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="mt-4 flex justify-end gap-2">
+            <button type="button" className="btn-ghost" onClick={stopDeleting}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn-danger"
+              onClick={() => {
+                stopDeleting();
+                void remove(deleting.id);
+              }}
+            >
+              Delete
+            </button>
+          </div>
+        </Modal>
       )}
     </div>
   );

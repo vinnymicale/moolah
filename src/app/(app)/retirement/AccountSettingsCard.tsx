@@ -16,7 +16,7 @@ import {
 } from "@/lib/retirement-plan/account-kinds";
 import { distinctLabels, useCardForms, useRequest } from "./card-forms";
 import { CheckboxField, Field, FormButtons, InputField } from "./SettingsFields";
-import { canHaveMatch } from "./setup-draft";
+import { canHaveMatch, matchPays } from "./setup-draft";
 
 const CASH_NOTE = "Include only money meant for retirement, not your emergency fund.";
 const MAX_TIERS = 5;
@@ -98,7 +98,7 @@ export function AccountSettingsCard({
 
 function ownerName(account: PlanAccountDTO, people: PersonDTO[]): string {
   const owner = people.find((p) => p.id === account.ownerId);
-  return owner?.name ?? (needsOwner(account.kind) ? "No owner" : "Joint");
+  return owner?.name ?? (account.needsOwner || needsOwner(account.kind) ? "No owner" : "Joint");
 }
 
 function OwnerNotice({ names }: { names: string[] }) {
@@ -115,8 +115,7 @@ function OwnerNotice({ names }: { names: string[] }) {
 }
 
 function matchText(match: EmployerMatchDTO | null): string {
-  const tiers = match?.tiers.filter((t) => t.matchPercent > 0) ?? [];
-  if (!match || tiers.length === 0) return "None";
+  if (!match || !matchPays(match)) return "None";
   // Tiers stack in order, so one that matches nothing still moves the next one along.
   const parts = match.tiers.map(
     (t, i) => `${t.matchPercent}% of the ${i === 0 ? "first" : "next"} ${t.upToPercentOfSalary}%`,
@@ -187,7 +186,7 @@ function AccountRow({
         a.included && a.kind === "CASH" && <p className="mt-1 text-xs text-muted">{CASH_NOTE}</p>
       )}
 
-      {canHaveMatch(a.kind) &&
+      {(match !== null || canHaveMatch(a.kind)) &&
         (isOpen(matchKey) ? (
           <div data-form={matchKey}>
             <MatchForm accountId={a.id} label={label} match={match} onDone={() => onClose(matchKey)} />

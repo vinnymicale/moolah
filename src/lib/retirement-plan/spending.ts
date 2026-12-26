@@ -57,6 +57,11 @@ function excludedReason(categoryName: string): Exclude<SpendingLine["reason"], "
   return null;
 }
 
+/** Includes "Rent / Mortgage", which counts as rent but can hold a loan too. */
+export function mayHoldLoan({ label }: SpendingLine): boolean {
+  return LOAN_WORDS.test(label);
+}
+
 /** Months since year 0, so that months can be subtracted. */
 function monthIndex(isoDate: string): number {
   return Number(isoDate.slice(0, 4)) * 12 + Number(isoDate.slice(5, 7)) - 1;

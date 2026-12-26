@@ -355,7 +355,14 @@ export async function finishSetupAction(input: SetupInput): Promise<ActionResult
       // Saving the plan first locks its row, so a second submission waits here
       // and then finds the people.
       const now = new Date();
-      const plan = { ...data.settings, completedAt: now, convertedAt: now, reviewedAt: now };
+      const plan = {
+        ...data.settings,
+        // Unused here, but the version before people existed needs it to open the plan.
+        birthYear: data.people[0].birthYear,
+        completedAt: now,
+        convertedAt: now,
+        reviewedAt: now,
+      };
       await tx.retirementPlan.upsert({ where: { householdId }, create: { ...plan, householdId }, update: plan });
       if ((await tx.retirementPerson.count({ where: { householdId } })) > 0) {
         throw new UserError("This plan is already set up.");

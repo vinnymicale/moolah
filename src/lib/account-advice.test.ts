@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { buildAccountAdvice, type AdviceInput } from "./account-advice";
+import { buildAccountAdvice, rothIncomeLimits, type AdviceInput } from "./account-advice";
 import type { MatchResult } from "./contribution-limits";
+import { KNOWN_LIMIT_YEARS } from "./retirement-limits";
 
 function base(over: Partial<AdviceInput> = {}): AdviceInput {
   return {
@@ -137,6 +138,30 @@ describe("buildAccountAdvice", () => {
     const advice = buildAccountAdvice(base({ currentIncome: 0, annualContribution: 0 }));
     expect(advice.lean).toBe("SPLIT");
     expect(advice.leanReason).toMatch(/salary/i);
+  });
+
+  it.each([
+    ["SINGLE", 165_000, 173_000],
+    ["HEAD_OF_HOUSEHOLD", 165_000, 173_000],
+    ["MARRIED_JOINT", 255_000, 260_000],
+    ["MARRIED_SEPARATE", 5_000, 10_000],
+  ] as const)("uses the 2027 Roth IRA income limits for %s", (filingStatus, partial, end) => {
+    const advise = (currentIncome: number) =>
+      buildAccountAdvice(base({ taxYear: 2027, age: 45, filingStatus, currentIncome }));
+    expect(advise(partial).steps.find((s) => s.key === "ira")!.detail).toContain("inside the 2027 Roth phase-out range");
+    expect(advise(end - 1).rothIraPhasedOut).toBe(false);
+    expect(advise(end)).toMatchObject({ rothIraPhasedOut: true, isFallbackYear: false });
+  });
+
+  // One table can be updated for a new year without the other.
+  it("has Roth IRA income limits for every year with contribution limits, or says it doesn't", () => {
+    for (const year of KNOWN_LIMIT_YEARS) expect(rothIncomeLimits(year, "SINGLE").isFallback).toBe(false);
+    expect(rothIncomeLimits(2099, "SINGLE")).toMatchObject({ start: 158_000, isFallback: true });
+    expect(rothIncomeLimits(2020, "SINGLE")).toMatchObject({ start: 150_000, isFallback: true });
+  });
+
+  it("says where to add a missing salary", () => {
+    expect(buildAccountAdvice(base({ currentIncome: 0 })).leanReason).toMatch(/^Add a salary under People /);
   });
 
   it("marks a tax year outside the tables as a fallback", () => {

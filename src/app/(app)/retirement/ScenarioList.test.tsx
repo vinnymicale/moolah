@@ -29,7 +29,11 @@ const answer = (state: AnswerState): PlanAnswer => ({
   extraMonthlyForPlanned: null,
 });
 const safeIn = (year: number) => answer({ kind: "safe", year, shift: 0, odds: 90 });
-const never = answer({ kind: "none", bestYear: 2045, shift: 0, bestOdds: 60, extraMonthly: null });
+const never = {
+  ...answer({ kind: "none", bestYear: 2045, shift: 0, bestOdds: 60, extraMonthly: null }),
+  // Sam, the youngest, is 75 in the last one.
+  years: [2044, 2045].map((year) => ({ year, shift: 0, odds: 60 })),
+};
 
 const scenario = (name: string, overrides: ScenarioOverrides): ScenarioDTO => ({
   id: name,
@@ -102,6 +106,13 @@ describe("ScenarioList", () => {
     expect(screen.getByText("Your plan: Not by 75.")).toBeTruthy();
     expect(row("Spend 2033").getByText("2033, ages 66 and 63")).toBeTruthy();
     expect(screen.queryByText(/than your plan|Same year/)).toBeNull();
+  });
+
+  it("gives the age the search ran to, which a late planned year moves", async () => {
+    const until2048 = { ...never, years: [...never.years, { year: 2048, shift: 3, odds: 60 }] };
+    show([], { answer: until2048, scenarios: [spend(2033)] });
+    await finish();
+    expect(screen.getByText("Your plan: Not by 78.")).toBeTruthy();
   });
 
   it("shows placeholders first, then works out a few at a time", async () => {

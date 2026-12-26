@@ -174,7 +174,7 @@ describe("retirement scenarios", () => {
   });
 
   it("applies to the plan", async () => {
-    expect(await apply(overrides())).toEqual({ ok: true });
+    expect(await apply(overrides())).toEqual({ ok: true, data: { applied: true } });
     expect((await savedPerson()).retireAge).toBe(60);
     expect(Number((await savedPlan()).annualSpending)).toBe(45_000);
     expect(await itemIds()).toEqual([keptItemId]);
@@ -266,7 +266,7 @@ describe("retirement scenarios", () => {
       extraMonthlySavings: 200,
     });
 
-    expect(result).toEqual({ ok: true });
+    expect(result).toEqual({ ok: true, data: { applied: true } });
     expect(await prisma.contributionSchedule.findMany()).toEqual([before]);
   });
 

@@ -14,6 +14,7 @@ const refresh = vi.hoisted(() => vi.fn());
 vi.mock("@/actions/retirement-scenarios", () => actions);
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
 
+const applied = { ok: true, data: { applied: true } };
 const plan = input({
   people: [person()],
   items: [item({ id: "rent", name: "Rent" }), item({ id: "boat", name: "Boat" })],
@@ -35,7 +36,7 @@ const confirm = () => dialog().queryByRole("button", { name: "Make this the plan
 beforeEach(() => {
   vi.clearAllMocks();
   refresh.mockReset();
-  actions.applyScenarioAction.mockResolvedValue({ ok: true });
+  actions.applyScenarioAction.mockResolvedValue(applied);
 });
 
 describe("ApplyScenarioDialog", () => {
@@ -82,20 +83,32 @@ describe("ApplyScenarioDialog", () => {
   });
 
   it("applies once, then reports back and refreshes", async () => {
-    let finish: (result: { ok: true }) => void = () => {};
+    let finish: (result: typeof applied) => void = () => {};
     actions.applyScenarioAction.mockReturnValue(new Promise((resolve) => (finish = resolve)));
     const { onApplied } = show({ annualSpending: 25_000 });
     fireEvent.click(confirm()!);
     const busy = dialog().getByRole("button", { name: "Saving..." }) as HTMLButtonElement;
     expect(busy.disabled).toBe(true);
     expect(onApplied).not.toHaveBeenCalled();
-    finish({ ok: true });
+    finish(applied);
     await waitFor(() => expect(onApplied).toHaveBeenCalledTimes(1));
     expect(actions.applyScenarioAction).toHaveBeenCalledExactlyOnceWith(
       { annualSpending: 25_000 },
       { people: {}, items: {}, settings: { annualSpending: 30_000 } },
     );
     expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays open in the demo and says nothing was saved", async () => {
+    actions.applyScenarioAction.mockResolvedValue({ ok: true, data: { applied: false } });
+    const { onApplied, onClose } = show({ annualSpending: 25_000 });
+    fireEvent.click(confirm()!);
+    expect(await dialog().findByText("This is a demo, so nothing is saved.")).toBeTruthy();
+    expect(onApplied).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+    expect(lines()).toEqual(["Yearly spending: $30,000 to $25,000"]);
+    fireEvent.click(dialog().getByRole("button", { name: "Cancel" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("stays open with the reason when it fails, and fetches the plan as it is now", async () => {

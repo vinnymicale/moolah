@@ -3,7 +3,7 @@ import { Info, TriangleAlert } from "lucide-react";
 import { assumptionLine, stopsBeforeClaiming, type PlanAnswer, type YearOdds } from "@/lib/retirement-plan/answer";
 import type { EarlyAccess } from "@/lib/retirement-plan/early-access";
 import type { SimInput } from "@/lib/retirement-plan/types";
-import { CAPPED_TEXT, detailLines, earlyAccessText, headline, shownRetirement, stopWorkText } from "./answer-copy";
+import { CAPPED_TEXT, countedRetiredNotices, detailLines, earlyAccessText, headline, shownRetirement, stopWorkText } from "./answer-copy";
 
 /** Marks numbers that come from a scenario rather than the plan. */
 export function ScenarioLabel() {
@@ -12,6 +12,8 @@ export function ScenarioLabel() {
 
 export function AnswerHeader({
   input,
+  plan = input,
+  canManage = false,
   answer,
   picked = null,
   earlyAccess,
@@ -21,6 +23,9 @@ export function AnswerHeader({
   children,
 }: {
   input: SimInput;
+  /** The plan itself, when `input` is a scenario tried on it. */
+  plan?: SimInput;
+  canManage?: boolean;
   answer: PlanAnswer;
   /** Another year being looked at. The headline stays on the answer. */
   picked?: YearOdds | null;
@@ -45,6 +50,9 @@ export function AnswerHeader({
     stopping.length > 0 && stopWorkText(stopping, warnedYear),
     capped && CAPPED_TEXT,
   ].filter((text): text is string => Boolean(text));
+
+  // Without an answer nobody has been counted as anything yet.
+  const retired = state.kind === "missing" ? [] : countedRetiredNotices(input, plan);
 
   return (
     // The margin clears the phone's top bar when a scenario scrolls this into view.
@@ -89,8 +97,29 @@ export function AnswerHeader({
 
       {children}
 
-      {warnings.length > 0 && (
+      {retired.length + warnings.length > 0 && (
         <ul className="mt-4 space-y-2">
+          {retired.map(({ text, fix }) => (
+            <li key={fix} className="flex items-start gap-2 rounded-lg border border-line bg-surface2 px-3 py-2 text-sm">
+              <Info size={16} className="mt-0.5 shrink-0 text-muted" aria-hidden />
+              <span>
+                {text}
+                {fix === "people" && (
+                  <>
+                    {" "}
+                    {canManage ? (
+                      <Link href="/retirement?tab=details#people" className="underline underline-offset-4">
+                        People
+                      </Link>
+                    ) : (
+                      "People"
+                    )}
+                    .
+                  </>
+                )}
+              </span>
+            </li>
+          ))}
           {warnings.map((text) => (
             <li key={text} className="flex items-start gap-2 rounded-lg border border-line bg-surface2 px-3 py-2 text-sm">
               {text === CAPPED_TEXT ? (

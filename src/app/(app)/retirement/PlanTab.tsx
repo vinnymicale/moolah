@@ -155,6 +155,8 @@ function Plan({
     <>
       <AnswerHeader
         input={input}
+        plan={plan}
+        canManage={canManage}
         answer={answer}
         picked={picked}
         earlyAccess={earlyAccess}

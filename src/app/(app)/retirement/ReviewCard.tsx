@@ -10,7 +10,8 @@ import { KIND_LABELS } from "@/lib/retirement-plan/account-kinds";
 import { SummaryItem } from "./SettingsFields";
 
 const SPENDING_SOURCES = {
-  transactions: "Yearly spending came from your transactions.",
+  transactions:
+    "Yearly spending came from your transactions. It includes loan payments. If you add a loan as a cost with an end date, take it out of yearly spending.",
   salary: "Yearly spending came from your salary and the share of it you planned to replace.",
 };
 

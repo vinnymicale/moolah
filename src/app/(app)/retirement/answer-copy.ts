@@ -18,7 +18,7 @@ const MISSING: Record<Extract<AnswerState, { kind: "missing" }>["field"], string
   people: "a person",
 };
 
-function joinWithAnd(parts: string[]): string {
+export function joinWithAnd(parts: string[]): string {
   return parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
 }
 
@@ -117,6 +117,38 @@ export function earlyAccessText({ gap }: EarlyAccess, year: number | null = null
 
 export function stopWorkText(names: string[], year: number | null = null): string {
   return `${year === null ? "" : `If you retire in ${year}, `}Social Security for ${joinWithAnd(names)} assumes work continues until claiming. Enter the lower figure from ssa.gov for a more accurate year.`;
+}
+
+/**
+ * Says who counts as retired although they still have a salary, because they've
+ * reached the age set for them. People only the scenario retires are told apart,
+ * since changing their age under People wouldn't help. The "people" text stops
+ * before that word, so it can be a link.
+ */
+export function countedRetiredNotices(input: SimInput, plan: SimInput): { text: string; fix: "people" | "scenario" }[] {
+  const reached = ({ people, startYear }: SimInput) =>
+    people.filter((p) => p.salary > 0 && p.birthYear + p.retireAge <= startYear);
+  const shown = reached(input);
+  const planned = reached(plan).filter((p) => shown.some((s) => s.id === p.id));
+  const tried = shown.filter((s) => !planned.some((p) => p.id === s.id));
+
+  const groups = [
+    { fix: "people" as const, counter: "The plan", people: planned },
+    { fix: "scenario" as const, counter: "This scenario", people: tried },
+  ];
+  return groups
+    .filter((group) => group.people.length > 0)
+    .map(({ fix, counter, people }) => {
+      const several = people.length > 1;
+      const names = joinWithAnd(people.map((p) => p.name));
+      const ages = joinWithAnd(people.map((p) => String(p.retireAge)));
+      const why = `${counter} counts ${names} as retired, because they've reached the retirement ${several ? "ages" : "age"} set for them (${ages}).`;
+      const change =
+        fix === "people"
+          ? `Change ${several ? "them" : "it"} under`
+          : `Choose ${several ? "later ages" : "a later age"} in the scenario.`;
+      return { fix, text: `${why} Still working? ${change}` };
+    });
 }
 
 export const CAPPED_TEXT = "Some contributions are over the IRS limit, so the plan counts only the allowed amount.";

@@ -265,6 +265,26 @@ describe("accounts", () => {
     expect(view.input!.startingBalance).toBe(40_000);
   });
 
+  it("asks for an owner when a percent-of-salary contribution has no salary to go by", async () => {
+    const brokerage = (personId: string | null) =>
+      rows(prisma.financialAccount.findMany, [
+        accountRow("Brokerage", "INVESTMENT", "1", { retirementSettings: settings({ kind: "BROKERAGE", personId }) }),
+      ]);
+    const percent = { basis: "PERCENT_OF_SALARY", amount: null, percentOfSalary: "5" };
+    const asks = async () => (await load()).accounts[0].needsOwner;
+
+    brokerage(null);
+    rows(prisma.contributionSchedule.findMany, [scheduleRow("Brokerage")]);
+    expect(await asks()).toBe(false);
+    rows(prisma.contributionSchedule.findMany, [scheduleRow("Brokerage", percent)]);
+    expect(await asks()).toBe(true);
+    rows(prisma.contributionSchedule.findMany, [scheduleRow("Brokerage", { ...percent, endDate: day("2024-01-01") })]);
+    expect(await asks()).toBe(false);
+    brokerage("sam");
+    rows(prisma.contributionSchedule.findMany, [scheduleRow("Brokerage", percent)]);
+    expect(await asks()).toBe(false);
+  });
+
   it("reads a workplace plan's Roth flag from its name until someone saves one", async () => {
     rows(prisma.financialAccount.findMany, [
       accountRow("Roth 401(k)", "RETIREMENT", "1"),

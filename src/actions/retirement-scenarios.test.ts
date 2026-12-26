@@ -187,7 +187,7 @@ describe("saveScenarioAction", () => {
     expect(scenario.create).not.toHaveBeenCalled();
   });
 
-  const changed = "Someone else changed this scenario. Use Save as new to keep your changes, or open it again to see theirs.";
+  const changed = "Someone else changed this scenario. Use Save as new with a different name to keep your changes, or open it again to see theirs.";
 
   it("won't write over a scenario someone else has changed", async () => {
     existing({ id: "s1", name: "Plan B", updatedAt: new Date(V2) } as never);
@@ -280,6 +280,11 @@ describe("ids the household doesn't have", () => {
 });
 
 describe("applyScenarioAction", () => {
+  it("says nothing was applied in demo mode", async () => {
+    demoMode.value = true;
+    expect(await apply({ annualSpending: 50_000 })).toEqual({ ok: true, data: { applied: false } });
+  });
+
   it("writes people, settings and switched-off items, and ignores the what-ifs", async () => {
     const result = await apply({
       people: { p1: { retireAge: 60, claimAge: 70, healthcarePre65: 12_000 } },
@@ -289,7 +294,7 @@ describe("applyScenarioAction", () => {
       annualSpending: 50_000,
       expectedReturn: 5,
     });
-    expect(result).toEqual({ ok: true });
+    expect(result).toEqual({ ok: true, data: { applied: true } });
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     expect(person.update).toHaveBeenCalledWith({
       where: { id: "p1", householdId: "h1" },
@@ -356,15 +361,15 @@ describe("applyScenarioAction", () => {
   it("changes the size of a cut whose saved year has passed", async () => {
     const saved = { ssCutPercent: 20, ssCutStartYear: 2020 };
     plan.findUnique.mockResolvedValue({ ...planRow, ...saved } as never);
-    expect(await apply({ ssCutPercent: 30 }, saved)).toEqual({ ok: true });
-    expect(await apply({ ssCutPercent: 30, ssCutStartYear: 2020 }, saved)).toEqual({ ok: true });
+    expect(await apply({ ssCutPercent: 30 }, saved)).toEqual({ ok: true, data: { applied: true } });
+    expect(await apply({ ssCutPercent: 30, ssCutStartYear: 2020 }, saved)).toEqual({ ok: true, data: { applied: true } });
     expect(await apply({ ssCutPercent: 30, ssCutStartYear: 2021 }, saved)).toEqual(cutError);
   });
 
   it("allows a past start year when the scenario turns the cut off", async () => {
     const saved = { ssCutPercent: 20, ssCutStartYear: 2020 };
     plan.findUnique.mockResolvedValue({ ...planRow, ...saved } as never);
-    expect(await apply({ ssCutPercent: 0 }, saved)).toEqual({ ok: true });
+    expect(await apply({ ssCutPercent: 0 }, saved)).toEqual({ ok: true, data: { applied: true } });
   });
 
   const planChanged = { ok: false, error: "The plan has changed. Check the changes again." };
@@ -391,7 +396,7 @@ describe("applyScenarioAction", () => {
 
   it("goes ahead when only something it doesn't touch has changed", async () => {
     plan.findUnique.mockResolvedValue({ ...planRow, expectedReturn: 5 } as never);
-    expect(await apply({ annualSpending: 50_000 })).toEqual({ ok: true });
+    expect(await apply({ annualSpending: 50_000 })).toEqual({ ok: true, data: { applied: true } });
   });
 
   it("says the plan changed when another write lands during its own", async () => {

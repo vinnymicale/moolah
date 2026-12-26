@@ -81,7 +81,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   actions.saveScenarioAction.mockResolvedValue({ ok: true, data: { id: "new", updatedAt: "new-v1" } });
   actions.deleteScenarioAction.mockResolvedValue({ ok: true });
-  actions.applyScenarioAction.mockResolvedValue({ ok: true });
+  actions.applyScenarioAction.mockResolvedValue({ ok: true, data: { applied: true } });
 });
 
 describe("saved scenarios on the Plan tab", () => {

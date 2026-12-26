@@ -47,7 +47,7 @@ export function DetailsTab({
       </div>
 
       <div className="card-columns">
-        <PeopleCard people={view.people} members={view.members} canManage={canManage} />
+        <PeopleCard people={view.people} items={view.items} members={view.members} canManage={canManage} />
         <AccountSettingsCard
           accounts={view.accounts}
           people={view.people}
@@ -86,6 +86,7 @@ export function DetailsTab({
           people={data.people}
           schedules={data.contributionSchedules}
           accounts={view.accounts}
+          employerMatches={data.employerMatches}
           todayISO={todayISO}
           canManage={canManage}
         />
@@ -93,7 +94,7 @@ export function DetailsTab({
           accounts={data.accounts}
           recentContributions={data.recentContributions}
           currentMonthlyContribution={data.currentMonthlyContribution}
-          limitsUseYtdOverride={data.people.some((p) => p.limits.usesYtdOverride)}
+          people={data.people}
           taxYear={data.currentTaxYear}
           canManage={canManage}
         />

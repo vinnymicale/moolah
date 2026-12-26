@@ -510,6 +510,15 @@ describe("first-time setup", () => {
     expect((await finishSetupAction(setup)).ok).toBe(false);
   });
 
+  // The version before this one reads it from the plan, so going back still works.
+  it("also saves the first person's birth year on the plan", async () => {
+    const people = [{ ...person, birthYear: 1981 }, { ...person, name: "Alex", birthYear: 1985 }];
+    expect((await finishSetupAction({ ...setup, people })).ok).toBe(true);
+    const { create, update } = plan.upsert.mock.calls[0][0];
+    expect(create.birthYear).toBe(1981);
+    expect(update.birthYear).toBe(1981);
+  });
+
   it("lets a left-out account have no owner", async () => {
     const accounts = [{ ...account1, owner: null, included: false }];
     expect(await finishSetupAction({ ...setup, accounts })).toMatchObject({ ok: true });

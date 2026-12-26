@@ -369,6 +369,19 @@ test.describe("retirement page", () => {
       await expect(main.locator("#contributions")).toBeInViewport();
     });
 
+    test("keeps the changes when the demo can't make a scenario the plan", async ({ page }) => {
+      await page.goto("/retirement");
+      const { main, trigger, panel } = parts(page);
+      const dialog = main.getByRole("dialog", { name: "Make this the plan" });
+      await trigger.click();
+      await panel.getByRole("textbox", { name: "Yearly spending" }).fill("45000");
+      await panel.getByRole("button", { name: "Make this the plan" }).click();
+      await dialog.getByRole("button", { name: "Make this the plan" }).click();
+      await expect(dialog.getByText("This is a demo, so nothing is saved.")).toBeVisible();
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(panel.getByRole("textbox", { name: "Yearly spending" })).toHaveValue("$45,000");
+    });
+
     test("asks before discarding changes, which the demo doesn't save", async ({ page }) => {
       await page.goto("/retirement");
       const { main, trigger, panel } = parts(page);

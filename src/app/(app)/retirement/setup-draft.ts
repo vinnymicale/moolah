@@ -142,6 +142,11 @@ export function canHaveMatch(kind: AccountKind): boolean {
   return isWorkplacePlan(kind) || kind === "SIMPLE_IRA";
 }
 
+/** Someone whose employer matches nothing saves a formula of 0%. */
+export function matchPays(match: { tiers: { matchPercent: number }[] }): boolean {
+  return match.tiers.some((t) => t.matchPercent > 0);
+}
+
 /** The household-wide values, with the ones setup doesn't ask for at their defaults. */
 export function settingsOf(draft: SetupDraft): SetupInput["settings"] {
   const saved = draft.savedSettings;
