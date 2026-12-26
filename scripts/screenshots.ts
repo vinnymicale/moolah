@@ -8,6 +8,7 @@
 // from the set rather than captured another way.
 
 import { chromium, type Page } from "playwright";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const BASE = process.env.SHOT_BASE_URL ?? "http://localhost:3000";
@@ -33,17 +34,31 @@ async function setTheme(page: Page, dark: boolean) {
   }
 }
 
+// Charts can still be drawing when the network goes quiet, so keep looking
+// until nothing on the page has moved for a second.
+async function settledShot(page: Page): Promise<Buffer> {
+  let last = await page.screenshot({ fullPage: true });
+  let still = 0;
+  for (let i = 0; i < 40; i++) {
+    await page.waitForTimeout(250);
+    const next = await page.screenshot({ fullPage: true });
+    still = next.equals(last) ? still + 1 : 0;
+    if (still === 4) return next;
+    last = next;
+  }
+  throw new Error(`${page.url()} never stopped moving`);
+}
+
 async function shot(page: Page, route: string, file: string) {
   await page.goto(`${BASE}${route}`, { waitUntil: "networkidle" });
   await dismissWelcome(page);
-  await page.waitForTimeout(700); // let charts/animations settle
-  await page.screenshot({ path: path.join(OUT, file), fullPage: true });
+  await writeFile(path.join(OUT, file), await settledShot(page));
   console.log(`captured ${file}`);
 }
 
 async function main() {
   const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: VIEWPORT, deviceScaleFactor: 2 });
+  const page = await browser.newPage({ viewport: VIEWPORT, deviceScaleFactor: 2, reducedMotion: "reduce" });
 
   // Prime: load dashboard, dismiss the welcome modal, force light theme.
   await page.goto(`${BASE}/`, { waitUntil: "networkidle" });
@@ -57,6 +72,7 @@ async function main() {
   await shot(page, "/budgets", "budgets.png");
   await shot(page, "/goals", "goals.png");
   await shot(page, "/debt", "debt.png");
+  await shot(page, "/retirement", "retirement.png");
   await shot(page, "/accounts", "accounts.png");
   await shot(page, "/networth", "networth.png");
   await shot(page, "/trends", "trends.png");

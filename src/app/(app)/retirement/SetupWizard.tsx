@@ -1,161 +1,144 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import {
-  saveRetirementPlanAction,
-  completeWizardAction,
-  createScheduleAction,
-  saveEmployerMatchAction,
-} from "@/actions/retirement";
-import type { RetirementAccountDTO } from "@/lib/queries/retirement";
+import { finishSetupAction } from "@/actions/retirement-people";
 import { PageHeader } from "@/components/ui-bits";
+import type { FilingStatus } from "@/generated/prisma/enums";
+import { formatUSDWhole, normalizeMoneyString } from "@/lib/money";
+import type { RetirementPlanView } from "@/lib/queries/retirement-plan";
+import {
+  ACCOUNT_KINDS,
+  isWorkplacePlan,
+  KIND_LABELS,
+  needsOwner,
+  type AccountKind,
+} from "@/lib/retirement-plan/account-kinds";
+import { withLoans } from "@/lib/retirement-plan/spending";
+import { PLAN_DEFAULTS } from "@/lib/retirement-plan/types";
+import { FILING_STATUS_LABELS } from "./PlanSettingsCard";
+import { CheckboxField, Field, InputField, SummaryItem } from "./SettingsFields";
+import {
+  canHaveMatch,
+  filingStatusOf,
+  JOINT,
+  newAccount,
+  newPerson,
+  ownerOf,
+  settingsOf,
+  sourceOf,
+  stepProblem,
+  STEPS,
+  toSetupInput,
+  UNCHOSEN,
+  type AccountDraft,
+  type OwnSource,
+  type PersonDraft,
+  type SetupDraft,
+} from "./setup-draft";
 
-const CURRENT_YEAR = new Date().getUTCFullYear();
+// Longer than the gap within a double-click.
+const REVIEW_MIN_MS = 700;
 
-type ScheduleDraft = {
-  accountId: string;
-  enabled: boolean;
-  basis: "AMOUNT" | "PERCENT_OF_SALARY";
-  /** Dollars per occurrence when basis is AMOUNT, percent of salary otherwise. */
-  amount: string;
-  frequency: "WEEKLY" | "BIWEEKLY" | "MONTHLY";
-  source: "EMPLOYEE_PRETAX" | "EMPLOYEE_ROTH" | "AFTER_TAX";
-};
+type View = Pick<RetirementPlanView, "accounts" | "members" | "settings" | "spendingSuggestion">;
 
-export function SetupWizard({ accounts }: { accounts: RetirementAccountDTO[] }) {
+function startingDraft({ accounts, members, settings, spendingSuggestion }: View, viewerId: string | null, matched: string[]): SetupDraft {
+  const viewer = members.find((m) => m.userId === viewerId);
+  const spending = settings?.annualSpending ?? (spendingSuggestion && withLoans(spendingSuggestion));
+  return {
+    people: [newPerson("0", { name: viewer?.name ?? "", userId: viewer?.userId ?? "" })],
+    accounts: accounts.map((a) => newAccount(a, matched.includes(a.id))),
+    annualSpending: spending ? String(spending) : "",
+    taxAllowancePercent: String(settings?.taxAllowancePercent ?? PLAN_DEFAULTS.taxAllowancePercent),
+    filingStatus: null,
+    savedSettings: settings,
+  };
+}
+
+export function SetupWizard({
+  view,
+  viewerId,
+  matchedAccountIds,
+  todayISO,
+}: {
+  view: View;
+  viewerId: string | null;
+  /** Accounts whose employer match is already saved. */
+  matchedAccountIds: string[];
+  todayISO: string;
+}) {
   const router = useRouter();
-  const [step, setStep] = useState(0);
+  const [draft, setDraft] = useState(() => startingDraft(view, viewerId, matchedAccountIds));
+  const [position, setPosition] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const step = STEPS[position];
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const shownPosition = useRef(position);
+  const shownAt = useRef(0);
 
-  // Step 1
-  const [birthYear, setBirthYear] = useState(String(CURRENT_YEAR - 35));
-  const [salary, setSalary] = useState("");
-  const [retireAge, setRetireAge] = useState("65");
+  // The button that was pressed is now below a different step, so a keyboard or
+  // screen reader user starts again from its heading.
+  useEffect(() => {
+    if (shownPosition.current === position) return;
+    shownPosition.current = position;
+    shownAt.current = performance.now();
+    headingRef.current?.focus();
+  }, [position]);
 
-  // Step 2: which accounts fund retirement (all pre-checked).
-  const [selected, setSelected] = useState<Set<string>>(new Set(accounts.map((a) => a.id)));
-
-  // Step 3
-  const [drafts, setDrafts] = useState<ScheduleDraft[]>(
-    accounts.map((a) => ({
-      accountId: a.id,
-      enabled: false,
-      basis: "AMOUNT",
-      amount: "",
-      frequency: "MONTHLY",
-      source: "EMPLOYEE_PRETAX",
-    })),
-  );
-  const [matchAccountId, setMatchAccountId] = useState("");
-  const [matchPercent, setMatchPercent] = useState("100");
-  const [matchUpTo, setMatchUpTo] = useState("3");
-
-  // Step 4
-  const [expectedReturn, setExpectedReturn] = useState("7");
-  const [inflation, setInflation] = useState("3");
-  const [replacement, setReplacement] = useState("80");
-  const [socialSecurity, setSocialSecurity] = useState("0");
-
-  const toggleAccount = (id: string) => {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const updateDraft = (accountId: string, patch: Partial<ScheduleDraft>) => {
-    setDrafts((prev) => prev.map((d) => (d.accountId === accountId ? { ...d, ...patch } : d)));
-  };
-
-  async function finish() {
-    setBusy(true);
+  function update(next: (prev: SetupDraft) => SetupDraft) {
     setError(null);
+    setDraft(next);
+  }
+  const change = (patch: Partial<SetupDraft>) => update((prev) => ({ ...prev, ...patch }));
+  const changePerson = (key: string, patch: Partial<PersonDraft>) =>
+    update((prev) => ({ ...prev, people: prev.people.map((p) => (p.key === key ? { ...p, ...patch } : p)) }));
+  const changeAccount = (id: string, patch: Partial<AccountDraft>) =>
+    update((prev) => ({ ...prev, accounts: prev.accounts.map((a) => (a.id === id ? { ...a, ...patch } : a)) }));
 
-    const planResult = await saveRetirementPlanAction({
-      birthYear,
-      targetRetirementAge: retireAge,
-      expectedReturn,
-      inflationRate: inflation,
-      incomeReplacementRatio: replacement,
-      safeWithdrawalRate: 4,
-      expectedSocialSecurityMonthly: socialSecurity || 0,
-      currentAnnualSalary: salary || 0,
-      // Flat in real terms to start; editable later from the Assumptions panel.
-      salaryGrowthRate: 0,
-    });
-    if (!planResult.ok) {
-      setError(planResult.error);
-      setBusy(false);
-      return;
-    }
-
-    const today = new Date().toISOString().slice(0, 10);
-    for (const d of drafts) {
-      if (!d.enabled || !selected.has(d.accountId) || !d.amount) continue;
-      const r = await createScheduleAction({
-        financialAccountId: d.accountId,
-        basis: d.basis,
-        amount: d.basis === "AMOUNT" ? d.amount : null,
-        percentOfSalary: d.basis === "PERCENT_OF_SALARY" ? d.amount : null,
-        source: d.source,
-        frequency: d.frequency,
-        interval: 1,
-        startDate: today,
-        dayOfMonth: d.frequency === "MONTHLY" ? 1 : null,
-        weekday: d.frequency === "MONTHLY" ? null : 5,
-      });
-      if (!r.ok) {
-        setError(r.error);
-        setBusy(false);
-        return;
-      }
-    }
-
-    if (matchAccountId) {
-      const r = await saveEmployerMatchAction({
-        financialAccountId: matchAccountId,
-        tiers: [{ matchPercent, upToPercentOfSalary: matchUpTo }],
-        annualCap: null,
-      });
-      if (!r.ok) {
-        setError(r.error);
-        setBusy(false);
-        return;
-      }
-    }
-
-    const done = await completeWizardAction();
-    if (!done.ok) {
-      setError(done.error);
-      setBusy(false);
-      return;
-    }
-    router.refresh();
+  function goTo(next: number) {
+    setError(null);
+    setPosition(next);
   }
 
-  const steps = ["About you", "Your accounts", "Contributions", "Assumptions"];
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const problem = stepProblem(step, draft, todayISO);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    if (step !== "Review") {
+      goTo(position + 1);
+      return;
+    }
+    // Finish appears where Next was, so a double-click on Next would save unreviewed.
+    if (performance.now() - shownAt.current < REVIEW_MIN_MS) return;
+    setBusy(true);
+    setError(null);
+    const r = await finishSetupAction(toSetupInput(draft, todayISO));
+    if (!r.ok) {
+      setError(r.error);
+      setBusy(false);
+    }
+    // Also after an error: someone else in the household may have just finished setup.
+    router.refresh();
+  }
 
   return (
     <div className="mx-auto max-w-2xl">
       <PageHeader
         title="Set up retirement planning"
-        subtitle="Four quick steps. Everything here can be changed later."
+        subtitle="One plan for the whole household. Everything here can be changed later."
       />
 
       <ol className="mb-5 flex flex-wrap gap-2 text-xs">
-        {steps.map((label, i) => (
+        {STEPS.map((label, i) => (
           <li
             key={label}
+            aria-current={i === position ? "step" : undefined}
             className={`rounded-full border px-3 py-1 ${
-              i === step
-                ? "border-brand/40 bg-brand/10 text-brand"
-                : i < step
-                  ? "border-transparent text-muted"
-                  : "border-transparent text-muted/60"
+              i === position ? "border-brand/40 bg-brand/10 text-brand" : "border-transparent text-muted"
             }`}
           >
             {i + 1}. {label}
@@ -163,257 +146,505 @@ export function SetupWizard({ accounts }: { accounts: RetirementAccountDTO[] }) 
         ))}
       </ol>
 
-      <div className="card space-y-4 p-5">
-        {step === 0 && (
-          <>
-            <Field label="Birth year">
-              <input
-                type="number"
-                className="input"
-                value={birthYear}
-                onChange={(e) => setBirthYear(e.target.value)}
-              />
-            </Field>
-            <Field
-              label="Current annual salary"
-              hint="In today's dollars. Used for the income replacement target and employer match."
-            >
-              <input
-                type="text"
-                inputMode="decimal"
-                className="input"
-                placeholder="100,000"
-                value={salary}
-                onChange={(e) => setSalary(e.target.value)}
-              />
-            </Field>
-            <Field label="Target retirement age">
-              <input
-                type="number"
-                className="input"
-                value={retireAge}
-                onChange={(e) => setRetireAge(e.target.value)}
-              />
-            </Field>
-          </>
+      <form onSubmit={submit} noValidate className="card space-y-4 p-5">
+        <h2 ref={headingRef} tabIndex={-1} className="scroll-mt-20 text-sm font-semibold outline-none">
+          {step}
+        </h2>
+        {step === "People" && (
+          <PeopleStep
+            people={draft.people}
+            members={view.members}
+            onChange={changePerson}
+            onAdd={() => {
+              const key = String(Math.max(...draft.people.map((p) => Number(p.key))) + 1);
+              change({ people: [...draft.people, newPerson(key)] });
+            }}
+            onRemove={(key) => change({ people: draft.people.filter((p) => p.key !== key) })}
+          />
         )}
-
-        {step === 1 && (
-          <>
-            <p className="text-sm text-muted">
-              Which accounts are you counting on for retirement? Uncheck anything earmarked for
-              something else, like a brokerage saved for a house.
-            </p>
-            {accounts.map((a) => (
-              <label key={a.id} className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={selected.has(a.id)}
-                  onChange={() => toggleAccount(a.id)}
-                />
-                <span>{a.name}</span>
-                <span className="text-muted">${Math.round(a.balance).toLocaleString()}</span>
-              </label>
-            ))}
-          </>
+        {step === "Accounts" && <AccountsStep draft={draft} onChange={changeAccount} />}
+        {step === "Contributions" && <ContributionsStep draft={draft} onChange={changeAccount} />}
+        {step === "Spending" && (
+          <SpendingStep
+            draft={draft}
+            months={view.settings?.annualSpending ? null : (view.spendingSuggestion?.months ?? null)}
+            onChange={change}
+            onChangePerson={changePerson}
+          />
         )}
+        {step === "Review" && <ReviewStep draft={draft} />}
 
-        {step === 2 && (
-          <>
-            <p className="text-sm text-muted">
-              Record what you contribute regularly. Skip any account you&apos;d rather log by hand.
-            </p>
-            {accounts
-              .filter((a) => selected.has(a.id))
-              .map((a) => {
-                const draft = drafts.find((d) => d.accountId === a.id)!;
-                return (
-                  <div key={a.id} className="rounded-lg border border-line p-3">
-                    <label className="flex items-center gap-2 text-sm font-medium">
-                      <input
-                        type="checkbox"
-                        checked={draft.enabled}
-                        onChange={(e) => updateDraft(a.id, { enabled: e.target.checked })}
-                      />
-                      {a.name}
-                    </label>
-                    {draft.enabled && (
-                      <div className="mt-2 grid gap-2 sm:grid-cols-4">
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          className="input"
-                          placeholder={draft.basis === "AMOUNT" ? "Amount" : "Percent"}
-                          value={draft.amount}
-                          onChange={(e) => updateDraft(a.id, { amount: e.target.value })}
-                        />
-                        <select
-                          className="input"
-                          value={draft.basis}
-                          onChange={(e) =>
-                            updateDraft(a.id, { basis: e.target.value as ScheduleDraft["basis"] })
-                          }
-                        >
-                          <option value="AMOUNT">Dollars</option>
-                          <option value="PERCENT_OF_SALARY">% of salary</option>
-                        </select>
-                        <select
-                          className="input"
-                          value={draft.frequency}
-                          onChange={(e) =>
-                            updateDraft(a.id, { frequency: e.target.value as ScheduleDraft["frequency"] })
-                          }
-                        >
-                          <option value="WEEKLY">Weekly</option>
-                          <option value="BIWEEKLY">Every 2 weeks</option>
-                          <option value="MONTHLY">Monthly</option>
-                        </select>
-                        <select
-                          className="input"
-                          value={draft.source}
-                          onChange={(e) =>
-                            updateDraft(a.id, { source: e.target.value as ScheduleDraft["source"] })
-                          }
-                        >
-                          <option value="EMPLOYEE_PRETAX">Pre-tax</option>
-                          <option value="EMPLOYEE_ROTH">Roth</option>
-                          <option value="AFTER_TAX">After-tax</option>
-                        </select>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-
-            <div className="rounded-lg border border-line p-3">
-              <p className="text-sm font-medium">Employer match (optional)</p>
-              <div className="mt-2 grid gap-2 sm:grid-cols-3">
-                <select
-                  className="input"
-                  value={matchAccountId}
-                  onChange={(e) => setMatchAccountId(e.target.value)}
-                >
-                  <option value="">No match</option>
-                  {accounts
-                    .filter((a) => selected.has(a.id))
-                    .map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
-                </select>
-                <input
-                  type="number"
-                  className="input"
-                  placeholder="Match %"
-                  value={matchPercent}
-                  onChange={(e) => setMatchPercent(e.target.value)}
-                />
-                <input
-                  type="number"
-                  className="input"
-                  placeholder="Up to % of salary"
-                  value={matchUpTo}
-                  onChange={(e) => setMatchUpTo(e.target.value)}
-                />
-              </div>
-              <p className="mt-1 text-xs text-muted">
-                e.g. 100% of the first 3% of salary.
-              </p>
-            </div>
-          </>
+        {error && (
+          <p role="alert" className="text-sm text-expense">
+            {error}
+          </p>
         )}
-
-        {step === 3 && (
-          <>
-            <p className="text-sm text-muted">
-              These are estimates, not predictions. The defaults are common planning assumptions
-              and you can change them any time.
-            </p>
-            <Field label="Expected annual return (%)">
-              <input
-                type="number"
-                step="0.1"
-                className="input"
-                value={expectedReturn}
-                onChange={(e) => setExpectedReturn(e.target.value)}
-              />
-            </Field>
-            <Field label="Inflation (%)">
-              <input
-                type="number"
-                step="0.1"
-                className="input"
-                value={inflation}
-                onChange={(e) => setInflation(e.target.value)}
-              />
-            </Field>
-            <Field
-              label="Income replacement (%)"
-              hint="Share of your current salary you'd want in retirement."
-            >
-              <input
-                type="number"
-                className="input"
-                value={replacement}
-                onChange={(e) => setReplacement(e.target.value)}
-              />
-            </Field>
-            <Field
-              label="Expected Social Security (monthly)"
-              hint="In today's dollars - use the estimate from your SSA statement as-is, don't inflate it."
-            >
-              <input
-                type="text"
-                inputMode="decimal"
-                className="input"
-                value={socialSecurity}
-                onChange={(e) => setSocialSecurity(e.target.value)}
-              />
-            </Field>
-          </>
-        )}
-
-        {error && <p className="text-sm text-expense">{error}</p>}
-
         <div className="flex justify-between gap-2 pt-2">
           <button
             type="button"
             className="btn-ghost"
-            disabled={step === 0 || busy}
-            onClick={() => setStep((s) => s - 1)}
+            disabled={position === 0 || busy}
+            onClick={() => goTo(position - 1)}
           >
             Back
           </button>
-          {step < steps.length - 1 ? (
-            <button type="button" className="btn-primary" onClick={() => setStep((s) => s + 1)}>
-              Next
-            </button>
-          ) : (
-            <button type="button" className="btn-primary" disabled={busy} onClick={finish}>
-              {busy ? "Saving..." : "Finish setup"}
-            </button>
-          )}
+          <button type="submit" className="btn-primary" disabled={busy}>
+            {step !== "Review" ? "Next" : busy ? "Saving..." : "Finish setup"}
+          </button>
         </div>
-      </div>
+      </form>
     </div>
   );
 }
 
-function Field({
-  label,
-  hint,
-  children,
+const labelOf = (person: PersonDraft, index: number) => person.name.trim() || `Person ${index + 1}`;
+
+function PeopleStep({
+  people,
+  members,
+  onChange,
+  onAdd,
+  onRemove,
 }: {
-  label: string;
-  hint?: string;
-  children: React.ReactNode;
+  people: PersonDraft[];
+  members: View["members"];
+  onChange: (key: string, patch: Partial<PersonDraft>) => void;
+  onAdd: () => void;
+  onRemove: (key: string) => void;
 }) {
   return (
-    <label className="block">
-      <span className="text-sm font-medium">{label}</span>
-      {children}
-      {hint && <span className="mt-1 block text-xs text-muted">{hint}</span>}
-    </label>
+    <>
+      <p className="text-sm text-muted">
+        Add everyone whose retirement this covers. They don&apos;t need a Moolah login.
+      </p>
+      {people.map((p, i) => {
+        const set = (key: keyof PersonDraft) => (value: string) => onChange(p.key, { [key]: value });
+        return (
+          <fieldset key={p.key} className="rounded-lg border border-line p-3">
+            <legend className="sr-only">{labelOf(p, i)}</legend>
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <p className="min-w-0 truncate text-sm font-medium">{labelOf(p, i)}</p>
+              {people.length > 1 && (
+                <button
+                  type="button"
+                  className="btn-ghost text-xs"
+                  aria-label={`Remove ${labelOf(p, i)}`}
+                  onClick={() => onRemove(p.key)}
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <InputField type="text" label="Name" value={p.name} onChange={set("name")} />
+              <Field label="Moolah login (optional)">
+                <select className="input" value={p.userId} onChange={(e) => set("userId")(e.target.value)}>
+                  <option value="">No login</option>
+                  {members
+                    .filter((m) => !people.some((other) => other.key !== p.key && other.userId === m.userId))
+                    .map((m) => (
+                      <option key={m.userId} value={m.userId}>
+                        {m.name}
+                      </option>
+                    ))}
+                </select>
+              </Field>
+              <InputField type="number" label="Birth year" value={p.birthYear} onChange={set("birthYear")} />
+              <InputField type="number" label="Retirement age" value={p.retireAge} onChange={set("retireAge")} />
+              <InputField
+                type="money"
+                label="Yearly salary"
+                hint="Before tax. Enter 0 for someone who isn't earning."
+                value={p.salary}
+                onChange={set("salary")}
+              />
+              <InputField
+                type="number"
+                label="Social Security claiming age (62 to 70)"
+                value={p.claimAge}
+                onChange={set("claimAge")}
+              />
+            </div>
+            <div className="mt-3">
+              <InputField
+                type="money"
+                label="Monthly Social Security at full retirement age, from the SSA statement"
+                hint="Already in today's dollars. Enter 0 to leave it out for now."
+                value={p.ssMonthlyAtFra}
+                onChange={set("ssMonthlyAtFra")}
+              />
+            </div>
+          </fieldset>
+        );
+      })}
+      <button type="button" className="btn-ghost text-xs" onClick={onAdd}>
+        Add another person
+      </button>
+    </>
+  );
+}
+
+interface AccountStepProps {
+  draft: SetupDraft;
+  onChange: (id: string, patch: Partial<AccountDraft>) => void;
+}
+
+function AccountsStep({ draft, onChange }: AccountStepProps) {
+  const others = draft.accounts.filter((a) => !a.includedByDefault);
+  const rows = (accounts: AccountDraft[]) =>
+    accounts.map((a) => <AccountRow key={a.id} account={a} people={draft.people} onChange={(p) => onChange(a.id, p)} />);
+  return (
+    <>
+      <p className="text-sm text-muted">
+        Tick the accounts that will pay for retirement, and say whose they are. Leave out anything saved for
+        something else, like a house.
+      </p>
+      {rows(draft.accounts.filter((a) => a.includedByDefault))}
+      {others.length > 0 && (
+        <>
+          <p className="text-sm text-muted">
+            These are left out unless you tick them. Include only money meant for retirement, not your emergency fund.
+          </p>
+          {rows(others)}
+        </>
+      )}
+    </>
+  );
+}
+
+function AccountRow({
+  account: a,
+  people,
+  onChange,
+}: {
+  account: AccountDraft;
+  people: PersonDraft[];
+  onChange: (patch: Partial<AccountDraft>) => void;
+}) {
+  const owner = ownerOf(a, people);
+  return (
+    <div role="group" aria-label={a.name} className="rounded-lg border border-line p-3">
+      <div className="flex items-start justify-between gap-2">
+        <CheckboxField label={a.name} checked={a.included} onChange={(included) => onChange({ included })} />
+        <span className="money text-sm text-muted">{formatUSDWhole(a.balance)}</span>
+      </div>
+      {a.included && (
+        <div className="mt-3 space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Kind">
+              <select
+                className="input"
+                value={a.kind}
+                onChange={(e) => onChange({ kind: e.target.value as AccountKind })}
+              >
+                {ACCOUNT_KINDS.map((kind) => (
+                  <option key={kind} value={kind}>
+                    {KIND_LABELS[kind]}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            {people.length > 1 && (
+              <Field label="Owner">
+                <select className="input" value={owner} onChange={(e) => onChange({ owner: e.target.value })}>
+                  {owner === UNCHOSEN && <option value={UNCHOSEN}>Choose an owner</option>}
+                  {people.map((p, i) => (
+                    <option key={p.key} value={p.key}>
+                      {labelOf(p, i)}
+                    </option>
+                  ))}
+                  {!needsOwner(a.kind) && <option value={JOINT}>Joint</option>}
+                </select>
+              </Field>
+            )}
+            {a.kind === "ROTH_IRA" && (
+              <InputField
+                type="money"
+                label="Contributed so far"
+                hint="Your own deposits, without growth. They can be taken out early without a penalty."
+                value={a.rothContributions}
+                onChange={(rothContributions) => onChange({ rothContributions })}
+              />
+            )}
+          </div>
+          {isWorkplacePlan(a.kind) && (
+            <CheckboxField label="Holds Roth money" checked={a.isRoth} onChange={(isRoth) => onChange({ isRoth })} />
+          )}
+          {a.kind === "K457B" && (
+            <CheckboxField
+              label="Government employer"
+              checked={a.governmental}
+              onChange={(governmental) => onChange({ governmental })}
+            />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const FREQUENCY_LABELS: Record<AccountDraft["frequency"], string> = {
+  WEEKLY: "Weekly",
+  BIWEEKLY: "Every 2 weeks",
+  MONTHLY: "Monthly",
+};
+const SOURCE_LABELS: Record<OwnSource, string> = {
+  EMPLOYEE_PRETAX: "Pre-tax",
+  EMPLOYEE_ROTH: "Roth",
+  AFTER_TAX: "After-tax",
+};
+
+function options<T extends string>(labels: Record<T, string>) {
+  return (Object.keys(labels) as T[]).map((value) => (
+    <option key={value} value={value}>
+      {labels[value]}
+    </option>
+  ));
+}
+
+function ContributionsStep({ draft, onChange }: AccountStepProps) {
+  const included = draft.accounts.filter((a) => a.included);
+  if (included.length === 0) {
+    return <p className="text-sm text-muted">No accounts are ticked, so there is nothing to contribute to yet.</p>;
+  }
+  return (
+    <>
+      <p className="text-sm text-muted">Add what goes in regularly. Skip any account that gets nothing.</p>
+      {included.map((a) => (
+        <ContributionRow
+          key={a.id}
+          account={a}
+          joint={ownerOf(a, draft.people) === JOINT}
+          onChange={(patch) => onChange(a.id, patch)}
+        />
+      ))}
+    </>
+  );
+}
+
+function ContributionRow({
+  account: a,
+  joint,
+  onChange,
+}: {
+  account: AccountDraft;
+  joint: boolean;
+  onChange: (patch: Partial<AccountDraft>) => void;
+}) {
+  return (
+    <div role="group" aria-label={a.name} className="space-y-3 rounded-lg border border-line p-3">
+      <p className="text-sm font-medium">{a.name}</p>
+      {a.hasSchedule ? (
+        <p className="text-sm text-muted">A regular contribution is already saved.</p>
+      ) : (
+        <CheckboxField
+          label="Regular contribution"
+          checked={a.contributes}
+          onChange={(contributes) => onChange({ contributes })}
+        />
+      )}
+      {a.contributes && !a.hasSchedule && (
+        <div className="grid items-end gap-3 sm:grid-cols-2">
+          <InputField
+            type="money"
+            label={a.basis === "AMOUNT" ? "Amount each time" : "Percent of salary"}
+            value={a.size}
+            onChange={(size) => onChange({ size })}
+          />
+          <Field label="Entered as">
+            <select
+              className="input"
+              value={a.basis}
+              onChange={(e) => onChange({ basis: e.target.value as AccountDraft["basis"] })}
+            >
+              <option value="AMOUNT">Dollars</option>
+              {/* A joint account has no one salary to take a percent of. */}
+              {(!joint || a.basis === "PERCENT_OF_SALARY") && <option value="PERCENT_OF_SALARY">% of salary</option>}
+            </select>
+          </Field>
+          <Field label="How often">
+            <select
+              className="input"
+              value={a.frequency}
+              onChange={(e) => onChange({ frequency: e.target.value as AccountDraft["frequency"] })}
+            >
+              {options(FREQUENCY_LABELS)}
+            </select>
+          </Field>
+          <Field label="Type">
+            <select
+              className="input"
+              value={sourceOf(a)}
+              onChange={(e) => onChange({ source: e.target.value as OwnSource })}
+            >
+              {options(SOURCE_LABELS)}
+            </select>
+          </Field>
+        </div>
+      )}
+      {canHaveMatch(a.kind) &&
+        (a.hasMatch ? (
+          <p className="text-sm text-muted">An employer match is already saved.</p>
+        ) : (
+          <CheckboxField label="Employer match" checked={a.matched} onChange={(matched) => onChange({ matched })} />
+        ))}
+      {canHaveMatch(a.kind) && a.matched && !a.hasMatch && (
+        <div>
+          <div className="grid items-end gap-3 sm:grid-cols-2">
+            <InputField
+              type="number"
+              label="Match (%)"
+              value={a.matchPercent}
+              onChange={(matchPercent) => onChange({ matchPercent })}
+            />
+            <InputField
+              type="number"
+              label="Of the first (% of salary)"
+              value={a.matchUpTo}
+              onChange={(matchUpTo) => onChange({ matchUpTo })}
+            />
+          </div>
+          <p className="mt-1 text-xs text-muted">For example, 100% of the first 3% of salary.</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SpendingStep({
+  draft,
+  months,
+  onChange,
+  onChangePerson,
+}: {
+  draft: SetupDraft;
+  /** Months of transactions behind the filled-in amount, or null when it didn't come from them. */
+  months: number | null;
+  onChange: (patch: Partial<SetupDraft>) => void;
+  onChangePerson: (key: string, patch: Partial<PersonDraft>) => void;
+}) {
+  const { expectedReturn, inflationRate, planToAge } = settingsOf(draft);
+  return (
+    <>
+      <InputField
+        type="money"
+        label="Yearly spending in retirement"
+        hint={
+          months === null
+            ? "In today's dollars, for the whole household. Leave out healthcare and tax, which the plan adds."
+            : `Filled in from ${months} months of your transactions, loan payments included. It leaves out healthcare and tax, which the plan adds, and large one-off purchases.`
+        }
+        value={draft.annualSpending}
+        onChange={(annualSpending) => onChange({ annualSpending })}
+      />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <InputField
+          type="number"
+          label="Tax allowance (%)"
+          hint="Added to every withdrawal to cover tax."
+          value={draft.taxAllowancePercent}
+          onChange={(taxAllowancePercent) => onChange({ taxAllowancePercent })}
+        />
+        <Field label="Filing status">
+          <select
+            className="input"
+            value={filingStatusOf(draft)}
+            onChange={(e) => onChange({ filingStatus: e.target.value as FilingStatus })}
+          >
+            {options(FILING_STATUS_LABELS)}
+          </select>
+        </Field>
+      </div>
+      {draft.people.map((p, i) => (
+        <fieldset key={p.key} className="rounded-lg border border-line p-3">
+          <legend className="sr-only">Healthcare for {labelOf(p, i)}</legend>
+          <p className="mb-3 text-sm font-medium">Healthcare for {labelOf(p, i)}</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <InputField
+              type="money"
+              label="Before 65, per year"
+              hint="Full price, without subsidies. Lower retirement income can cut this a lot."
+              value={p.healthcarePre65}
+              onChange={(healthcarePre65) => onChangePerson(p.key, { healthcarePre65 })}
+            />
+            <InputField
+              type="money"
+              label="From 65, per year"
+              hint="Medicare premiums and out-of-pocket costs. Leaves out long-term care."
+              value={p.healthcareFrom65}
+              onChange={(healthcareFrom65) => onChangePerson(p.key, { healthcareFrom65 })}
+            />
+          </div>
+        </fieldset>
+      ))}
+      <p className="text-xs text-muted">
+        The plan starts with a {String(expectedReturn)}% return, {String(inflationRate)}% inflation and money that
+        lasts to age {String(planToAge)}. You can change these in Plan settings afterwards.
+      </p>
+    </>
+  );
+}
+
+/** Typed money as it will be saved. Every step has been checked by now. */
+const typedMoney = (value: string) => formatUSDWhole(normalizeMoneyString(value) ?? 0);
+
+function ReviewStep({ draft }: { draft: SetupDraft }) {
+  const { people, accounts } = draft;
+  const included = accounts.filter((a) => a.included);
+  const contributionText = (a: AccountDraft) => {
+    if (a.hasSchedule) return "Contribution already saved";
+    if (!a.contributes) return "No regular contribution";
+    const size = a.basis === "AMOUNT" ? typedMoney(a.size) : `${a.size}% of salary`;
+    return `${size} ${FREQUENCY_LABELS[a.frequency].toLowerCase()}`;
+  };
+  const matchText = (a: AccountDraft) => {
+    if (!canHaveMatch(a.kind)) return "";
+    if (a.hasMatch) return ", match already saved";
+    return a.matched ? `, ${a.matchPercent}% match on the first ${a.matchUpTo}%` : "";
+  };
+
+  return (
+    <>
+      <p className="text-sm text-muted">Check these, then finish to see when you can retire.</p>
+      {people.map((p, i) => (
+        <section key={p.key}>
+          <h3 className="mb-2 text-sm font-medium">{labelOf(p, i)}</h3>
+          <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+            <SummaryItem label="Birth year" value={p.birthYear} />
+            <SummaryItem label="Retires at" value={p.retireAge} />
+            <SummaryItem label="Salary" value={typedMoney(p.salary)} />
+            <SummaryItem label="Social Security" value={`${typedMoney(p.ssMonthlyAtFra)}/mo at ${p.claimAge}`} />
+            <SummaryItem label="Healthcare before 65" value={`${typedMoney(p.healthcarePre65)}/yr`} />
+            <SummaryItem label="Healthcare from 65" value={`${typedMoney(p.healthcareFrom65)}/yr`} />
+          </dl>
+        </section>
+      ))}
+      <section>
+        <h3 className="mb-2 text-sm font-medium">Accounts</h3>
+        {included.length === 0 && <p className="text-sm text-muted">None counted.</p>}
+        <ul className="space-y-2 text-sm">
+          {included.map((a) => {
+            const owner = people.findIndex((p) => p.key === ownerOf(a, people));
+            return (
+              <li key={a.id}>
+                {a.name}
+                <span className="block text-xs text-muted">
+                  {KIND_LABELS[a.kind]}, {owner === -1 ? "joint" : labelOf(people[owner], owner)}. {contributionText(a)}
+                  {matchText(a)}.
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+      <section>
+        <h3 className="mb-2 text-sm font-medium">Spending</h3>
+        <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+          <SummaryItem label="Yearly spending" value={typedMoney(draft.annualSpending)} />
+          <SummaryItem label="Tax allowance" value={`${draft.taxAllowancePercent}%`} />
+          <SummaryItem label="Filing status" value={FILING_STATUS_LABELS[filingStatusOf(draft)]} />
+        </dl>
+      </section>
+    </>
   );
 }

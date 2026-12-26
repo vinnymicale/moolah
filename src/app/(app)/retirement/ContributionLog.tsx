@@ -7,6 +7,7 @@ import ConfirmDeleteButton from "@/components/ConfirmDeleteButton";
 import { formatUSD } from "@/lib/money";
 import type { RetirementAccountDTO, ContributionDTO } from "@/lib/queries/retirement";
 import type { ContributionSource } from "@/generated/prisma/enums";
+import { joinWithAnd } from "./answer-copy";
 
 const SOURCE_OPTIONS: { value: ContributionSource; label: string }[] = [
   { value: "EMPLOYEE_PRETAX", label: "Pre-tax" },
@@ -53,16 +54,19 @@ export function ContributionLog({
   accounts,
   recentContributions,
   currentMonthlyContribution,
-  limitsUseYtdOverride,
+  people,
   taxYear,
+  canManage,
 }: {
   accounts: RetirementAccountDTO[];
   recentContributions: ContributionDTO[];
   currentMonthlyContribution: number;
-  limitsUseYtdOverride: boolean;
+  people: { name: string; limits: { usesYtdOverride: boolean } }[];
   taxYear: number;
+  canManage: boolean;
 }) {
   const router = useRouter();
+  const withTotals = joinWithAnd(people.filter((p) => p.limits.usesYtdOverride).map((p) => p.name));
   const [accountId, setAccountId] = useState(accounts[0]?.id ?? "");
   const [date, setDate] = useState(todayISO());
   const [amount, setAmount] = useState("");
@@ -114,10 +118,11 @@ export function ContributionLog({
     <div className="card mb-5 p-4">
       <h2 className="mb-3 text-sm font-semibold">Contributions counting toward {taxYear}</h2>
 
-      {limitsUseYtdOverride && (
+      {withTotals && (
         <p className="mb-3 text-sm text-muted">
-          Your {taxYear} contribution limits come from the YTD totals you entered above, so
-          entries here don&apos;t count toward them.
+          {people.length > 1
+            ? `The ${taxYear} contribution limits for ${withTotals} come from the YTD totals entered above, so entries here for ${withTotals} don't count toward them.`
+            : `Your ${taxYear} contribution limits come from the YTD totals you entered above, so entries here don't count toward them.`}
         </p>
       )}
 
@@ -127,74 +132,76 @@ export function ContributionLog({
         </p>
       )}
 
-      <form onSubmit={submit} className="mb-4 grid gap-2 sm:grid-cols-5">
-        <HiddenLabel label="Account" className="block sm:col-span-2">
-          <select
-            className="input w-full"
-            value={accountId}
-            onChange={(e) => setAccountId(e.target.value)}
-          >
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
-        </HiddenLabel>
-        <HiddenLabel label="Date" className="block">
-          <input
-            type="date"
-            className="input w-full"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-          />
-        </HiddenLabel>
-        <HiddenLabel label="Amount" className="block">
-          <input
-            type="text"
-            inputMode="decimal"
-            className="input w-full"
-            placeholder="Amount"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-          />
-        </HiddenLabel>
-        <HiddenLabel label="Source" className="block">
-          <select
-            className="input w-full"
-            value={source}
-            onChange={(e) => setSource(e.target.value as ContributionSource)}
-          >
-            {SOURCE_OPTIONS.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-        </HiddenLabel>
-        {canBackdate && (
-          <label className="flex items-start gap-2 text-xs text-muted sm:col-span-5">
+      {canManage && (
+        <form onSubmit={submit} className="mb-4 grid gap-2 sm:grid-cols-5">
+          <HiddenLabel label="Account" className="block sm:col-span-2">
+            <select
+              className="input w-full"
+              value={accountId}
+              onChange={(e) => setAccountId(e.target.value)}
+            >
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          </HiddenLabel>
+          <HiddenLabel label="Date" className="block">
             <input
-              type="checkbox"
-              className="mt-0.5"
-              checked={applyToPriorYear}
-              onChange={(e) => setApplyToPriorYear(e.target.checked)}
+              type="date"
+              className="input w-full"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
             />
-            <span>
-              Count this toward my {backdateWindow.priorYear} IRA limit. You can contribute for{" "}
-              {backdateWindow.priorYear} until the tax filing deadline in April {backdateWindow.year}.
-            </span>
-          </label>
-        )}
-        <button type="submit" className="btn-primary sm:col-span-5" disabled={busy || !accountId}>
-          {busy ? "Adding..." : "Add contribution"}
-        </button>
-      </form>
+          </HiddenLabel>
+          <HiddenLabel label="Amount" className="block">
+            <input
+              type="text"
+              inputMode="decimal"
+              className="input w-full"
+              placeholder="Amount"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+            />
+          </HiddenLabel>
+          <HiddenLabel label="Source" className="block">
+            <select
+              className="input w-full"
+              value={source}
+              onChange={(e) => setSource(e.target.value as ContributionSource)}
+            >
+              {SOURCE_OPTIONS.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </HiddenLabel>
+          {canBackdate && (
+            <label className="flex items-start gap-2 text-xs text-muted sm:col-span-5">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={applyToPriorYear}
+                onChange={(e) => setApplyToPriorYear(e.target.checked)}
+              />
+              <span>
+                Count this toward my {backdateWindow.priorYear} IRA limit. You can contribute for{" "}
+                {backdateWindow.priorYear} until the tax filing deadline in April {backdateWindow.year}.
+              </span>
+            </label>
+          )}
+          <button type="submit" className="btn-primary sm:col-span-5" disabled={busy || !accountId}>
+            {busy ? "Adding..." : "Add contribution"}
+          </button>
+        </form>
+      )}
 
       {error && <p className="mb-3 text-sm text-expense">{error}</p>}
 
       {recentContributions.length === 0 ? (
-        <p className="text-sm text-muted">Nothing recorded for {taxYear} yet.</p>
+        <p className="text-sm text-muted">Nothing to show for {taxYear}.</p>
       ) : (
         <ul className="space-y-2">
           {recentContributions.map((c) => (
@@ -209,11 +216,13 @@ export function ContributionLog({
               </div>
               <div className="flex items-center gap-2">
                 <span className="money font-medium">{formatUSD(c.amount)}</span>
-                <ConfirmDeleteButton
-                  onConfirm={() => remove(c.id)}
-                  label={`contribution to ${c.accountName}`}
-                  size="sm"
-                />
+                {canManage && (
+                  <ConfirmDeleteButton
+                    onConfirm={() => remove(c.id)}
+                    label={`contribution to ${c.accountName}`}
+                    size="sm"
+                  />
+                )}
               </div>
             </li>
           ))}

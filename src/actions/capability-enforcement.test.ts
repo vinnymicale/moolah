@@ -26,6 +26,8 @@ const GATES: Record<string, string[]> = {
   "import.ts": ["EDIT_TRANSACTIONS"],
   "tags.ts": ["EDIT_TRANSACTIONS"],
   "retirement.ts": ["MANAGE_RETIREMENT"],
+  "retirement-people.ts": ["MANAGE_RETIREMENT"],
+  "retirement-scenarios.ts": ["MANAGE_RETIREMENT"],
   "card-rewards.ts": ["MANAGE_ACCOUNTS"],
   "card-offers.ts": ["MANAGE_OFFERS"],
 };

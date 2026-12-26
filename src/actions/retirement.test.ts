@@ -1,30 +1,29 @@
-// Action-layer tests: demo-mode short-circuit, ownership checks, schema
-// validation, and the wizard's completedAt handling, with side-effecting
-// imports stubbed.
+// Action-layer tests: demo-mode short-circuit, ownership checks and schema
+// validation, with side-effecting imports stubbed.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/household", () => ({ requireCapability: vi.fn() }));
+vi.mock("@/lib/audit", () => ({ recordAudit: vi.fn() }));
 
 const demoMode = { value: false };
 vi.mock("@/lib/demo-guard", () => ({ isDemoMode: () => demoMode.value }));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    retirementPlan: { upsert: vi.fn(), update: vi.fn(), findUnique: vi.fn() },
     financialAccount: { findFirst: vi.fn() },
     contribution: { create: vi.fn(), findFirst: vi.fn(), delete: vi.fn() },
     contributionSchedule: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
     employerMatch: { upsert: vi.fn() },
     ytdContribution: { upsert: vi.fn(), deleteMany: vi.fn() },
+    retirementPerson: { count: vi.fn() },
+    retirementAccountSettings: { findFirst: vi.fn() },
     $transaction: vi.fn((ops: unknown[]) => Promise.all(ops)),
   },
 }));
 
 import {
-  saveRetirementPlanAction,
-  completeWizardAction,
   createContributionAction,
   deleteContributionAction,
   createScheduleAction,
@@ -34,28 +33,17 @@ import {
   saveYtdContributionsAction,
   clearYtdContributionsAction,
 } from "./retirement";
+import { recordAudit } from "@/lib/audit";
+import { ForbiddenError } from "@/lib/forbidden";
 import { prisma } from "@/lib/prisma";
 import { requireCapability } from "@/lib/household";
 
 const householdMock = vi.mocked(requireCapability);
-const plan = vi.mocked(prisma.retirementPlan);
 const account = vi.mocked(prisma.financialAccount);
 const contribution = vi.mocked(prisma.contribution);
 const schedule = vi.mocked(prisma.contributionSchedule);
 const match = vi.mocked(prisma.employerMatch);
 const ytd = vi.mocked(prisma.ytdContribution);
-
-const validPlan = {
-  birthYear: 1990,
-  targetRetirementAge: 65,
-  expectedReturn: 7,
-  inflationRate: 3,
-  incomeReplacementRatio: 80,
-  safeWithdrawalRate: 4,
-  expectedSocialSecurityMonthly: 0,
-  currentAnnualSalary: 100_000,
-  salaryGrowthRate: 0,
-};
 
 const validContribution = {
   financialAccountId: "a1",
@@ -68,7 +56,12 @@ beforeEach(() => {
   vi.clearAllMocks();
   demoMode.value = false;
   householdMock.mockResolvedValue({ userId: "u1", householdId: "h1" } as Awaited<ReturnType<typeof requireCapability>>);
-  account.findFirst.mockResolvedValue({ id: "a1", householdId: "h1" } as never);
+  account.findFirst.mockResolvedValue({ name: "Work 401k" } as never);
+  contribution.create.mockResolvedValue({ id: "c1" } as never);
+  schedule.create.mockResolvedValue({ id: "s1" } as never);
+  match.upsert.mockResolvedValue({ id: "m1" } as never);
+  ytd.deleteMany.mockResolvedValue({ count: 1 } as never);
+  vi.mocked(prisma.retirementPerson.count).mockResolvedValue(0);
 });
 
 describe("demo-mode guard", () => {
@@ -76,54 +69,9 @@ describe("demo-mode guard", () => {
     demoMode.value = true;
   });
 
-  it("short-circuits plan saves without writing", async () => {
-    expect(await saveRetirementPlanAction(validPlan)).toEqual({ ok: true });
-    expect(plan.upsert).not.toHaveBeenCalled();
-  });
-
   it("short-circuits contribution creation without writing", async () => {
     expect(await createContributionAction(validContribution)).toEqual({ ok: true });
     expect(contribution.create).not.toHaveBeenCalled();
-  });
-});
-
-describe("saveRetirementPlanAction", () => {
-  it("upserts the plan for the current user", async () => {
-    const r = await saveRetirementPlanAction(validPlan);
-    expect(r).toEqual({ ok: true });
-    expect(plan.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { householdId: "h1" } }),
-    );
-  });
-
-  it("rejects an implausible birth year", async () => {
-    const r = await saveRetirementPlanAction({ ...validPlan, birthYear: 1200 });
-    expect(r.ok).toBe(false);
-  });
-
-  it("rejects a retirement age below 30", async () => {
-    const r = await saveRetirementPlanAction({ ...validPlan, targetRetirementAge: 12 });
-    expect(r.ok).toBe(false);
-  });
-
-  it("rejects a negative salary", async () => {
-    const r = await saveRetirementPlanAction({ ...validPlan, currentAnnualSalary: -1 });
-    expect(r.ok).toBe(false);
-  });
-
-  it("does not set completedAt", async () => {
-    await saveRetirementPlanAction(validPlan);
-    const arg = plan.upsert.mock.calls[0][0] as { create: Record<string, unknown> };
-    expect(arg.create.completedAt).toBeUndefined();
-  });
-});
-
-describe("completeWizardAction", () => {
-  it("stamps completedAt", async () => {
-    const r = await completeWizardAction();
-    expect(r).toEqual({ ok: true });
-    const arg = plan.update.mock.calls[0][0] as { data: { completedAt: Date } };
-    expect(arg.data.completedAt).toBeInstanceOf(Date);
   });
 });
 
@@ -204,16 +152,18 @@ describe("deleteContributionAction", () => {
   });
 
   it("deletes an owned contribution", async () => {
-    contribution.findFirst.mockResolvedValue({ id: "c1", householdId: "h1" } as never);
+    contribution.findFirst.mockResolvedValue({ financialAccount: { name: "Work 401k" } } as never);
     const r = await deleteContributionAction("c1");
     expect(r).toEqual({ ok: true });
     expect(contribution.delete).toHaveBeenCalledWith({ where: { id: "c1" } });
   });
 
   it("scopes the ownership check to the contribution id and the current user", async () => {
-    contribution.findFirst.mockResolvedValue({ id: "c1", householdId: "h1" } as never);
+    contribution.findFirst.mockResolvedValue({ financialAccount: { name: "Work 401k" } } as never);
     await deleteContributionAction("c1");
-    expect(contribution.findFirst).toHaveBeenCalledWith({ where: { id: "c1", householdId: "h1" } });
+    expect(contribution.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "c1", householdId: "h1" } }),
+    );
   });
 });
 
@@ -316,7 +266,7 @@ describe("deleteScheduleAction", () => {
   });
 
   it("archives an owned schedule", async () => {
-    schedule.findFirst.mockResolvedValue({ id: "s1", householdId: "h1" } as never);
+    schedule.findFirst.mockResolvedValue({ financialAccount: { name: "Work 401k" } } as never);
     const r = await deleteScheduleAction("s1");
     expect(r).toEqual({ ok: true });
     expect(schedule.update).toHaveBeenCalledWith({
@@ -326,9 +276,11 @@ describe("deleteScheduleAction", () => {
   });
 
   it("scopes the ownership check to the schedule id and the current user", async () => {
-    schedule.findFirst.mockResolvedValue({ id: "s1", householdId: "h1" } as never);
+    schedule.findFirst.mockResolvedValue({ financialAccount: { name: "Work 401k" } } as never);
     await deleteScheduleAction("s1");
-    expect(schedule.findFirst).toHaveBeenCalledWith({ where: { id: "s1", householdId: "h1" } });
+    expect(schedule.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "s1", householdId: "h1" } }),
+    );
   });
 });
 
@@ -424,5 +376,162 @@ describe("clearYtdContributionsAction", () => {
     demoMode.value = true;
     expect(await clearYtdContributionsAction(2026)).toEqual({ ok: true });
     expect(ytd.deleteMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("percent-of-salary schedules need an owner", () => {
+  const percent = {
+    financialAccountId: "a1",
+    basis: "PERCENT_OF_SALARY" as const,
+    percentOfSalary: 6,
+    source: "EMPLOYEE_PRETAX" as const,
+    frequency: "MONTHLY" as const,
+    interval: 1,
+    startDate: "2026-01-01",
+  };
+  const saves = [
+    ["creating", () => createScheduleAction(percent)],
+    ["updating", () => updateScheduleAction("s1", percent)],
+  ] as const;
+
+  beforeEach(() => {
+    schedule.findFirst.mockResolvedValue({ id: "s1" } as never);
+    vi.mocked(prisma.retirementAccountSettings.findFirst).mockResolvedValue(null);
+  });
+
+  it.each(saves)("refuses %s one on an account with no owner", async (_, save) => {
+    vi.mocked(prisma.retirementPerson.count).mockResolvedValue(1);
+    expect(await save()).toEqual({ ok: false, error: "Choose who owns this account first." });
+    expect(schedule.create).not.toHaveBeenCalled();
+    expect(schedule.update).not.toHaveBeenCalled();
+  });
+
+  it.each(saves)("allows %s one before the household has any people", async (_, save) => {
+    vi.mocked(prisma.retirementPerson.count).mockResolvedValue(0);
+    expect((await save()).ok).toBe(true);
+  });
+
+  it("allows one once the account has an owner", async () => {
+    vi.mocked(prisma.retirementPerson.count).mockResolvedValue(2);
+    vi.mocked(prisma.retirementAccountSettings.findFirst).mockResolvedValue({ personId: "p1" } as never);
+    expect((await createScheduleAction(percent)).ok).toBe(true);
+    expect(prisma.retirementAccountSettings.findFirst).toHaveBeenCalledWith({
+      where: { householdId: "h1", financialAccountId: "a1" },
+      select: { personId: true },
+    });
+  });
+});
+
+describe("audit trail", () => {
+  const scheduled = {
+    financialAccountId: "a1",
+    basis: "AMOUNT" as const,
+    amount: 98_765,
+    source: "EMPLOYEE_PRETAX" as const,
+    frequency: "MONTHLY" as const,
+    interval: 1,
+    startDate: "2026-01-01",
+  };
+  const ytdTotals = {
+    financialAccountId: "a1",
+    year: 2026,
+    entries: [{ source: "EMPLOYEE_PRETAX" as const, amount: 98_765 }],
+  };
+  const formula = {
+    financialAccountId: "a1",
+    tiers: [{ matchPercent: 73, upToPercentOfSalary: 3 }],
+    annualCap: 98_765,
+  };
+  const writes = [
+    [
+      "adding a contribution",
+      () => createContributionAction({ ...validContribution, amount: 98_765, note: "98765 bonus" }),
+      { action: "retirement.contribution.save", entityType: "Contribution", entityId: "c1", summary: "Work 401k" },
+    ],
+    [
+      "deleting a contribution",
+      () => deleteContributionAction("c1"),
+      { action: "retirement.contribution.delete", entityType: "Contribution", entityId: "c1", summary: "Work 401k" },
+    ],
+    [
+      "adding a schedule",
+      () => createScheduleAction(scheduled),
+      { action: "retirement.schedule.save", entityType: "ContributionSchedule", entityId: "s1", summary: "Work 401k" },
+    ],
+    [
+      "editing a schedule",
+      () => updateScheduleAction("s1", scheduled),
+      { action: "retirement.schedule.save", entityType: "ContributionSchedule", entityId: "s1", summary: "Work 401k" },
+    ],
+    [
+      "deleting a schedule",
+      () => deleteScheduleAction("s1"),
+      { action: "retirement.schedule.delete", entityType: "ContributionSchedule", entityId: "s1", summary: "Work 401k" },
+    ],
+    [
+      "saving year-to-date totals",
+      () => saveYtdContributionsAction(ytdTotals),
+      { action: "retirement.ytd.save", entityType: "YtdContribution", summary: "Work 401k for 2026" },
+    ],
+    [
+      "clearing year-to-date totals",
+      () => clearYtdContributionsAction(2026),
+      { action: "retirement.ytd.delete", entityType: "YtdContribution", summary: "All accounts for 2026" },
+    ],
+    [
+      "saving an employer match",
+      () => saveEmployerMatchAction(formula),
+      { action: "retirement.match.save", entityType: "EmployerMatch", entityId: "m1", summary: "Work 401k" },
+    ],
+  ] as const;
+
+  beforeEach(() => {
+    const owned = { financialAccount: { name: "Work 401k" } };
+    contribution.findFirst.mockResolvedValue(owned as never);
+    schedule.findFirst.mockResolvedValue(owned as never);
+  });
+
+  // An exact match, so no amount can appear anywhere in the entry.
+  it.each(writes)("records %s once, by account and without amounts", async (_, write, entry) => {
+    expect(await write()).toEqual({ ok: true });
+    expect(vi.mocked(recordAudit).mock.calls).toEqual([[{ householdId: "h1", actorId: "u1", ...entry }]]);
+  });
+
+  it.each(writes)("records nothing for %s in demo mode", async (_, write) => {
+    demoMode.value = true;
+    await write();
+    expect(recordAudit).not.toHaveBeenCalled();
+  });
+
+  it("records nothing when there were no year-to-date totals to clear", async () => {
+    ytd.deleteMany.mockResolvedValue({ count: 0 } as never);
+    expect(await clearYtdContributionsAction(2026)).toEqual({ ok: true });
+    expect(recordAudit).not.toHaveBeenCalled();
+  });
+
+  it.each(writes)("records nothing for %s without permission", async (_, write) => {
+    householdMock.mockRejectedValue(new ForbiddenError("You can't edit the retirement plan."));
+    expect((await write()).ok).toBe(false);
+    expect(recordAudit).not.toHaveBeenCalled();
+  });
+
+  // Clearing names no account or row, so permission is all that can refuse it.
+  it.each(writes.filter(([name]) => name !== "clearing year-to-date totals"))(
+    "records nothing for %s that belongs to someone else",
+    async (_, write) => {
+      account.findFirst.mockResolvedValue(null);
+      contribution.findFirst.mockResolvedValue(null);
+      schedule.findFirst.mockResolvedValue(null);
+      expect((await write()).ok).toBe(false);
+      expect(recordAudit).not.toHaveBeenCalled();
+    },
+  );
+
+  it("records nothing when the database refuses to clear the totals", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    ytd.deleteMany.mockRejectedValue(new Error("offline"));
+    expect((await clearYtdContributionsAction(2026)).ok).toBe(false);
+    logged.mockRestore();
+    expect(recordAudit).not.toHaveBeenCalled();
   });
 });

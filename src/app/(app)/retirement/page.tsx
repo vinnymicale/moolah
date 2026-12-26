@@ -1,36 +1,57 @@
+import Link from "next/link";
 import { requirePageCapability } from "@/lib/household";
 import { getRetirementPageData } from "@/lib/queries/retirement";
-import { getDemoHouseholdId } from "@/lib/demo-session";
+import { getRetirementPlanView } from "@/lib/queries/retirement-plan";
+import { getDemoViewer } from "@/lib/demo-session";
 import { userTodayISO } from "@/lib/user-tz";
-import { PageHeader, EmptyState, StatCard } from "@/components/ui-bits";
-import { formatUSDWhole } from "@/lib/money";
+import { PageHeader, EmptyState } from "@/components/ui-bits";
 import { SetupWizard } from "./SetupWizard";
-import { VerdictHeader, RequiredSavingsPanel } from "./VerdictHeader";
-import { ProjectionChart } from "./ProjectionChart";
-import { ContributionLimits } from "./ContributionLimits";
-import { GrowthAttribution } from "./GrowthAttribution";
-import { AccountAdvice } from "./AccountAdvice";
-import { ContributionSchedules } from "./ContributionSchedules";
-import { ContributionLog } from "./ContributionLog";
-import { AssumptionsPanel } from "./AssumptionsPanel";
+import { ReviewCard } from "./ReviewCard";
+import { PlanTab } from "./PlanTab";
+import { DetailsTab } from "./DetailsTab";
 
 const DEMO_MODE = process.env.DEMO_MODE === "true";
+
+async function pageViewer() {
+  if (DEMO_MODE) {
+    const viewer = await getDemoViewer();
+    return {
+      householdId: viewer?.householdId ?? "",
+      viewerId: viewer?.userId ?? null,
+      canManage: true,
+      canViewAccounts: true,
+      canViewTransactions: true,
+    };
+  }
+  const { householdId, userId, can } = await requirePageCapability("VIEW_RETIREMENT");
+  return {
+    householdId,
+    viewerId: userId,
+    canManage: can("MANAGE_RETIREMENT"),
+    canViewAccounts: can("VIEW_ACCOUNTS"),
+    canViewTransactions: can("VIEW_TRANSACTIONS"),
+  };
+}
 
 export default async function RetirementPage({
   searchParams,
 }: {
-  searchParams: Promise<{ year?: string }>;
+  searchParams: Promise<{ tab?: string; year?: string }>;
 }) {
-  const householdId = DEMO_MODE ? ((await getDemoHouseholdId()) ?? "") : (await requirePageCapability("VIEW_RETIREMENT")).householdId;
+  const { householdId, viewerId, ...access } = await pageViewer();
+  const { canManage } = access;
   const today = await userTodayISO();
-  const yearParam = Number((await searchParams).year);
-  const data = await getRetirementPageData(
-    householdId,
-    today,
-    Number.isInteger(yearParam) ? yearParam : undefined,
-  );
+  const { tab, year } = await searchParams;
+  const yearParam = Number(year);
+  // Only Details shows these, so the Plan tab doesn't wait for them.
+  const [view, data] = await Promise.all([
+    getRetirementPlanView({ householdId, todayISO: today, viewerId, ...access }),
+    tab === "details"
+      ? getRetirementPageData(householdId, today, access, Number.isInteger(yearParam) ? yearParam : undefined)
+      : null,
+  ]);
 
-  if (!data.hasAccounts) {
+  if (view.status === "no-accounts") {
     return (
       <div className="page-shell">
         <PageHeader title="Retirement" subtitle="Plan for the long game." />
@@ -43,76 +64,65 @@ export default async function RetirementPage({
     );
   }
 
-  if (!data.hasPlan) {
-    return <SetupWizard accounts={data.accounts} />;
+  const { input, answer, settings } = view;
+  if (!input || !answer || !settings) {
+    if (!canManage) {
+      return (
+        <div className="page-shell">
+          <PageHeader title="Retirement" subtitle="Plan for the long game." />
+          <div className="card p-5 text-sm">
+            The retirement plan hasn&apos;t been set up yet. Ask someone who can edit it.
+          </div>
+        </div>
+      );
+    }
+    const { employerMatches } = data ?? (await getRetirementPageData(householdId, today, access));
+    return (
+      <SetupWizard
+        view={view}
+        viewerId={viewerId}
+        matchedAccountIds={employerMatches.map((m) => m.financialAccountId)}
+        todayISO={today}
+      />
+    );
   }
 
   return (
-    <div className="stagger page-shell">
+    // The scenario panel is fixed, so the page leaves space for it: beside it on desktop, below on a phone.
+    <div className="stagger page-shell max-lg:has-data-scenario-panel:pb-[55vh] lg:has-data-scenario-panel:pr-96">
       <PageHeader title="Retirement" subtitle="Plan for the long game." />
 
-      <VerdictHeader
-        projection={data.projection!}
-        target={data.target!}
-        requiredSavings={data.requiredSavings!}
-      />
-
-      <div className="mb-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard label="Retirement balance" value={formatUSDWhole(data.totalBalance)} />
-        <StatCard
-          label={`Projected at ${data.assumptions!.targetRetirementAge}`}
-          value={formatUSDWhole(data.projection!.finalBalance)}
-          hint="In today's dollars"
-        />
-        <StatCard label="Target" value={formatUSDWhole(data.target!.target)} />
-        <StatCard
-          label="Monthly contribution"
-          value={formatUSDWhole(
-            data.currentMonthlyContribution + data.currentMonthlyEmployerMatch,
-          )}
-          hint={
-            data.currentMonthlyEmployerMatch > 0
-              ? `${formatUSDWhole(data.currentMonthlyContribution)} yours + ${formatUSDWhole(data.currentMonthlyEmployerMatch)} match`
-              : undefined
-          }
-          info="Employer match is included once a match formula is set, and counts toward the projection."
-        />
+      <div className="mb-5 flex w-fit gap-1 rounded-lg border border-line bg-surface2 p-1 text-sm">
+        <Link
+          href="/retirement"
+          aria-current={!data ? "page" : undefined}
+          className={`rounded-md px-3 py-1 ${!data ? "bg-surface font-medium" : "text-muted"}`}
+        >
+          Plan
+        </Link>
+        <Link
+          href="/retirement?tab=details"
+          aria-current={data ? "page" : undefined}
+          className={`rounded-md px-3 py-1 ${data ? "bg-surface font-medium" : "text-muted"}`}
+        >
+          Details
+        </Link>
       </div>
 
-      <ProjectionChart
-        points={data.projection!.points}
-        coastPoints={data.coastProjection!.points}
-        target={data.target!.target}
-      />
+      {view.needsReview && <ReviewCard view={view} canManage={canManage} />}
 
-      <div className="card-columns">
-        <RequiredSavingsPanel
-          requiredSavings={data.requiredSavings!}
-          employerMatchMonthly={data.currentMonthlyEmployerMatch}
+      {data ? (
+        <DetailsTab
+          view={view}
+          settings={settings}
+          thisYear={input.startYear}
+          todayISO={today}
+          data={data}
+          canManage={canManage}
         />
-        <ContributionLimits
-          limits={data.limits!}
-          accounts={data.accounts}
-          ytdContributions={data.ytdContributions}
-          availableTaxYears={data.availableTaxYears}
-        />
-        {data.accountAdvice && <AccountAdvice advice={data.accountAdvice} />}
-        {data.growth && <GrowthAttribution growth={data.growth} />}
-        <ContributionSchedules schedules={data.contributionSchedules} accounts={data.accounts} />
-        <ContributionLog
-          accounts={data.accounts}
-          recentContributions={data.recentContributions}
-          currentMonthlyContribution={data.currentMonthlyContribution}
-          limitsUseYtdOverride={data.limits!.usesYtdOverride}
-          taxYear={data.currentTaxYear}
-        />
-        <AssumptionsPanel
-          assumptions={data.assumptions!}
-          accounts={data.accounts}
-          employerMatch={data.employerMatch}
-          schedules={data.contributionSchedules}
-        />
-      </div>
+      ) : (
+        <PlanTab view={view} canManage={canManage} />
+      )}
     </div>
   );
 }

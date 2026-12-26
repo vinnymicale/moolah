@@ -1,8 +1,9 @@
 import { test, expect, type Page } from "@playwright/test";
 
-// Refunds, merging categories, saved filters and reconciling, through the UI on
-// the server that allows writes (see playwright.config.ts). Names carry a stamp
-// so the tests can run again on the same database.
+// Refunds, merging categories, saved filters, reconciling and contribution
+// schedules, through the UI on the server that allows writes (see
+// playwright.config.ts). Names carry a stamp so the tests can run again on the
+// same database.
 const STAMP = Date.now();
 
 test.beforeEach(async ({ page }) => {
@@ -64,7 +65,7 @@ test("saved filters follow the login to another browser", async ({ page, browser
   await page.goto("/transactions?amin=5&amax=20");
   await expect.poll(() => page.evaluate(() => localStorage.getItem("txnSavedFilters"))).toBe("[]");
 
-  await page.getByTitle("Save this filter combination").click();
+  await page.getByRole("main").getByTitle("Save this filter combination").click();
   await page.getByRole("dialog").getByRole("textbox").fill(`Small ${STAMP}`);
   await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("dialog")).toBeHidden();
@@ -73,10 +74,15 @@ test("saved filters follow the login to another browser", async ({ page, browser
   const elsewhere = await other.newPage();
   await signIn(elsewhere);
   await elsewhere.goto("/transactions");
-  const picker = elsewhere.locator("select").filter({ hasText: "Saved filters" });
+  // While a page streams in, the server's hidden copy of it can sit outside main
+  // for a moment after the real one appears.
+  const picker = elsewhere.getByRole("main").getByLabel("Apply a saved filter");
   await expect(picker.locator("option", { hasText: `Browser ${STAMP}` })).toHaveCount(1);
-  await picker.selectOption({ label: `Small ${STAMP}` });
-  await expect(elsewhere).toHaveURL(/amin=5/);
+  // Retry the choice in case it lands before hydration.
+  await expect(async () => {
+    await picker.selectOption({ label: `Small ${STAMP}` });
+    await expect(elsewhere).toHaveURL(/amin=5/, { timeout: 1000 });
+  }).toPass();
   await expect(elsewhere).toHaveURL(/amax=20/);
   await other.close();
 });
@@ -102,4 +108,25 @@ test("an account is reconciled against a statement, then reopened", async ({ pag
   await main.getByRole("button", { name: "Undo" }).click();
   await main.getByRole("button", { name: "Click to confirm" }).click();
   await expect(main.getByLabel(/^Starting balance/)).toBeVisible();
+});
+
+// Here rather than in retirement.spec.ts, whose demo server never saves. The other
+// server reads the same database, so the amount is too small to move its answer.
+test("a contribution schedule can be added and is still there after a reload", async ({ page }) => {
+  await page.goto("/retirement?tab=details#contributions");
+  const card = page.getByRole("main").locator("#contributions");
+  const amount = `1.${(STAMP % 90) + 10}`;
+  const edit = card.getByRole("button", { name: `Edit Roth IRA, Roth, $${amount} monthly` });
+
+  await card.getByRole("button", { name: "Add a schedule" }).click();
+  await card.getByLabel("Account").selectOption("Roth IRA");
+  await card.getByLabel("Amount").fill(amount);
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(edit).toBeVisible();
+  await page.reload();
+  await expect(edit).toBeVisible();
+
+  await edit.click();
+  await card.getByRole("button", { name: "Delete" }).click();
+  await expect(edit).toHaveCount(0);
 });

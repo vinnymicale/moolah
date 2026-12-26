@@ -41,10 +41,10 @@ Planned improvements, roughly in priority order:
 - **Background Plaid sync** - a cron sweep (default every 30 minutes) refreshes bank data on
   self-hosted deployments even with no browser open, so notifications still fire.
 - **First-run setup checklist** on the dashboard for brand-new accounts.
-- **Retirement planning** - a dedicated page for 401(k), IRA, and brokerage accounts: a projection
-  to your retirement age with a Coast FIRE comparison, a savings target, required-monthly-savings
-  gap, IRS contribution limits, and growth split into contributions vs. market return.
-  Contributions and balances can be entered by hand, so it works without a Plaid connection.
+- **Retirement planning** - a page that answers "when can we retire?" for the whole household. It
+  tests your plan against thousands of simulated markets, shows the earliest safe year, and lets you
+  try, save and compare scenarios. Contributions and balances can be entered by hand, so it works
+  without a Plaid connection.
 - **Receipt & document attachments** - upload a photo or PDF of a receipt and attach it to a
   transaction, so refunds, warranties, and expense reports have proof on hand without digging
   through email or a shoebox. Images are downscaled client-side and everything rides along in
@@ -142,24 +142,33 @@ Have a request? Open an issue on GitHub.
 
 [![Debt payoff planner](docs/screenshots/debt.png)](docs/screenshots/debt.png)
 
-- **Retirement** - retirement and investment accounts get their own page, on top of showing up in
-  Accounts as usual. Set your birth year, target age, expected return, inflation, income
-  replacement, and safe withdrawal rate once, and the page projects your balance to retirement
-  alongside a **Coast FIRE** line showing where you land if you stopped contributing today. It also
-  reports the target nest egg, the **required monthly savings** to reach it vs. what you currently
-  put in, progress against the year's **IRS contribution limits** (employee, total additions, and
-  IRA, with employer match counted), and **growth over the last 12 months** split into money you
-  contributed vs. market return. Every figure on the page
-  is in today's dollars, including the expected Social Security benefit you enter - put in the
-  estimate from your SSA statement without inflating it. Your **employer match** formula is entered
-  as tiers ("100% of the first 3%, then 50% of the next 2%") with an optional annual cap; the match
-  it earns is added to your monthly contribution figure, compounded in the projection, and counted
-  toward required savings. Because the match is a share of your pay, you can also set a **real
-  salary growth** rate - raises above inflation, where 0 means pay merely keeps up with inflation -
-  and the projected match steps up each year along with it. Assumptions, the salary growth rate, and
-  the match formula are all editable after setup from the Assumptions panel. Contributions can be
-  logged one at a time or put on a recurring schedule, and balances can be updated by hand, so
-  none of this needs a linked account.
+- **Retirement** - shows the earliest year your household can safely retire. Moolah runs your plan
+  through 5,000 simulated markets, and a year counts as safe when the money lasts in at least
+  **85%** of them. In the rest it runs out before the youngest person reaches 95. You also see the
+  odds for the year you planned and for the years around it, a chart of the likely range of
+  balances, and how much more to save each month if your planned year isn't safe.
+
+[![Retirement plan with the safe year, odds by year and saved scenarios](docs/screenshots/retirement.png)](docs/screenshots/retirement.png)
+
+  - **Everyone in one plan** - each person has their own age, salary, retirement age, Social
+    Security, healthcare costs and accounts. Contribution limits and employer matches are worked out
+    per person. Someone can be in the plan without a Moolah login.
+  - **Scenarios** - try retiring earlier, saving more, spending less or a Social Security cut, and
+    the answer updates as you go. Your plan doesn't change unless you choose **Make this the plan**.
+    Saved scenarios are shared with the household and listed with how much sooner or later each one
+    lets you retire.
+  - **Other income and costs** - add pensions, rent, a mortgage that ends or college costs, each with
+    its own start and end.
+  - **Who can see and edit** - by default everyone in the household can open the page and try
+    scenarios, and everyone except viewers can change the plan. An admin can turn either off for a
+    member or viewer. Anyone who can open the page sees everyone's salary and Social Security.
+  - **What it assumes** - 7% growth, 3% inflation, 12% volatility, 10% added to withdrawals for tax,
+    and healthcare at $18,000 a year per person before 65 and $7,500 after, rising faster than
+    inflation. You can change all of these. Amounts are in today's dollars.
+
+  These are estimates, not financial advice. The page doesn't check what happens if one person dies
+  early, and it doesn't work out state tax or tax by account type.
+
 ### Accounts & insight
 - **Accounts & net worth** - assets vs. liabilities with a live net-worth total. Any account can
   be **excluded from net worth** while still being tracked (e.g. student loans).
@@ -608,13 +617,14 @@ scripts/           setup.ts (first-run schema), local-db.ts (embedded Postgres r
 src/
   app/(auth)/      sign-in
   app/(app)/       dashboard, calendar, notifications, transactions, accounts, networth,
-                   recurring, budgets, goals, debt, categories, trends, settings
+                   recurring, budgets, goals, debt, retirement, categories, trends, settings
   app/api/         plaid (link/exchange/sync/recategorize), export (CSV),
                    backup (download/import), v1 (read-only API), chat (AI assistant), health
   actions/         server actions (mutations)
   lib/             prisma, auth/session, money, dates, recurrence, projection,
                    calendar, reports, queries/, plaid-sync, debt-payoff, milestones,
-                   budget-suggestions, notifications/ (triggers, engine, Discord delivery),
+                   retirement-plan/ (simulated odds, scenarios), budget-suggestions,
+                   notifications/ (triggers, engine, Discord delivery),
                    snapshots (net-worth history),
                    networth-forecast, backup/ (full export/restore, Google Drive),
                    crypto (secret encryption), api-auth (token auth)
@@ -637,7 +647,7 @@ appreciated.
 Moolah was developed with assistance from AI (Anthropic's Claude). It is a personal
 project provided **as-is, without warranty of any kind**, express or implied. You run it at your own
 risk: review the code before trusting it with real financial data, keep your own backups, and
-remember that anything it shows you (projections, debt payoff, net worth) is for
+remember that anything it shows you (projections, retirement odds, debt payoff, net worth) is for
 informational purposes only and is **not financial advice**. You are responsible for the security of
 your own deployment, credentials, and Plaid access tokens.
 

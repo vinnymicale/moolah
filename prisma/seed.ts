@@ -73,6 +73,10 @@ async function main() {
   await prisma.contribution.deleteMany({ where: { householdId: demoHousehold.id } });
   await prisma.contributionSchedule.deleteMany({ where: { householdId: demoHousehold.id } });
   await prisma.employerMatch.deleteMany({ where: { householdId: demoHousehold.id } });
+  await prisma.retirementScenario.deleteMany({ where: { householdId: demoHousehold.id } });
+  await prisma.retirementItem.deleteMany({ where: { householdId: demoHousehold.id } });
+  await prisma.retirementAccountSettings.deleteMany({ where: { householdId: demoHousehold.id } });
+  await prisma.retirementPerson.deleteMany({ where: { householdId: demoHousehold.id } });
   await prisma.retirementPlan.deleteMany({ where: { householdId: demoHousehold.id } });
   await prisma.financialAccount.deleteMany({ where: { householdId: demoHousehold.id } });
   await prisma.savingsGoal.deleteMany({ where: { householdId: demoHousehold.id } });
@@ -211,6 +215,25 @@ async function main() {
     ].map((t) => ({ ...t, date: day(t.date.getUTCDate(), -1) })),
   });
 
+  // Six earlier months, because the retirement page only suggests a spending
+  // figure once there are six full ones. Each everyday merchant appears twice at
+  // most, and nowhere else in the seed, or the Recurring page suggests a rule for it.
+  await prisma.transaction.createMany({
+    data: [2, 3, 4, 5, 6, 7].flatMap((k) =>
+      [
+        tx(2, "INCOME", 2600, "Paycheck", "Salary", checking.id, true, rulePaycheck),
+        tx(16, "INCOME", 2600, "Paycheck", "Salary", checking.id, true, rulePaycheck),
+        tx(1, "EXPENSE", 2150, "Mortgage", "Rent / Mortgage", checking.id, true, ruleMortgage),
+        tx(5, "EXPENSE", 500, "Auto-transfer to savings", "Savings / Investing", checking.id, true, ruleSavings),
+        tx(7, "EXPENSE", 380 + k * 15, ["Trader Joe's", "Kroger", "Aldi"][k % 3], "Groceries", creditCard.id),
+        tx(11, "EXPENSE", 40 + k * 6, ["Dentist", "Eye exam", "Urgent care"][k % 3], "Health", creditCard.id),
+        tx(12, "EXPENSE", 180, "Electric & Gas", "Utilities", checking.id, true, ruleElectric),
+        tx(14, "EXPENSE", 250 - k * 10, ["Brunch", "Thai takeout", "Pizza night"][k % 3], "Dining Out", creditCard.id),
+        tx(21, "EXPENSE", 55 + k * 2, ["Exxon", "Chevron", "Sunoco"][k % 3], "Gas / Fuel", creditCard.id),
+      ].map((t) => ({ ...t, date: day(t.date.getUTCDate(), -k) })),
+    ),
+  });
+
   // A repeating charge the user never turned into a rule - the Recurring page's
   // detector (getRecurringSuggestions) spots it and suggests creating a rule.
   await prisma.transaction.createMany({
@@ -275,18 +298,39 @@ async function main() {
 
   // ── Retirement plan ──────────────────────────────────────────────────────
   // completedAt is set so the demo lands on the populated page instead of the
-  // setup wizard. currentAnnualSalary matches the $2,600 biweekly paycheck
-  // above ($2,600 * 26 = $67,600/yr). Everything else rides the schema
-  // defaults (7% return, 3% inflation, 80% replacement, 4% SWR, target age 65).
+  // setup wizard, and convertedAt and reviewedAt so it isn't treated as an old
+  // plan. Demo User's salary matches the $2,600 biweekly paycheck above
+  // ($2,600 * 26 = $67,600/yr). Everything else rides the schema defaults.
   await prisma.retirementPlan.create({
-    data: { householdId: demoHousehold.id, birthYear: Y - 35, currentAnnualSalary: 67600, completedAt: day(1) },
+    data: {
+      householdId: demoHousehold.id, birthYear: Y - 35, currentAnnualSalary: 67600,
+      annualSpending: 60000, filingStatus: "MARRIED_JOINT",
+      completedAt: day(1), convertedAt: day(1), reviewedAt: day(1),
+    },
+  });
+  const demoPerson = await prisma.retirementPerson.create({
+    data: {
+      householdId: demoHousehold.id, userId: demoUser.id, name: DEMO_NAME, sortOrder: 0,
+      birthYear: Y - 35, salary: 67600, ssMonthlyAtFra: 2100,
+    },
+  });
+  const alex = await prisma.retirementPerson.create({
+    data: {
+      householdId: demoHousehold.id, name: "Alex", sortOrder: 1,
+      birthYear: Y - 33, salary: 58000, ssMonthlyAtFra: 1900,
+    },
+  });
+  await prisma.retirementAccountSettings.createMany({
+    data: [
+      { householdId: demoHousehold.id, financialAccountId: retirement401k.id, personId: demoPerson.id, included: true, kind: "K401" },
+      { householdId: demoHousehold.id, financialAccountId: rothIra.id, personId: alex.id, included: true, kind: "ROTH_IRA", rothContributions: 27000 },
+    ],
   });
 
   // Monthly deferral schedules feeding the two retirement accounts. Both start
   // well before the 18-month contribution history below and stay open-ended:
-  // the projection chart expands schedule occurrences forward from tomorrow, so
-  // a schedule that has already ended makes the contributing projection
-  // collapse onto the Coast FIRE line and the two render as one.
+  // the plan counts only money still going in, so a schedule that has already
+  // ended would push the retirement year back.
   //
   // Growth attribution (which looks back 12 months) reports a gap for any month
   // a schedule expected money and none was recorded. The contribution history
@@ -316,6 +360,20 @@ async function main() {
       householdId: demoHousehold.id, financialAccountId: retirement401k.id,
       tiers: [{ matchPercent: 100, upToPercentOfSalary: 3 }, { matchPercent: 50, upToPercentOfSalary: 2 }],
     },
+  });
+
+  await prisma.retirementItem.create({
+    data: {
+      householdId: demoHousehold.id, personId: alex.id, name: "Pension", kind: "income", annualAmount: 6000,
+      start: { type: "age", age: 65 }, end: { type: "never" }, inflationLinked: false,
+    },
+  });
+
+  await prisma.retirementScenario.createMany({
+    data: [
+      { householdId: demoHousehold.id, createdById: demoUser.id, name: "Save $500 more a month", overrides: { extraMonthlySavings: 500 } },
+      { householdId: demoHousehold.id, createdById: demoUser.id, name: "Spend $5,000 less a year", overrides: { annualSpending: 55000 } },
+    ],
   });
 
   console.log("✓ Seed complete.");

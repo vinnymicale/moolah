@@ -62,13 +62,15 @@ test.describe("navigation", () => {
 test.describe("chrome interactions", () => {
   test("command palette opens with the keyboard shortcut", async ({ page }) => {
     await page.goto("/transactions");
-    // The shortcut is bound by a client component, so a keypress sent before
-    // hydration lands on nothing. Wait for interactive chrome to settle first.
-    await expect(page.getByRole("button", { name: "Toggle theme" })).toBeVisible();
-    await page.keyboard.press("ControlOrMeta+k");
-    await expect(page.getByPlaceholder(/run an action, or search transactions/)).toBeVisible();
+    const box = page.getByPlaceholder(/run an action, or search transactions/);
+    // Retry the shortcut in case it lands before hydration. Nothing on the page
+    // shows when that is: the server already sends every button.
+    await expect(async () => {
+      await page.keyboard.press("ControlOrMeta+k");
+      await expect(box).toBeVisible({ timeout: 1000 });
+    }).toPass();
     await page.keyboard.press("Escape");
-    await expect(page.getByPlaceholder(/run an action, or search transactions/)).not.toBeVisible();
+    await expect(box).not.toBeVisible();
   });
 
   test("theme toggle flips dark mode", async ({ page }) => {

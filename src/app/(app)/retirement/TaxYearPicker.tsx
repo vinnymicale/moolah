@@ -14,7 +14,7 @@ export function TaxYearPicker({ year, years }: { year: number; years: number[] }
       <select
         className="input py-1 text-xs"
         value={year}
-        onChange={(e) => router.push(`/retirement?year=${e.target.value}`)}
+        onChange={(e) => router.push(`/retirement?tab=details&year=${e.target.value}`)}
       >
         {years.map((y) => (
           <option key={y} value={y}>

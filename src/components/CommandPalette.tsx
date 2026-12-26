@@ -62,10 +62,22 @@ export function CommandPalette({
   // set-state-in-effect); the value used for keyboard nav is always in range.
   const active = Math.min(rawActive, Math.max(0, rows.length - 1));
 
-  // Focus the input once the palette has mounted.
+  // Straight away, not a frame later: keys typed in between would miss the box.
   useEffect(() => {
-    requestAnimationFrame(() => inputRef.current?.focus());
+    inputRef.current?.focus();
   }, []);
+
+  // On the document because focus can leave the box, for example after a click
+  // inside the palette. Capturing, so it runs before whatever the palette covers.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      onClose();
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
 
   // Debounced server search. Short queries simply don't search; stale hits are
   // ignored via `visibleHits` rather than cleared here (clearing state in an
@@ -110,9 +122,6 @@ export function CommandPalette({
     } else if (e.key === "Enter") {
       e.preventDefault();
       runRow(active);
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      onClose();
     }
   };
 
@@ -122,7 +131,12 @@ export function CommandPalette({
     rows.length === 0 && (!queryLongEnough || (searched && !pending));
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-start justify-center p-4 pt-[12vh]">
+    <div
+      role="dialog"
+      data-takes-escape
+      aria-label="Search and actions"
+      className="fixed inset-0 z-[60] flex items-start justify-center p-4 pt-[12vh]"
+    >
       <div className="absolute inset-0 bg-black/50 backdrop-blur-md" onClick={onClose} />
       <div className="relative w-full max-w-xl overflow-hidden rounded-2xl border border-line bg-surface shadow-overlay">
         {/* Search input */}

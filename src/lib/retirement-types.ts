@@ -1,45 +1,12 @@
 // Shared types for the retirement calculation layer.
 //
 // Every calc module takes its assumptions as arguments rather than reading
-// RetirementPlan itself. That keeps them pure (testable with no database) and
-// makes scenario comparison a matter of passing different numbers.
+// RetirementPlan itself. That keeps them pure (testable with no database).
 //
 // All percentage fields are human-readable: 7 means 7%, not 0.07.
 
 import { z } from "zod";
-import type { ContributionSource, FilingStatus } from "@/generated/prisma/enums";
-
-export interface RetirementAssumptions {
-  birthYear: number;
-  targetRetirementAge: number;
-  /** Annual nominal return, as a percent (7 = 7%). */
-  expectedReturn: number;
-  /** Annual inflation, as a percent (3 = 3%). */
-  inflationRate: number;
-  /** Share of salary needed in retirement, as a percent (80 = 80%). */
-  incomeReplacementRatio: number;
-  /** Safe withdrawal rate, as a percent (4 = 4%). */
-  safeWithdrawalRate: number;
-  /**
-   * Expected monthly Social Security benefit in today's dollars, not inflated
-   * to the retirement year. SSA statement estimates are already quoted this
-   * way, so they can be entered as-is.
-   */
-  expectedSocialSecurityMonthly: number;
-  /** Current annual salary in today's dollars, before any future raises. */
-  currentAnnualSalary: number;
-  /**
-   * Real annual salary growth, as a percent (2 = 2% above inflation). Zero means
-   * raises that merely keep pace with inflation, leaving salary flat in today's
-   * dollars. Only the employer match uses this: the retirement target is
-   * deliberately pinned to today's salary, since a target derived from an
-   * inflated salary would double-count inflation against a today's-dollars
-   * projection.
-   */
-  salaryGrowthRate: number;
-  /** Federal filing status, used to pick the marginal bracket behind the account advice. */
-  filingStatus: FilingStatus;
-}
+import type { ContributionSource } from "@/generated/prisma/enums";
 
 /** One tier of an employer match: "matchPercent% of the next upToPercentOfSalary% of salary". */
 export interface MatchTier {

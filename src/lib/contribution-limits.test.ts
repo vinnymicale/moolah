@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { computeContributionLimits, computeMatch } from "./contribution-limits";
+import type { AccountKind } from "./retirement-plan/account-kinds";
 import type { ContributionRecord, YtdContributionRecord } from "./retirement-types";
 
 const tiers = [
@@ -121,7 +122,8 @@ describe("computeContributionLimits", () => {
   const opts = {
     year: 2026,
     age: 35,
-    iraAccountIds: [] as string[],
+    accountKinds: new Map<string, AccountKind>([["a1", "K401"], ["ira1", "ROTH_IRA"]]),
+    hsaFamily: false,
     annualSalary: 100_000,
     matchTiers: null,
     matchAnnualCap: null,
@@ -173,7 +175,6 @@ describe("computeContributionLimits", () => {
   it("counts only IRA-account contributions toward the IRA limit", () => {
     const r = computeContributionLimits({
       ...opts,
-      iraAccountIds: ["ira1"],
       contributions: [
         contrib({ amount: 3_000, financialAccountId: "ira1", source: "EMPLOYEE_ROTH" }),
         contrib({ amount: 5_000, financialAccountId: "a1", source: "EMPLOYEE_PRETAX" }),
@@ -197,7 +198,6 @@ describe("computeContributionLimits", () => {
     // An IRA deposit made in Feb 2027 but designated for 2026 belongs to 2026.
     const r = computeContributionLimits({
       ...opts,
-      iraAccountIds: ["ira1"],
       contributions: [
         contrib({
           amount: 3_000,
@@ -214,7 +214,6 @@ describe("computeContributionLimits", () => {
   it("excludes a deposit dated this year but designated for the prior one", () => {
     const r = computeContributionLimits({
       ...opts,
-      iraAccountIds: ["ira1"],
       contributions: [
         contrib({
           amount: 3_000,
@@ -285,7 +284,8 @@ describe("computeContributionLimits with hand-entered YTD totals", () => {
   const opts = {
     year: 2026,
     age: 35,
-    iraAccountIds: [] as string[],
+    accountKinds: new Map<string, AccountKind>([["a1", "K401"], ["ira1", "ROTH_IRA"]]),
+    hsaFamily: false,
     annualSalary: 100_000,
     matchTiers: null,
     matchAnnualCap: null,
@@ -347,7 +347,6 @@ describe("computeContributionLimits with hand-entered YTD totals", () => {
   it("counts only IRA-account totals toward the IRA limit", () => {
     const r = computeContributionLimits({
       ...opts,
-      iraAccountIds: ["ira1"],
       contributions: [],
       ytdContributions: [
         ytd({ amount: 4_000, financialAccountId: "ira1", source: "EMPLOYEE_ROTH" }),
@@ -367,5 +366,63 @@ describe("computeContributionLimits with hand-entered YTD totals", () => {
     });
     expect(r.match!.projectedMatch).toBe(3_500);
     expect(r.match!.forfeited).toBe(500);
+  });
+});
+
+describe("computeContributionLimits by account kind", () => {
+  const limitsFor = (kinds: [string, AccountKind][], contributions: ContributionRecord[], age = 35) =>
+    computeContributionLimits({
+      contributions,
+      year: 2026,
+      age,
+      accountKinds: new Map(kinds),
+      hsaFamily: false,
+      annualSalary: 100_000,
+      matchTiers: null,
+      matchAnnualCap: null,
+      annualDeferralPace: 0,
+    });
+
+  it("leaves the deferral limit alone for a Roth IRA deposit", () => {
+    const r = limitsFor(
+      [["ira1", "ROTH_IRA"]],
+      [contrib({ financialAccountId: "ira1", source: "EMPLOYEE_ROTH" })],
+    );
+    expect(r.electiveDeferral.used).toBe(0);
+    expect(r.totalAdditions.used).toBe(0);
+    expect(r.ira.used).toBe(1_000);
+  });
+
+  it("keeps 457(b) money out of total additions", () => {
+    const r = limitsFor(
+      [["g", "K457B"], ["p", "K401A"]],
+      [contrib({ financialAccountId: "g" }), contrib({ financialAccountId: "p", source: "EMPLOYER_MATCH" })],
+    );
+    expect(r.totalAdditions.used).toBe(1_000);
+  });
+
+  it("applies the 60-63 limit in the year someone turns 60", () => {
+    expect(limitsFor([], [], 59).electiveDeferral.limit).toBe(32_500);
+    expect(limitsFor([], [], 60).electiveDeferral.limit).toBe(35_750);
+  });
+
+  it("reports the other limits only when there is such an account", () => {
+    const none = limitsFor([["a1", "K401"]], []);
+    expect(none.hsa).toBeNull();
+    expect(none.simple).toBeNull();
+    expect(none.deferral457).toBeNull();
+
+    const some = limitsFor(
+      [["h", "HSA"], ["s", "SIMPLE_IRA"], ["g", "K457B"]],
+      [
+        contrib({ financialAccountId: "h", source: "EMPLOYER_MATCH" }),
+        contrib({ financialAccountId: "s" }),
+        contrib({ financialAccountId: "g" }),
+      ],
+    );
+    expect(some.hsa).toMatchObject({ used: 1_000, limit: 4_400 });
+    expect(some.simple!.used).toBe(1_000);
+    expect(some.deferral457!.used).toBe(1_000);
+    expect(some.electiveDeferral.used).toBe(0);
   });
 });

@@ -14,7 +14,7 @@
 
 import type { FilingStatus } from "@/generated/prisma/enums";
 import { deferralSavings, marginalRate } from "./tax-brackets";
-import { getLimitsForYear } from "./retirement-limits";
+import { electiveDeferralLimit, getLimitsForYear, iraLimit } from "./retirement-limits";
 import type { MatchResult } from "./contribution-limits";
 
 export type ContributionLean = "TRADITIONAL" | "ROTH" | "SPLIT";
@@ -41,7 +41,7 @@ export interface AccountAdvice {
   currentMarginalRate: number;
   /** Rate we assume applies to withdrawals in retirement, as a percent. */
   projectedRetirementRate: number;
-  /** True when the tax tables had to fall back to a nearby year. */
+  /** True when the contribution or Roth income limits had to fall back to a nearby year. */
   isFallbackYear: boolean;
   /** True when the IRA choice is forced by the Roth income phase-out. */
   rothIraPhasedOut: boolean;
@@ -55,8 +55,9 @@ export interface AccountAdvice {
  *
  * - 2025: Notice 2024-80
  * - 2026: Notice 2025-67
+ * - 2027: Notice 2026-66, https://www.irs.gov/newsroom/401k-limit-increases-to-25500-for-2027-ira-limit-remains-7500
  */
-const ROTH_IRA_PHASE_OUT: Record<number, Partial<Record<FilingStatus, { start: number; end: number }>>> = {
+const ROTH_IRA_PHASE_OUT: Record<number, Record<FilingStatus, { start: number; end: number }>> = {
   2025: {
     SINGLE: { start: 150_000, end: 165_000 },
     HEAD_OF_HOUSEHOLD: { start: 150_000, end: 165_000 },
@@ -69,46 +70,55 @@ const ROTH_IRA_PHASE_OUT: Record<number, Partial<Record<FilingStatus, { start: n
     MARRIED_JOINT: { start: 242_000, end: 252_000 },
     MARRIED_SEPARATE: { start: 0, end: 10_000 },
   },
+  2027: {
+    SINGLE: { start: 158_000, end: 173_000 },
+    HEAD_OF_HOUSEHOLD: { start: 158_000, end: 173_000 },
+    MARRIED_JOINT: { start: 250_000, end: 260_000 },
+    MARRIED_SEPARATE: { start: 0, end: 10_000 },
+  },
 };
 
-function phaseOutFor(year: number, filingStatus: FilingStatus) {
+/** A year outside the table gets the nearest one's range, with isFallback set. */
+export function rothIncomeLimits(
+  year: number,
+  filingStatus: FilingStatus,
+): { start: number; end: number; isFallback: boolean } {
   const years = Object.keys(ROTH_IRA_PHASE_OUT).map(Number).sort((a, b) => a - b);
   const known = ROTH_IRA_PHASE_OUT[year]
     ? year
     : year < years[0]
       ? years[0]
       : years[years.length - 1];
-  return ROTH_IRA_PHASE_OUT[known][filingStatus] ?? ROTH_IRA_PHASE_OUT[known].SINGLE ?? null;
+  return { ...ROTH_IRA_PHASE_OUT[known][filingStatus], isFallback: known !== year };
 }
 
 /**
  * The tax rate we assume applies to withdrawals in retirement.
  *
- * Retirement income is modelled as the replacement ratio applied to today's
- * salary - that's the same figure the projection targets - and bracketed with
- * today's tables. Using today's brackets for a future year is a simplification,
- * but bracket thresholds are inflation-indexed and the projection works in
- * today's dollars, so the two are consistent with each other.
+ * Retirement income is the household's planned spending, or this person's share
+ * of it when they file their own return, bracketed with today's tables. Using
+ * today's brackets for a future year is a simplification, but bracket
+ * thresholds are inflation-indexed and the projection works in today's dollars,
+ * so the two are consistent with each other.
  */
 function retirementRate({
-  currentAnnualSalary,
-  incomeReplacementRatio,
+  retirementIncome,
   filingStatus,
   year,
 }: {
-  currentAnnualSalary: number;
-  incomeReplacementRatio: number;
+  retirementIncome: number;
   filingStatus: FilingStatus;
   year: number;
 }): number {
-  const income = currentAnnualSalary * (incomeReplacementRatio / 100);
-  return marginalRate({ grossIncome: income, filingStatus, year }).rate;
+  return marginalRate({ grossIncome: retirementIncome, filingStatus, year }).rate;
 }
 
 export interface AdviceInput {
   age: number;
-  currentAnnualSalary: number;
-  incomeReplacementRatio: number;
+  /** Yearly pay on their tax return. For joint filers, everyone's combined. */
+  currentIncome: number;
+  /** Yearly retirement spending in today's dollars, split up unless they file jointly. */
+  retirementIncome: number;
   filingStatus: FilingStatus;
   taxYear: number;
   /** Annual employee deferral currently scheduled, match excluded. */
@@ -124,8 +134,8 @@ export interface AdviceInput {
 export function buildAccountAdvice(input: AdviceInput): AccountAdvice {
   const {
     age,
-    currentAnnualSalary,
-    incomeReplacementRatio,
+    currentIncome,
+    retirementIncome,
     filingStatus,
     taxYear,
     annualContribution,
@@ -136,25 +146,25 @@ export function buildAccountAdvice(input: AdviceInput): AccountAdvice {
 
   const { limits, isFallback: limitsFallback } = getLimitsForYear(taxYear);
   const catchUp = age >= limits.catchUpAge;
-  const deferralLimit = catchUp ? limits.electiveDeferralCatchUp : limits.electiveDeferral;
-  const iraLimit = catchUp ? limits.iraCatchUp : limits.iraContribution;
+  const deferralLimit = electiveDeferralLimit(limits, age);
+  const iraMax = iraLimit(limits, age);
 
   const savings = deferralSavings({
-    grossIncome: currentAnnualSalary,
+    grossIncome: currentIncome,
     amount: annualContribution,
     filingStatus,
     year: taxYear,
   });
   const now = savings.topRate;
-  const later = retirementRate({ currentAnnualSalary, incomeReplacementRatio, filingStatus, year: taxYear });
+  const later = retirementRate({ retirementIncome, filingStatus, year: taxYear });
 
   // The core call. A wide gap either way is decisive; a narrow one isn't, and
   // splitting hedges the risk that future rates or your own income surprise you.
   let lean: ContributionLean;
   let leanReason: string;
-  if (currentAnnualSalary <= 0) {
+  if (currentIncome <= 0) {
     lean = "SPLIT";
-    leanReason = "Add your salary in assumptions and this can weigh the tax rates for you.";
+    leanReason = "Add a salary under People and this can weigh the tax rates for you.";
   } else if (now - later >= 10) {
     lean = "TRADITIONAL";
     leanReason = `You'd deduct at ${now}% today and likely withdraw around ${later}%. Deferring the tax is worth roughly ${now - later} points.`;
@@ -199,29 +209,28 @@ export function buildAccountAdvice(input: AdviceInput): AccountAdvice {
     });
   }
 
-  const phaseOut = phaseOutFor(taxYear, filingStatus);
-  const rothIraPhasedOut = phaseOut !== null && currentAnnualSalary >= phaseOut.end;
-  const rothIraPartial =
-    phaseOut !== null && !rothIraPhasedOut && currentAnnualSalary > phaseOut.start;
+  const phaseOut = rothIncomeLimits(taxYear, filingStatus);
+  const rothIraPhasedOut = currentIncome >= phaseOut.end;
+  const rothIraPartial = !rothIraPhasedOut && currentIncome > phaseOut.start;
 
   if (hasIra || !hasWorkplacePlan) {
     if (rothIraPhasedOut) {
       steps.push({
         key: "ira",
-        title: `Fund a traditional IRA, up to ${iraLimit.toLocaleString("en-US")}`,
+        title: `Fund a traditional IRA, up to ${iraMax.toLocaleString("en-US")}`,
         detail: `At your income a direct Roth IRA contribution is phased out for ${taxYear}. A traditional IRA still takes the money; whether it's deductible depends on your workplace plan coverage.`,
-        amount: iraLimit,
+        amount: iraMax,
         lean: "TRADITIONAL",
         priority: "high",
       });
     } else {
       steps.push({
         key: "ira",
-        title: `Fund an IRA, up to ${iraLimit.toLocaleString("en-US")}`,
+        title: `Fund an IRA, up to ${iraMax.toLocaleString("en-US")}`,
         detail: rothIraPartial
           ? `An IRA usually has cheaper funds and more choice than a workplace plan. Your income is inside the ${taxYear} Roth phase-out range, so only part of the limit can go to a Roth.`
           : `An IRA usually has cheaper funds and more choice than a workplace plan, which makes it the natural next dollar after the match.`,
-        amount: iraLimit,
+        amount: iraMax,
         lean,
         priority: "high",
       });
@@ -235,7 +244,7 @@ export function buildAccountAdvice(input: AdviceInput): AccountAdvice {
         key: "401k-fill",
         title: `Keep filling your 401k, ${Math.round(headroom).toLocaleString("en-US")} of room left`,
         detail: catchUp
-          ? `You're ${age}, so the ${taxYear} limit includes the age-${limits.catchUpAge} catch-up: ${deferralLimit.toLocaleString("en-US")} total.`
+          ? `You're ${age}, so the ${taxYear} limit includes catch-up contributions: ${deferralLimit.toLocaleString("en-US")} total.`
           : `The ${taxYear} elective deferral limit is ${deferralLimit.toLocaleString("en-US")} across all 401k accounts combined.`,
         amount: headroom,
         lean,
@@ -257,7 +266,7 @@ export function buildAccountAdvice(input: AdviceInput): AccountAdvice {
     steps.push({
       key: "catch-up",
       title: "You're eligible for catch-up contributions",
-      detail: `From age ${limits.catchUpAge} the limits rise to ${deferralLimit.toLocaleString("en-US")} for a 401k and ${iraLimit.toLocaleString("en-US")} for an IRA. Worth using if there's room in the budget.`,
+      detail: `At ${age} your limits are ${deferralLimit.toLocaleString("en-US")} for a 401k and ${iraMax.toLocaleString("en-US")} for an IRA. Worth using if there's room in the budget.`,
       amount: null,
       lean: null,
       priority: "normal",
@@ -270,7 +279,7 @@ export function buildAccountAdvice(input: AdviceInput): AccountAdvice {
     leanReason,
     currentMarginalRate: now,
     projectedRetirementRate: later,
-    isFallbackYear: limitsFallback,
+    isFallbackYear: limitsFallback || phaseOut.isFallback,
     rothIraPhasedOut,
   };
 }

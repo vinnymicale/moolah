@@ -14,10 +14,10 @@ const LEAN_TAG: Record<ContributionLean, string> = {
   SPLIT: "Either",
 };
 
-export function AccountAdvice({ advice }: { advice: AccountAdviceData }) {
+export function AccountAdvice({ advice, name }: { advice: AccountAdviceData; name?: string }) {
   return (
     <div className="card mb-5 p-4">
-      <h2 className="mb-3 text-sm font-semibold">Where to put the next dollar</h2>
+      <h2 className="mb-3 text-sm font-semibold">{name ? `${name}: where to put the next dollar` : "Where to put the next dollar"}</h2>
 
       <div className="rounded-lg border border-line bg-surface2 px-3 py-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -58,7 +58,7 @@ export function AccountAdvice({ advice }: { advice: AccountAdviceData }) {
       {advice.isFallbackYear && (
         <p className="mt-4 flex items-start gap-2 rounded-lg border border-line bg-surface2 px-3 py-2 text-sm text-muted">
           <TriangleAlert size={16} className="mt-0.5 shrink-0" />
-          The IRS hasn&apos;t published limits for this year yet, so the nearest year&apos;s figures are used.
+          The app has no IRS limits for this year, so these are the nearest year&apos;s figures.
         </p>
       )}
 

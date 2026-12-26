@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { getTaxTableForYear, marginalRate, deferralSavings, KNOWN_TAX_YEARS } from "./tax-brackets";
+import {
+  getTaxTableForYear,
+  marginalRate,
+  deferralSavings,
+  federalIncomeTax,
+  KNOWN_TAX_YEARS,
+} from "./tax-brackets";
 
 describe("getTaxTableForYear", () => {
   it("returns the exact year when known", () => {
@@ -8,7 +14,7 @@ describe("getTaxTableForYear", () => {
 
   it("clamps unknown years to the nearest known one", () => {
     expect(getTaxTableForYear(2020)).toMatchObject({ table: { year: 2025 }, isFallback: true });
-    expect(getTaxTableForYear(2099)).toMatchObject({ table: { year: 2026 }, isFallback: true });
+    expect(getTaxTableForYear(2099)).toMatchObject({ table: { year: 2027 }, isFallback: true });
   });
 
   it("keeps brackets ascending with no gaps in rate order", () => {
@@ -80,5 +86,56 @@ describe("deferralSavings", () => {
       const r = deferralSavings({ grossIncome: gross, amount: 20_000, filingStatus: "SINGLE", year: 2026 });
       expect(r.effectiveRate).toBeLessThanOrEqual(r.topRate);
     }
+  });
+});
+
+describe("federalIncomeTax", () => {
+  it("is zero up to the standard deduction", () => {
+    expect(federalIncomeTax({ grossIncome: 0, filingStatus: "SINGLE", year: 2026 })).toBe(0);
+    expect(federalIncomeTax({ grossIncome: 16_100, filingStatus: "SINGLE", year: 2026 })).toBe(0);
+  });
+
+  it("taxes the first bracket at 10%", () => {
+    expect(federalIncomeTax({ grossIncome: 28_500, filingStatus: "SINGLE", year: 2026 })).toBeCloseTo(1_240, 6);
+  });
+
+  it("adds up each bracket for 2027 joint filers", () => {
+    expect(federalIncomeTax({ grossIncome: 137_250, filingStatus: "MARRIED_JOINT", year: 2027 })).toBeCloseTo(11_974, 6);
+  });
+
+  it("reaches the top 2027 married-separate bracket", () => {
+    expect(federalIncomeTax({ grossIncome: 413_425, filingStatus: "MARRIED_SEPARATE", year: 2027 })).toBeCloseTo(
+      106_645.25,
+      6,
+    );
+  });
+});
+
+describe("2026 head of household", () => {
+  it("starts the 32% bracket at 201,750", () => {
+    const { table } = getTaxTableForYear(2026);
+    expect(table.brackets.HEAD_OF_HOUSEHOLD.find((b) => b.rate === 32)?.from).toBe(201_750);
+  });
+});
+
+describe("2027 table", () => {
+  it("matches the published deductions and bracket starts", () => {
+    const { table, isFallback } = getTaxTableForYear(2027);
+    expect(isFallback).toBe(false);
+    expect(table.standardDeduction).toEqual({
+      SINGLE: 16_600,
+      MARRIED_JOINT: 33_200,
+      MARRIED_SEPARATE: 16_600,
+      HEAD_OF_HOUSEHOLD: 24_925,
+    });
+    const starts = Object.fromEntries(
+      Object.entries(table.brackets).map(([status, brackets]) => [status, brackets.map((b) => b.from)]),
+    );
+    expect(starts).toEqual({
+      SINGLE: [0, 12_800, 52_025, 109_125, 208_325, 264_550, 661_375],
+      MARRIED_JOINT: [0, 25_600, 104_050, 218_250, 416_650, 529_100, 793_650],
+      MARRIED_SEPARATE: [0, 12_800, 52_025, 109_125, 208_325, 264_550, 396_825],
+      HEAD_OF_HOUSEHOLD: [0, 18_250, 69_650, 109_100, 208_300, 264_550, 661_350],
+    });
   });
 });
