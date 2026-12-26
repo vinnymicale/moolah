@@ -215,6 +215,23 @@ async function main() {
     ].map((t) => ({ ...t, date: day(t.date.getUTCDate(), -1) })),
   });
 
+  // Six earlier months, because the retirement page only suggests a spending
+  // figure once there are six full ones. Merchants rotate so that the Recurring
+  // page doesn't take the everyday spending for a repeating charge.
+  await prisma.transaction.createMany({
+    data: [2, 3, 4, 5, 6, 7].flatMap((k) =>
+      [
+        tx(1, "EXPENSE", 2150, "Mortgage", "Rent / Mortgage", checking.id, true, ruleMortgage),
+        tx(5, "EXPENSE", 500, "Auto-transfer to savings", "Savings / Investing", checking.id, true, ruleSavings),
+        tx(7, "EXPENSE", 380 + k * 15, ["Costco run", "Whole Foods", "Trader Joe's"][k % 3], "Groceries", creditCard.id),
+        tx(11, "EXPENSE", 40 + k * 6, ["Pharmacy", "Dentist", "Eye exam"][k % 3], "Health", creditCard.id),
+        tx(12, "EXPENSE", 180, "Electric & Gas", "Utilities", checking.id, true, ruleElectric),
+        tx(14, "EXPENSE", 250 - k * 10, ["Dinner - Tavola", "Date night", "Brunch"][k % 3], "Dining Out", creditCard.id),
+        tx(21, "EXPENSE", 55 + k * 2, ["Shell gas", "Exxon", "BP"][k % 3], "Gas / Fuel", creditCard.id),
+      ].map((t) => ({ ...t, date: day(t.date.getUTCDate(), -k) })),
+    ),
+  });
+
   // A repeating charge the user never turned into a rule - the Recurring page's
   // detector (getRecurringSuggestions) spots it and suggests creating a rule.
   await prisma.transaction.createMany({
@@ -340,6 +357,13 @@ async function main() {
     data: {
       householdId: demoHousehold.id, financialAccountId: retirement401k.id,
       tiers: [{ matchPercent: 100, upToPercentOfSalary: 3 }, { matchPercent: 50, upToPercentOfSalary: 2 }],
+    },
+  });
+
+  await prisma.retirementItem.create({
+    data: {
+      householdId: demoHousehold.id, personId: alex.id, name: "Pension", kind: "income", annualAmount: 6000,
+      start: { type: "age", age: 65 }, end: { type: "never" }, inflationLinked: false,
     },
   });
 

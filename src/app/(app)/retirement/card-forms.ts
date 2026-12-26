@@ -1,7 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ActionResult } from "@/lib/action-result";
+
+/** A save can take a while, and by then someone may be typing somewhere else. */
+function focusIsLeaving(removed: Element | null | undefined): boolean {
+  const active = document.activeElement;
+  return active === null || active === document.body || removed?.contains(active) === true;
+}
 
 /**
  * Which forms are open in a card, and where keyboard focus goes as they open
@@ -15,17 +21,28 @@ export function useCardForms() {
   const pending = useRef<{ attribute: "form" | "opens"; key: string } | null>(null);
   const [openKeys, setOpenKeys] = useState<readonly string[]>([]);
 
+  const find = (attribute: "form" | "opens", key: string) =>
+    [...(cardRef.current?.querySelectorAll<HTMLElement>(`[data-${attribute}]`) ?? [])].find(
+      (el) => el.dataset[attribute] === key,
+    );
+
   // The form or button only exists once the change has rendered.
   useEffect(() => {
     if (!pending.current) return;
     const { attribute, key } = pending.current;
     pending.current = null;
-    const found = [...(cardRef.current?.querySelectorAll<HTMLElement>(`[data-${attribute}]`) ?? [])].find(
-      (el) => el.dataset[attribute] === key,
-    );
+    const found = find(attribute, key);
     const target = attribute === "form" ? found?.querySelector<HTMLElement>("input, select, textarea") : found;
     target?.focus();
   }, [openKeys]);
+
+  /**
+   * For when a row is about to go, or has gone. `pressed` is what had focus when
+   * the delete was sent; if focus has moved on since, it stays where it is.
+   */
+  const focusHeading = useCallback((pressed?: Element | null) => {
+    if (focusIsLeaving(pressed)) headingRef.current?.focus();
+  }, []);
 
   return {
     cardRef,
@@ -37,11 +54,10 @@ export function useCardForms() {
       setOpenKeys((keys) => [...keys.filter((k) => k !== key), key]);
     },
     closeForm: (key: string) => {
-      pending.current = { attribute: "opens", key };
+      if (focusIsLeaving(find("form", key))) pending.current = { attribute: "opens", key };
       setOpenKeys((keys) => keys.filter((k) => k !== key));
     },
-    /** For after a delete, when the button that was pressed is about to go. */
-    focusHeading: () => headingRef.current?.focus(),
+    focusHeading,
   };
 }
 

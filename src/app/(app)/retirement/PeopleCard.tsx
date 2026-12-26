@@ -27,14 +27,16 @@ export function PeopleCard({
   const { cardRef, headingRef, isOpen, openForm, closeForm, focusHeading } = useCardForms();
   const { error, send } = useRequest();
 
-  const remove = (id: string) =>
-    send(
+  const remove = (id: string) => {
+    const pressed = document.activeElement;
+    return send(
       () => deletePersonAction(id),
       () => {
-        focusHeading();
+        focusHeading(pressed);
         router.refresh();
       },
     );
+  };
 
   const formFor = (person: PersonDTO | null) => (
     <div data-form={person?.id ?? NEW}>

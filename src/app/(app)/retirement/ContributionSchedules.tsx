@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { deleteScheduleAction, updateScheduleAction } from "@/actions/retirement";
 import { formatUSD } from "@/lib/money";
-import { useRequest } from "./card-forms";
+import { useCardForms, useRequest } from "./card-forms";
 import { Field } from "./SettingsFields";
 import type { ContributionScheduleDTO, PersonDetails, RetirementAccountDTO } from "@/lib/queries/retirement";
 
@@ -46,6 +46,7 @@ export function ContributionSchedules({
   accounts: RetirementAccountDTO[];
   canManage: boolean;
 }) {
+  const { cardRef, headingRef, isOpen, openForm, closeForm, focusHeading } = useCardForms();
   if (schedules.length === 0) return null;
 
   const owned = new Set(people.flatMap((p) => p.schedules.map((s) => s.id)));
@@ -55,13 +56,20 @@ export function ContributionSchedules({
   ].filter((g) => g.schedules.length > 0);
 
   return (
-    <div className="card mb-5 p-4">
-      <h2 className="mb-3 text-sm font-semibold">Contribution schedules</h2>
+    <div ref={cardRef} className="card mb-5 p-4">
+      <h2 ref={headingRef} tabIndex={-1} className="mb-3 text-sm font-semibold">
+        Contribution schedules
+      </h2>
       <div className="space-y-4">
         {groups.map((g) => (
           <section key={g.key}>
             {people.length > 1 && <h3 className="mb-2 text-sm font-medium">{g.name}</h3>}
-            <ScheduleList schedules={g.schedules} accounts={accounts} canManage={canManage} />
+            <ScheduleList
+              schedules={g.schedules}
+              accounts={accounts}
+              canManage={canManage}
+              forms={{ isOpen, openForm, closeForm, focusHeading }}
+            />
           </section>
         ))}
       </div>
@@ -77,19 +85,27 @@ function ScheduleList({
   schedules,
   accounts,
   canManage,
+  forms: { isOpen, openForm, closeForm, focusHeading },
 }: {
   schedules: ContributionScheduleDTO[];
   accounts: RetirementAccountDTO[];
   canManage: boolean;
+  forms: Pick<ReturnType<typeof useCardForms>, "isOpen" | "openForm" | "closeForm" | "focusHeading">;
 }) {
-  const [editingId, setEditingId] = useState<string | null>(null);
-
   return (
     <ul className="space-y-2 text-sm">
       {schedules.map((s) =>
-        editingId === s.id ? (
-          <li key={s.id}>
-            <ScheduleForm schedule={s} accounts={accounts} onDone={() => setEditingId(null)} />
+        isOpen(s.id) ? (
+          <li key={s.id} data-form={s.id}>
+            <ScheduleForm
+              schedule={s}
+              accounts={accounts}
+              onDone={() => closeForm(s.id)}
+              onDeleted={(pressed) => {
+                focusHeading(pressed);
+                closeForm(s.id);
+              }}
+            />
           </li>
         ) : (
           <li key={s.id} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
@@ -113,7 +129,8 @@ function ScheduleList({
                   type="button"
                   className="btn-ghost text-xs"
                   aria-label={`Edit ${s.accountName}, ${SOURCE_LABEL[s.source]}, ${formatUSD(s.amount)} ${cadence(s)}`}
-                  onClick={() => setEditingId(s.id)}
+                  data-opens={s.id}
+                  onClick={() => openForm(s.id)}
                 >
                   Edit
                 </button>
@@ -130,10 +147,13 @@ function ScheduleForm({
   schedule,
   accounts,
   onDone,
+  onDeleted,
 }: {
   schedule: ContributionScheduleDTO;
   accounts: RetirementAccountDTO[];
   onDone: () => void;
+  /** Given what had focus when the delete was sent. */
+  onDeleted: (pressed: Element | null) => void;
 }) {
   const router = useRouter();
   const [accountId, setAccountId] = useState(schedule.financialAccountId);
@@ -148,11 +168,6 @@ function ScheduleForm({
   const [frequency, setFrequency] = useState(schedule.frequency);
   const [interval, setInterval] = useState(String(schedule.interval));
   const { busy, error, send } = useRequest();
-
-  const finish = () => {
-    onDone();
-    router.refresh();
-  };
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -170,10 +185,19 @@ function ScheduleForm({
       dayOfMonth: schedule.dayOfMonth,
       weekday: schedule.weekday,
     };
-    await send(() => updateScheduleAction(schedule.id, input), finish);
+    await send(() => updateScheduleAction(schedule.id, input), () => {
+      onDone();
+      router.refresh();
+    });
   }
 
-  const remove = () => send(() => deleteScheduleAction(schedule.id), finish);
+  const remove = () => {
+    const pressed = document.activeElement;
+    return send(() => deleteScheduleAction(schedule.id), () => {
+      onDeleted(pressed);
+      router.refresh();
+    });
+  };
 
   return (
     <form onSubmit={save} className="grid gap-2 rounded border border-line p-3 sm:grid-cols-3">

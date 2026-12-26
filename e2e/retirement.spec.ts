@@ -114,6 +114,82 @@ test.describe("retirement page", () => {
     await expect(settings.getByLabel("First year of the cut")).toHaveValue("2033");
   });
 
+  test("lists the savings account as left out of the plan", async ({ page }) => {
+    await page.goto("/retirement");
+    const accounts = page.getByRole("main").locator("#accounts");
+    const savings = accounts.getByRole("heading", { name: "Emergency Savings" });
+    await expect(savings).not.toBeVisible();
+    await accounts.getByText(/^Left out \(\d+\)$/).click();
+    await expect(savings).toBeVisible();
+    await expect(accounts.getByText(/not your emergency fund/)).toBeVisible();
+  });
+
+  test("asks only for what each kind of account needs", async ({ page }) => {
+    await page.goto("/retirement");
+    const accounts = page.getByRole("main").locator("#accounts");
+    await accounts.getByRole("button", { name: "Edit 401(k) (Demo User)" }).click();
+    const kind = accounts.getByLabel("Kind");
+    const joint = accounts.getByLabel("Owner").locator("option", { hasText: "Joint" });
+    await expect(kind).toHaveValue("K401");
+    await expect(joint).toHaveCount(0);
+    await expect(accounts.getByLabel("Contributed so far")).toHaveCount(0);
+
+    await kind.selectOption("Roth IRA");
+    await expect(accounts.getByLabel("Contributed so far")).toBeVisible();
+    await kind.selectOption("457(b)");
+    await expect(accounts.getByLabel("Contributed so far")).toHaveCount(0);
+    await expect(accounts.getByLabel("Government employer")).toBeVisible();
+    await kind.selectOption("Brokerage");
+    await expect(accounts.getByLabel("Government employer")).toHaveCount(0);
+    await expect(joint).toHaveCount(1);
+  });
+
+  test("shows and edits the employer match on its account", async ({ page }) => {
+    await page.goto("/retirement");
+    const accounts = page.getByRole("main").locator("#accounts");
+    await expect(accounts.getByText("100% of the first 3%, then 50% of the next 2% of salary")).toBeVisible();
+    await accounts.getByRole("button", { name: "Edit match for 401(k) (Demo User)" }).click();
+    const form = accounts.getByRole("form", { name: "Employer match for 401(k)" });
+    await expect(form.getByLabel("Match (%)")).toHaveCount(2);
+    await expect(form.getByLabel("Match (%)").first()).toHaveValue("100");
+    await expect(form.getByLabel("Yearly cap (optional)")).toHaveValue("");
+  });
+
+  test("lists the pension under income and costs with dates", async ({ page }) => {
+    await page.goto("/retirement");
+    const items = page.getByRole("main").locator("#dated-items");
+    await expect(items.getByRole("heading", { name: "Income and costs with dates" })).toBeVisible();
+    await expect(items.getByRole("heading", { name: "Pension" })).toBeVisible();
+    await expect(items.getByText("$6,000 a year")).toBeVisible();
+    await expect(items.getByText(/From when Alex turns 65, with no end\./)).toBeVisible();
+  });
+
+  test("suggests spending from transactions without saving it", async ({ page }) => {
+    await page.goto("/retirement");
+    const settings = page.getByRole("main").locator("#plan-settings");
+    await settings.getByRole("button", { name: "Edit plan settings" }).click();
+    const spending = settings.getByLabel("Yearly spending in retirement");
+    await expect(spending).toHaveValue("60000");
+    await settings.getByRole("button", { name: "Suggest from my transactions" }).click();
+
+    const picker = settings.getByRole("group", { name: "Spending from my transactions" });
+    const total = async () =>
+      Number((await picker.getByRole("status").textContent())!.replace(/\D/g, ""));
+    const before = await total();
+    // Lines are sorted by amount, so the first is big enough to move the rounded total.
+    const largest = picker.getByRole("group", { name: "Counted" }).getByRole("checkbox").first();
+    await expect(largest).toBeChecked();
+    await largest.uncheck();
+    await expect.poll(total).toBeLessThan(before);
+
+    const after = await total();
+    await picker.getByRole("button", { name: "Use this" }).click();
+    await expect(spending).toHaveValue(String(after));
+    await expect(picker).toHaveCount(0);
+    await settings.getByRole("button", { name: "Cancel" }).click();
+    await expect(settings.getByText("$60,000")).toBeVisible();
+  });
+
   test("expands the YTD totals form with a box per source", async ({ page }) => {
     await page.goto("/retirement");
     const main = page.getByRole("main");
@@ -136,12 +212,12 @@ test.describe("retirement page", () => {
 test.describe("net worth growth toggle", () => {
   test("toggling investment growth on renders the stacked growth band", async ({ page }) => {
     await page.goto("/networth");
-    const toggle = page.getByLabel("Show investment growth");
+    const toggle = page.getByRole("main").getByLabel("Show investment growth");
     await expect(toggle).toBeVisible();
     await expect(toggle).not.toBeChecked();
     await toggle.check();
     await expect(toggle).toBeChecked();
-    await expect(page.locator(".recharts-legend-item").filter({ hasText: "Contributed" })).toBeVisible();
-    await expect(page.locator(".recharts-legend-item").filter({ hasText: "Market gains" })).toBeVisible();
+    await expect(page.getByRole("main").locator(".recharts-legend-item").filter({ hasText: "Contributed" })).toBeVisible();
+    await expect(page.getByRole("main").locator(".recharts-legend-item").filter({ hasText: "Market gains" })).toBeVisible();
   });
 });

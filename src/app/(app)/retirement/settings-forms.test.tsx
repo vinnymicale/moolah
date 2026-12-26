@@ -3,7 +3,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { PersonDTO, PlanSettingsDTO } from "@/lib/queries/retirement-plan";
 import { PeopleCard } from "./PeopleCard";
 import { PlanSettingsCard } from "./PlanSettingsCard";
@@ -125,6 +125,30 @@ describe("PeopleCard", () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "People" })));
   });
 
+  it("leaves focus alone when a save or delete finishes after someone has moved on", async () => {
+    let finishSave: (result: unknown) => void = () => {};
+    let finishDelete: (result: unknown) => void = () => {};
+    actions.savePersonAction.mockReturnValue(new Promise((resolve) => (finishSave = resolve)));
+    actions.deletePersonAction.mockReturnValue(new Promise((resolve) => (finishDelete = resolve)));
+    render(<PeopleCard people={[sam, alex, { ...alex, id: "kim", name: "Kim" }]} members={members} canManage />);
+
+    press("Edit Sam");
+    press("Save");
+    press("Edit Alex");
+    const typing = document.activeElement;
+    expect((typing as HTMLInputElement).value).toBe("Alex");
+    finishSave({ ok: true, data: { id: "sam" } });
+    await screen.findByRole("button", { name: "Edit Sam" });
+    expect(document.activeElement).toBe(typing);
+
+    screen.getByRole("button", { name: "Delete Kim" }).focus();
+    press("Delete Kim");
+    press("Confirm delete Kim");
+    screen.getByLabelText("Birth year").focus();
+    await act(async () => finishDelete({ ok: true }));
+    expect(document.activeElement).toBe(screen.getByLabelText("Birth year"));
+  });
+
   it("keeps what was typed for one person when another's form opens", () => {
     render(<PeopleCard people={[sam, alex]} members={members} canManage />);
     press("Edit Sam");
@@ -152,14 +176,14 @@ describe("PeopleCard", () => {
 
 describe("PlanSettingsCard", () => {
   it("shows values and no controls to someone who can't edit", () => {
-    render(<PlanSettingsCard settings={{ ...settings, annualSpending: null }} canManage={false} />);
+    render(<PlanSettingsCard spendingSuggestion={null} settings={{ ...settings, annualSpending: null }} canManage={false} />);
     expect(screen.getByText("Not set")).toBeTruthy();
     expect(screen.queryAllByRole("button")).toHaveLength(0);
   });
 
   // A saved scenario can hold only a percentage and take its year from here.
   it("keeps the saved year while the cut is off", async () => {
-    render(<PlanSettingsCard settings={settings} canManage />);
+    render(<PlanSettingsCard spendingSuggestion={null} settings={settings} canManage />);
     press("Edit plan settings");
     fireEvent.click(screen.getByLabelText("Plan for a Social Security cut"));
     fireEvent.click(screen.getByLabelText("Plan for a Social Security cut"));
@@ -171,7 +195,7 @@ describe("PlanSettingsCard", () => {
   });
 
   it("focuses the first field, then the Edit button after a cancel or a save", async () => {
-    render(<PlanSettingsCard settings={settings} canManage />);
+    render(<PlanSettingsCard spendingSuggestion={null} settings={settings} canManage />);
     press("Edit plan settings");
     expect(document.activeElement).toBe(screen.getByLabelText("Yearly spending in retirement"));
     press("Cancel");
@@ -183,7 +207,7 @@ describe("PlanSettingsCard", () => {
 
   it("says so when a save never reaches the server", async () => {
     actions.savePlanSettingsAction.mockRejectedValue(new TypeError("Failed to fetch"));
-    render(<PlanSettingsCard settings={settings} canManage />);
+    render(<PlanSettingsCard spendingSuggestion={null} settings={settings} canManage />);
     press("Edit plan settings");
     press("Save");
     expect((await screen.findByRole("alert")).textContent).toMatch(/^That didn't go through/);
@@ -192,7 +216,7 @@ describe("PlanSettingsCard", () => {
 
   it("shows why a save was refused", async () => {
     actions.savePlanSettingsAction.mockResolvedValue({ ok: false, error: "The cut can't start before this year." });
-    render(<PlanSettingsCard settings={settings} canManage />);
+    render(<PlanSettingsCard spendingSuggestion={null} settings={settings} canManage />);
     press("Edit plan settings");
     press("Save");
     expect((await screen.findByRole("alert")).textContent).toBe("The cut can't start before this year.");

@@ -12,6 +12,8 @@ import { shownRetirement } from "./answer-copy";
 import { BalanceChart } from "./BalanceChart";
 import { PeopleCard } from "./PeopleCard";
 import { PlanSettingsCard } from "./PlanSettingsCard";
+import { AccountSettingsCard } from "./AccountSettingsCard";
+import { DatedItemsCard } from "./DatedItemsCard";
 import { ContributionLimits } from "./ContributionLimits";
 import { GrowthAttribution } from "./GrowthAttribution";
 import { AccountAdvice } from "./AccountAdvice";
@@ -122,7 +124,24 @@ export default async function RetirementPage({
 
       <div className="card-columns">
         <PeopleCard people={view.people} members={view.members} canManage={canManage} />
-        <PlanSettingsCard settings={settings} canManage={canManage} />
+        <AccountSettingsCard
+          accounts={view.accounts}
+          people={view.people}
+          employerMatches={data.employerMatches}
+          canManage={canManage}
+        />
+        <DatedItemsCard
+          items={view.items}
+          people={view.people}
+          loanSuggestions={view.loanSuggestions}
+          thisYear={input.startYear}
+          canManage={canManage}
+        />
+        <PlanSettingsCard
+          settings={settings}
+          spendingSuggestion={view.spendingSuggestion}
+          canManage={canManage}
+        />
         <ContributionLimits
           people={data.people}
           taxYear={data.currentTaxYear}

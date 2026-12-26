@@ -3,7 +3,7 @@
  */
 
 import { expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ContributionScheduleDTO, RetirementAccountDTO } from "@/lib/queries/retirement";
 import { ContributionSchedules } from "./ContributionSchedules";
 
@@ -63,4 +63,23 @@ it("says so when a save never reaches the server", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   expect((await screen.findByRole("alert")).textContent).toMatch(/^That didn't go through/);
   expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
+});
+
+it("moves focus into the form, back to its button, and to the heading after a delete", async () => {
+  actions.updateScheduleAction.mockResolvedValue({ ok: true });
+  actions.deleteScheduleAction.mockResolvedValue({ ok: true });
+  const name = "Edit 401(k), Pre-tax, $550.00 monthly";
+  const edit = () => screen.getByRole("button", { name });
+  fireEvent.click(show()[0]);
+  expect(document.activeElement).toBe(screen.getByLabelText("Account"));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(document.activeElement).toBe(edit());
+  fireEvent.click(edit());
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(document.activeElement).toBe(edit()));
+  fireEvent.click(edit());
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Contribution schedules" })),
+  );
 });

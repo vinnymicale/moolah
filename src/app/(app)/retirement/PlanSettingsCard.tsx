@@ -6,9 +6,11 @@ import { savePlanSettingsAction } from "@/actions/retirement-people";
 import type { FilingStatus } from "@/generated/prisma/enums";
 import { formatUSDWhole } from "@/lib/money";
 import type { PlanSettingsDTO } from "@/lib/queries/retirement-plan";
+import type { SpendingSuggestion } from "@/lib/retirement-plan/spending";
 import { SS_CUT_PRESET } from "@/lib/retirement-plan/types";
 import { useCardForms, useRequest } from "./card-forms";
 import { CheckboxField, Field, InputField, SummaryItem } from "./SettingsFields";
+import { SpendingPicker } from "./SpendingPicker";
 
 export const FILING_STATUS_LABELS: Record<FilingStatus, string> = {
   SINGLE: "Single",
@@ -19,7 +21,16 @@ export const FILING_STATUS_LABELS: Record<FilingStatus, string> = {
 
 const FORM = "settings";
 
-export function PlanSettingsCard({ settings, canManage }: { settings: PlanSettingsDTO; canManage: boolean }) {
+export function PlanSettingsCard({
+  settings,
+  spendingSuggestion,
+  canManage,
+}: {
+  settings: PlanSettingsDTO;
+  /** Null without enough history, or without permission to see transactions. */
+  spendingSuggestion: SpendingSuggestion | null;
+  canManage: boolean;
+}) {
   const { cardRef, isOpen, openForm, closeForm } = useCardForms();
   const editing = isOpen(FORM);
 
@@ -41,7 +52,11 @@ export function PlanSettingsCard({ settings, canManage }: { settings: PlanSettin
       </div>
       {editing ? (
         <div data-form={FORM}>
-          <SettingsForm settings={settings} onDone={() => closeForm(FORM)} />
+          <SettingsForm
+            settings={settings}
+            spendingSuggestion={spendingSuggestion}
+            onDone={() => closeForm(FORM)}
+          />
         </div>
       ) : (
         <SettingsSummary settings={settings} />
@@ -76,7 +91,15 @@ function SettingsSummary({ settings: s }: { settings: PlanSettingsDTO }) {
 /** The preset year, or this year once that has passed: a cut can't start in the past. */
 const presetCutYear = () => Math.max(SS_CUT_PRESET.startYear, new Date().getUTCFullYear());
 
-function SettingsForm({ settings, onDone }: { settings: PlanSettingsDTO; onDone: () => void }) {
+function SettingsForm({
+  settings,
+  spendingSuggestion,
+  onDone,
+}: {
+  settings: PlanSettingsDTO;
+  spendingSuggestion: SpendingSuggestion | null;
+  onDone: () => void;
+}) {
   const router = useRouter();
   const [cutOn, setCutOn] = useState(settings.ssCutPercent > 0);
   const [draft, setDraft] = useState({
@@ -133,6 +156,14 @@ function SettingsForm({ settings, onDone }: { settings: PlanSettingsDTO; onDone:
           value={draft.annualSpending}
           onChange={change("annualSpending")}
         />
+        {spendingSuggestion && (
+          <div className="sm:col-span-2">
+            <SpendingPicker
+              suggestion={spendingSuggestion}
+              onUse={(amount) => change("annualSpending")(String(amount))}
+            />
+          </div>
+        )}
         <InputField
           type="number"
           label="Tax allowance (%)"
