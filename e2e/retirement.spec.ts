@@ -33,40 +33,85 @@ test.describe("retirement page", () => {
     await expect(main.getByRole("button", { name: /finish setup/i })).not.toBeVisible();
   });
 
-  test("shows the verdict header", async ({ page }) => {
+  test("answers when the household can retire, with the odds", async ({ page }) => {
+    // The server's answer is only shown, never recalculated, so nothing can differ on hydration.
+    const problems: string[] = [];
+    page.on("console", (m) => {
+      if (m.type() === "error" || m.type() === "warning") problems.push(m.text());
+    });
+    page.on("pageerror", (e) => problems.push(String(e)));
+
     await page.goto("/retirement");
-    // The verdict is a single paragraph; the bare text matcher also picks up the
-    // assumptions copy further down the page and trips strict mode.
-    await expect(page.locator("main p", { hasText: /on track|behind by/i }).first()).toBeVisible();
+    const main = page.getByRole("main");
+    await expect(main.getByRole("heading", { name: /You can both retire in \d{4}/ })).toBeVisible();
+    await expect(main.getByText(/^Ages \d+ and \d+\. The money lasts to 95 in \d+% of simulated markets\.$/)).toBeVisible();
+    await expect(main.getByText(/^Your plan is \d{4}: \d+%\.$/)).toBeVisible();
+    await expect(main.getByText(/^Assumes 7% growth/)).toBeVisible();
+    await expect(main.getByText("This doesn't check what happens if one person dies early.")).toBeVisible();
+
+    // The chart draws only after hydration, so by now a mismatch would have been logged.
+    await expect(main.locator(".recharts-line")).toHaveCount(1);
+    expect(problems.filter((p) => /hydrat|did not match|Minified React error/i.test(p))).toEqual([]);
   });
 
-  test("shows all four stat cards", async ({ page }) => {
+  test("shows the balance and contribution cards", async ({ page }) => {
     await page.goto("/retirement");
     const main = page.getByRole("main");
     await expect(main.getByText("Retirement balance")).toBeVisible();
-    await expect(main.getByText(/^Projected at \d+$/)).toBeVisible();
-    // Scoped to the stat card: "Target" also appears as the projection chart's
-    // reference-line label, which would trip strict mode.
-    await expect(main.locator("span", { hasText: /^Target$/ })).toBeVisible();
     await expect(main.getByText("Monthly contribution")).toBeVisible();
   });
 
-  test("renders the projection chart with the projection and Coast FIRE lines", async ({ page }) => {
+  test("charts the middle outcome and the likely range", async ({ page }) => {
     await page.goto("/retirement");
     const main = page.getByRole("main");
-    await expect(main.getByText("Projected balance")).toBeVisible();
-    await expect(main.locator(".recharts-legend-item").filter({ hasText: "Projected" })).toBeVisible();
-    await expect(main.locator(".recharts-legend-item").filter({ hasText: "Coast FIRE" })).toBeVisible();
-    await expect(main.locator(".recharts-line")).toHaveCount(2);
+    await expect(main.getByRole("heading", { name: /^Balance if you retire in \d{4}$/ })).toBeVisible();
+    await expect(main.locator(".recharts-legend-item").filter({ hasText: "Middle outcome" })).toBeVisible();
+    await expect(main.locator(".recharts-legend-item").filter({ hasText: "Likely range" })).toBeVisible();
+    await expect(main.locator(".recharts-area")).toHaveCount(1);
+  });
+
+  test("lists both people, with the viewer marked", async ({ page }) => {
+    await page.goto("/retirement");
+    const people = page.getByRole("main").locator("#people");
+    await expect(people.getByRole("heading", { name: "People" })).toBeVisible();
+    await expect(people.getByRole("heading", { name: /Demo User/ })).toContainText("You");
+    await expect(people.getByRole("heading", { name: "Alex" })).toBeVisible();
+  });
+
+  test("shows contribution limits once per person", async ({ page }) => {
+    await page.goto("/retirement");
+    const limits = page.getByRole("main").locator(".card").filter({ hasText: /Contribution limits \(\d{4}\)/ });
+    await expect(limits.getByRole("heading", { name: "Demo User" })).toHaveCount(1);
+    await expect(limits.getByRole("heading", { name: "Alex" })).toHaveCount(1);
   });
 
   test("renders the remaining panels", async ({ page }) => {
     await page.goto("/retirement");
     const main = page.getByRole("main");
-    await expect(main.getByText(/^Contribution limits/)).toBeVisible();
     await expect(main.getByText("Growth, last 12 months")).toBeVisible();
     await expect(main.getByRole("heading", { name: /^Contributions counting toward/ })).toBeVisible();
-    await expect(main.getByRole("heading", { name: "Assumptions" })).toBeVisible();
+    await expect(main.getByRole("heading", { name: "Plan settings" })).toBeVisible();
+  });
+
+  test("edits a person in one form", async ({ page }) => {
+    await page.goto("/retirement");
+    const people = page.getByRole("main").locator("#people");
+    await people.getByRole("button", { name: "Edit Alex" }).click();
+    await expect(people.getByLabel("Name", { exact: true })).toHaveValue("Alex");
+    await expect(people.getByLabel(/^Monthly benefit at full retirement age/)).toHaveValue("1900");
+    await expect(people.getByRole("button", { name: "Save" })).toHaveCount(1);
+    await people.getByRole("button", { name: "Cancel" }).click();
+    await expect(people.getByRole("button", { name: "Save" })).toHaveCount(0);
+  });
+
+  test("fills in the usual Social Security cut when it is switched on", async ({ page }) => {
+    await page.goto("/retirement");
+    const settings = page.getByRole("main").locator("#plan-settings");
+    await settings.getByRole("button", { name: "Edit plan settings" }).click();
+    await expect(settings.getByLabel("Cut (%)")).toHaveCount(0);
+    await settings.getByLabel("Plan for a Social Security cut").check();
+    await expect(settings.getByLabel("Cut (%)")).toHaveValue("22");
+    await expect(settings.getByLabel("First year of the cut")).toHaveValue("2033");
   });
 
   test("expands the YTD totals form with a box per source", async ({ page }) => {

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { deleteScheduleAction, updateScheduleAction } from "@/actions/retirement";
 import { formatUSD } from "@/lib/money";
-import type { ContributionScheduleDTO, RetirementAccountDTO } from "@/lib/queries/retirement";
+import type { ContributionScheduleDTO, PersonDetails, RetirementAccountDTO } from "@/lib/queries/retirement";
 
 const FREQUENCY_LABEL: Record<ContributionScheduleDTO["frequency"], string> = {
   DAILY: "daily",
@@ -34,66 +34,88 @@ function cadence(s: ContributionScheduleDTO): string {
  * is also where you switch it to a percent and make that drift go away.
  */
 export function ContributionSchedules({
+  people,
   schedules,
   accounts,
+  canManage,
 }: {
+  people: PersonDetails[];
   schedules: ContributionScheduleDTO[];
   accounts: RetirementAccountDTO[];
+  canManage: boolean;
 }) {
-  const [editingId, setEditingId] = useState<string | null>(null);
-
   if (schedules.length === 0) return null;
+
+  const owned = new Set(people.flatMap((p) => p.schedules.map((s) => s.id)));
+  const groups = [
+    ...people.map((p) => ({ key: p.personId, name: p.name, schedules: p.schedules })),
+    { key: "shared", name: "Joint or no owner", schedules: schedules.filter((s) => !owned.has(s.id)) },
+  ].filter((g) => g.schedules.length > 0);
 
   return (
     <div className="card mb-5 p-4">
-      <h2 className="mb-3 text-sm font-semibold">Your contribution schedule</h2>
-      <ul className="space-y-2 text-sm">
-        {schedules.map((s) =>
-          editingId === s.id ? (
-            <li key={s.id}>
-              <ScheduleForm
-                schedule={s}
-                accounts={accounts}
-                onDone={() => setEditingId(null)}
-              />
-            </li>
-          ) : (
-            <li
-              key={s.id}
-              className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1"
-            >
-              <span>
-                {s.accountName}
-                <span className="text-muted"> · {SOURCE_LABEL[s.source]}</span>
-              </span>
-              <span className="flex items-baseline gap-2">
-                <span className="tabular-nums">
-                  {formatUSD(s.amount)} {cadence(s)}
-                  {s.percentOfSalary !== null && (
-                    <span className="text-muted">
-                      {" "}
-                      · {s.percentOfSalary.toFixed(1)}% of salary
-                      {s.basis === "PERCENT_OF_SALARY" && " (set as a percent)"}
-                    </span>
-                  )}
-                </span>
-                <button
-                  type="button"
-                  className="btn-ghost text-xs"
-                  onClick={() => setEditingId(s.id)}
-                >
-                  Edit
-                </button>
-              </span>
-            </li>
-          ),
-        )}
-      </ul>
+      <h2 className="mb-3 text-sm font-semibold">Contribution schedules</h2>
+      <div className="space-y-4">
+        {groups.map((g) => (
+          <section key={g.key}>
+            {people.length > 1 && <h3 className="mb-2 text-sm font-medium">{g.name}</h3>}
+            <ScheduleList schedules={g.schedules} accounts={accounts} canManage={canManage} />
+          </section>
+        ))}
+      </div>
       <p className="mt-3 text-xs text-muted">
-        Percent-based schedules rise with your salary. Fixed-dollar ones stay flat, so their share
-        of pay shrinks as you get raises.
+        Percent-based schedules rise with salary. Fixed-dollar ones stay flat, so their share of pay
+        shrinks with each raise.
       </p>
     </div>
+  );
+}
+
+function ScheduleList({
+  schedules,
+  accounts,
+  canManage,
+}: {
+  schedules: ContributionScheduleDTO[];
+  accounts: RetirementAccountDTO[];
+  canManage: boolean;
+}) {
+  const [editingId, setEditingId] = useState<string | null>(null);
+
+  return (
+    <ul className="space-y-2 text-sm">
+      {schedules.map((s) =>
+        editingId === s.id ? (
+          <li key={s.id}>
+            <ScheduleForm schedule={s} accounts={accounts} onDone={() => setEditingId(null)} />
+          </li>
+        ) : (
+          <li key={s.id} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <span>
+              {s.accountName}
+              <span className="text-muted"> · {SOURCE_LABEL[s.source]}</span>
+            </span>
+            <span className="flex items-baseline gap-2">
+              <span className="tabular-nums">
+                {formatUSD(s.amount)} {cadence(s)}
+                {s.percentOfSalary !== null && (
+                  <span className="text-muted">
+                    {" "}
+                    · {s.percentOfSalary.toFixed(1)}% of salary
+                    {s.basis === "PERCENT_OF_SALARY" && " (set as a percent)"}
+                  </span>
+                )}
+              </span>
+              {canManage && (
+                <button type="button" className="btn-ghost text-xs" onClick={() => setEditingId(s.id)}>
+                  Edit
+                </button>
+              )}
+            </span>
+          </li>
+        ),
+      )}
+    </ul>
   );
 }
 

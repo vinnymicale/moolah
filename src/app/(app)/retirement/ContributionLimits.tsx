@@ -95,12 +95,14 @@ export function ContributionLimits({
   accounts,
   ytdContributions,
   availableTaxYears,
+  canManage,
 }: {
   people: PersonDetails[];
   taxYear: number;
   accounts: RetirementAccountDTO[];
   ytdContributions: YtdContributionDTO[];
   availableTaxYears: number[];
+  canManage: boolean;
 }) {
   return (
     <div className="card mb-5 p-4">
@@ -129,6 +131,7 @@ export function ContributionLimits({
         ytdContributions={ytdContributions}
         year={taxYear}
         usesYtdOverride={people.some((p) => p.limits.usesYtdOverride)}
+        canManage={canManage}
       />
     </div>
   );

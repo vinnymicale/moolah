@@ -55,12 +55,14 @@ export function ContributionLog({
   currentMonthlyContribution,
   limitsUseYtdOverride,
   taxYear,
+  canManage,
 }: {
   accounts: RetirementAccountDTO[];
   recentContributions: ContributionDTO[];
   currentMonthlyContribution: number;
   limitsUseYtdOverride: boolean;
   taxYear: number;
+  canManage: boolean;
 }) {
   const router = useRouter();
   const [accountId, setAccountId] = useState(accounts[0]?.id ?? "");
@@ -127,69 +129,71 @@ export function ContributionLog({
         </p>
       )}
 
-      <form onSubmit={submit} className="mb-4 grid gap-2 sm:grid-cols-5">
-        <HiddenLabel label="Account" className="block sm:col-span-2">
-          <select
-            className="input w-full"
-            value={accountId}
-            onChange={(e) => setAccountId(e.target.value)}
-          >
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
-        </HiddenLabel>
-        <HiddenLabel label="Date" className="block">
-          <input
-            type="date"
-            className="input w-full"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-          />
-        </HiddenLabel>
-        <HiddenLabel label="Amount" className="block">
-          <input
-            type="text"
-            inputMode="decimal"
-            className="input w-full"
-            placeholder="Amount"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-          />
-        </HiddenLabel>
-        <HiddenLabel label="Source" className="block">
-          <select
-            className="input w-full"
-            value={source}
-            onChange={(e) => setSource(e.target.value as ContributionSource)}
-          >
-            {SOURCE_OPTIONS.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-        </HiddenLabel>
-        {canBackdate && (
-          <label className="flex items-start gap-2 text-xs text-muted sm:col-span-5">
+      {canManage && (
+        <form onSubmit={submit} className="mb-4 grid gap-2 sm:grid-cols-5">
+          <HiddenLabel label="Account" className="block sm:col-span-2">
+            <select
+              className="input w-full"
+              value={accountId}
+              onChange={(e) => setAccountId(e.target.value)}
+            >
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          </HiddenLabel>
+          <HiddenLabel label="Date" className="block">
             <input
-              type="checkbox"
-              className="mt-0.5"
-              checked={applyToPriorYear}
-              onChange={(e) => setApplyToPriorYear(e.target.checked)}
+              type="date"
+              className="input w-full"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
             />
-            <span>
-              Count this toward my {backdateWindow.priorYear} IRA limit. You can contribute for{" "}
-              {backdateWindow.priorYear} until the tax filing deadline in April {backdateWindow.year}.
-            </span>
-          </label>
-        )}
-        <button type="submit" className="btn-primary sm:col-span-5" disabled={busy || !accountId}>
-          {busy ? "Adding..." : "Add contribution"}
-        </button>
-      </form>
+          </HiddenLabel>
+          <HiddenLabel label="Amount" className="block">
+            <input
+              type="text"
+              inputMode="decimal"
+              className="input w-full"
+              placeholder="Amount"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+            />
+          </HiddenLabel>
+          <HiddenLabel label="Source" className="block">
+            <select
+              className="input w-full"
+              value={source}
+              onChange={(e) => setSource(e.target.value as ContributionSource)}
+            >
+              {SOURCE_OPTIONS.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </HiddenLabel>
+          {canBackdate && (
+            <label className="flex items-start gap-2 text-xs text-muted sm:col-span-5">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={applyToPriorYear}
+                onChange={(e) => setApplyToPriorYear(e.target.checked)}
+              />
+              <span>
+                Count this toward my {backdateWindow.priorYear} IRA limit. You can contribute for{" "}
+                {backdateWindow.priorYear} until the tax filing deadline in April {backdateWindow.year}.
+              </span>
+            </label>
+          )}
+          <button type="submit" className="btn-primary sm:col-span-5" disabled={busy || !accountId}>
+            {busy ? "Adding..." : "Add contribution"}
+          </button>
+        </form>
+      )}
 
       {error && <p className="mb-3 text-sm text-expense">{error}</p>}
 
@@ -209,11 +213,13 @@ export function ContributionLog({
               </div>
               <div className="flex items-center gap-2">
                 <span className="money font-medium">{formatUSD(c.amount)}</span>
-                <ConfirmDeleteButton
-                  onConfirm={() => remove(c.id)}
-                  label={`contribution to ${c.accountName}`}
-                  size="sm"
-                />
+                {canManage && (
+                  <ConfirmDeleteButton
+                    onConfirm={() => remove(c.id)}
+                    label={`contribution to ${c.accountName}`}
+                    size="sm"
+                  />
+                )}
               </div>
             </li>
           ))}

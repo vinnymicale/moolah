@@ -1,0 +1,232 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { savePlanSettingsAction } from "@/actions/retirement-people";
+import type { FilingStatus } from "@/generated/prisma/enums";
+import { formatUSDWhole } from "@/lib/money";
+import type { PlanSettingsDTO } from "@/lib/queries/retirement-plan";
+import { SS_CUT_PRESET } from "@/lib/retirement-plan/types";
+import { CheckboxField, Field, InputField, SummaryItem } from "./SettingsFields";
+
+const FILING_STATUS_LABELS: Record<FilingStatus, string> = {
+  SINGLE: "Single",
+  MARRIED_JOINT: "Married, filing jointly",
+  MARRIED_SEPARATE: "Married, filing separately",
+  HEAD_OF_HOUSEHOLD: "Head of household",
+};
+
+export function PlanSettingsCard({ settings, canManage }: { settings: PlanSettingsDTO; canManage: boolean }) {
+  const [editing, setEditing] = useState(false);
+
+  return (
+    <div id="plan-settings" className="card mb-5 scroll-mt-20 p-4">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold">Plan settings</h2>
+        {canManage && !editing && (
+          <button
+            type="button"
+            className="btn-ghost text-xs"
+            aria-label="Edit plan settings"
+            onClick={() => setEditing(true)}
+          >
+            Edit
+          </button>
+        )}
+      </div>
+      {editing ? (
+        <SettingsForm settings={settings} onDone={() => setEditing(false)} />
+      ) : (
+        <SettingsSummary settings={settings} />
+      )}
+    </div>
+  );
+}
+
+function SettingsSummary({ settings: s }: { settings: PlanSettingsDTO }) {
+  return (
+    <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+      <SummaryItem
+        label="Yearly spending"
+        value={s.annualSpending ? formatUSDWhole(s.annualSpending) : "Not set"}
+      />
+      <SummaryItem label="Tax allowance" value={`${s.taxAllowancePercent}%`} />
+      <SummaryItem label="Expected return" value={`${s.expectedReturn}%`} />
+      <SummaryItem label="Inflation" value={`${s.inflationRate}%`} />
+      <SummaryItem label="Volatility" value={`${s.volatility}%`} />
+      <SummaryItem label="Healthcare growth" value={`${s.healthcareGrowth}% above inflation`} />
+      <SummaryItem label="Plan to age" value={String(s.planToAge)} />
+      <SummaryItem label="Filing status" value={FILING_STATUS_LABELS[s.filingStatus]} />
+      <SummaryItem label="Covered by a working partner" value={s.partnerCoverage ? "Yes" : "No"} />
+      <SummaryItem
+        label="Social Security cut"
+        value={s.ssCutPercent > 0 ? `${s.ssCutPercent}% from ${s.ssCutStartYear}` : "Off"}
+      />
+    </dl>
+  );
+}
+
+/** The preset year, or this year once that has passed: a cut can't start in the past. */
+const presetCutYear = () => Math.max(SS_CUT_PRESET.startYear, new Date().getUTCFullYear());
+
+function SettingsForm({ settings, onDone }: { settings: PlanSettingsDTO; onDone: () => void }) {
+  const router = useRouter();
+  const [cutOn, setCutOn] = useState(settings.ssCutPercent > 0);
+  const [draft, setDraft] = useState({
+    annualSpending: settings.annualSpending ? String(settings.annualSpending) : "",
+    taxAllowancePercent: String(settings.taxAllowancePercent),
+    expectedReturn: String(settings.expectedReturn),
+    inflationRate: String(settings.inflationRate),
+    volatility: String(settings.volatility),
+    healthcareGrowth: String(settings.healthcareGrowth),
+    planToAge: String(settings.planToAge),
+    filingStatus: settings.filingStatus,
+    partnerCoverage: settings.partnerCoverage,
+    ssCutPercent: String(settings.ssCutPercent),
+    ssCutStartYear: String(settings.ssCutStartYear),
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const change =
+    <K extends keyof typeof draft>(key: K) =>
+    (value: (typeof draft)[K]) =>
+      setDraft((prev) => ({ ...prev, [key]: value }));
+
+  function toggleCut(on: boolean) {
+    setCutOn(on);
+    if (on) {
+      setDraft((prev) => ({
+        ...prev,
+        ssCutPercent: String(SS_CUT_PRESET.percent),
+        ssCutStartYear: String(presetCutYear()),
+      }));
+    }
+  }
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    const r = await savePlanSettingsAction({
+      ...draft,
+      // The year is hidden while the cut is off, so never let an old one block the save.
+      ...(cutOn ? {} : { ssCutPercent: 0, ssCutStartYear: presetCutYear() }),
+    });
+    setBusy(false);
+    if (!r.ok) {
+      setError(r.error);
+      return;
+    }
+    onDone();
+    router.refresh();
+  }
+
+  return (
+    <form onSubmit={save} className="space-y-4">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <InputField
+          type="money"
+          label="Yearly spending in retirement"
+          hint="In today's dollars. Leave out healthcare and tax, which the plan adds."
+          value={draft.annualSpending}
+          onChange={change("annualSpending")}
+        />
+        <InputField
+          type="number"
+          label="Tax allowance (%)"
+          hint="Added to every withdrawal to cover tax."
+          value={draft.taxAllowancePercent}
+          onChange={change("taxAllowancePercent")}
+        />
+        <InputField
+          type="number"
+          label="Expected return (%)"
+          hint="Before inflation."
+          value={draft.expectedReturn}
+          onChange={change("expectedReturn")}
+        />
+        <InputField
+          type="number"
+          label="Inflation (%)"
+          value={draft.inflationRate}
+          onChange={change("inflationRate")}
+        />
+        <InputField
+          type="number"
+          label="Volatility (%)"
+          hint="How much returns swing from year to year."
+          value={draft.volatility}
+          onChange={change("volatility")}
+        />
+        <InputField
+          type="number"
+          label="Healthcare growth (%)"
+          hint="Points a year above inflation."
+          value={draft.healthcareGrowth}
+          onChange={change("healthcareGrowth")}
+        />
+        <InputField
+          type="number"
+          label="Plan to age"
+          hint="The money has to last until the youngest person reaches this age."
+          value={draft.planToAge}
+          onChange={change("planToAge")}
+        />
+        <Field label="Filing status">
+          <select
+            className="input"
+            value={draft.filingStatus}
+            onChange={(e) => change("filingStatus")(e.target.value as FilingStatus)}
+          >
+            {(Object.keys(FILING_STATUS_LABELS) as FilingStatus[]).map((v) => (
+              <option key={v} value={v}>
+                {FILING_STATUS_LABELS[v]}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
+
+      <CheckboxField
+        label="A working partner's health plan covers anyone who has retired"
+        checked={draft.partnerCoverage}
+        onChange={change("partnerCoverage")}
+      />
+
+      <div className="space-y-3">
+        <CheckboxField label="Plan for a Social Security cut" checked={cutOn} onChange={toggleCut} />
+        {cutOn && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <InputField
+              type="number"
+              label="Cut (%)"
+              value={draft.ssCutPercent}
+              onChange={change("ssCutPercent")}
+            />
+            <InputField
+              type="number"
+              label="First year of the cut"
+              value={draft.ssCutStartYear}
+              onChange={change("ssCutStartYear")}
+            />
+          </div>
+        )}
+      </div>
+
+      {error && (
+        <p role="alert" className="text-sm text-expense">
+          {error}
+        </p>
+      )}
+      <div className="flex gap-2">
+        <button type="submit" className="btn-primary" disabled={busy}>
+          {busy ? "Saving..." : "Save"}
+        </button>
+        <button type="button" className="btn-ghost" onClick={onDone} disabled={busy}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}

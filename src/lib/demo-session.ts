@@ -12,10 +12,10 @@ import { nameToEmail } from "@/lib/user-setup";
 export const DEMO_NAME = "Demo User";
 export const DEMO_EMAIL = nameToEmail(DEMO_NAME);
 
-let cachedId: string | null = null;
+let cached: { householdId: string; userId: string } | null = null;
 
-export async function getDemoHouseholdId(): Promise<string | null> {
-  if (cachedId) return cachedId;
+export async function getDemoViewer(): Promise<{ householdId: string; userId: string } | null> {
+  if (cached) return cached;
   try {
     const user = await prisma.user.findUnique({ where: { email: DEMO_EMAIL }, select: { id: true } });
     if (!user) return null;
@@ -23,9 +23,13 @@ export async function getDemoHouseholdId(): Promise<string | null> {
       where: { userId: user.id },
       select: { householdId: true },
     });
-    if (membership) cachedId = membership.householdId;
-    return membership?.householdId ?? null;
+    if (membership) cached = { householdId: membership.householdId, userId: user.id };
+    return cached;
   } catch {
     return null;
   }
+}
+
+export async function getDemoHouseholdId(): Promise<string | null> {
+  return (await getDemoViewer())?.householdId ?? null;
 }

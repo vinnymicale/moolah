@@ -1,0 +1,96 @@
+// The words around the retirement answer, kept apart from the components so they can be tested.
+
+import { formatUSDWhole } from "@/lib/money";
+import { agesIn, formatOdds, type AnswerState, type PlanAnswer } from "@/lib/retirement-plan/answer";
+import type { EarlyAccess } from "@/lib/retirement-plan/early-access";
+import { PLAN_DEFAULTS, type SimInput } from "@/lib/retirement-plan/types";
+
+const MISSING: Record<Extract<AnswerState, { kind: "missing" }>["field"], string> = {
+  spending: "your yearly spending",
+  salary: "a salary",
+  people: "a person",
+};
+
+function joinWithAnd(parts: string[]): string {
+  return parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+}
+
+export function headline(state: AnswerState, people: number, planToAge: number = PLAN_DEFAULTS.planToAge): string {
+  switch (state.kind) {
+    case "missing":
+      return `Add ${MISSING[state.field]} to see when you can retire`;
+    case "retired":
+      return `Your money lasts to ${planToAge} in ${formatOdds(state.odds)} of simulated markets`;
+    case "now":
+      return "You could retire now";
+    case "none":
+      return "Not there yet";
+    case "safe": {
+      const who = people > 2 ? "all " : people === 2 ? "both " : "";
+      return `You can ${who}retire in ${state.year}`;
+    }
+  }
+}
+
+export function agesText(ages: number[]): string {
+  return `${ages.length === 1 ? "age" : "ages"} ${joinWithAnd(ages.map(String))}`;
+}
+
+/** The lines under the headline, most important first. */
+export function detailLines(input: SimInput, answer: PlanAnswer): string[] {
+  const { state, planned, cautious } = answer;
+  const ages = (year: number) => agesText(agesIn(input, year).map((p) => p.age));
+  const sentence = (text: string) => `${text[0].toUpperCase()}${text.slice(1)}.`;
+
+  if (state.kind === "missing") return [];
+  // The headline already gives the odds.
+  if (state.kind === "retired") return [sentence(ages(input.startYear))];
+
+  const lines: string[] = [];
+  if (state.kind === "none") {
+    lines.push(
+      `The best odds are ${formatOdds(state.bestOdds)}, retiring in ${state.bestYear} at ${ages(state.bestYear)}.`,
+    );
+    if (state.extraMonthly !== null) {
+      lines.push(`Saving about ${formatUSDWhole(state.extraMonthly)} more a month would make ${state.bestYear} safe.`);
+    }
+  } else {
+    const year = state.kind === "safe" ? state.year : input.startYear;
+    lines.push(
+      `${sentence(ages(year))} The money lasts to ${input.planToAge} in ${formatOdds(state.odds)} of simulated markets.`,
+    );
+  }
+  if (planned) lines.push(`Your plan is ${planned.year}: ${formatOdds(planned.odds)}.`);
+  if (cautious) lines.push(`More cautious: ${cautious.year}, ${formatOdds(cautious.odds)}`);
+  return lines;
+}
+
+/**
+ * The retirement the chart and warnings describe: the headline year, or the
+ * planned one when no year is safe. Null when there is no answer.
+ */
+export function shownRetirement(
+  input: SimInput,
+  { state, planned, years }: PlanAnswer,
+): { year: number | null; shift: number } | null {
+  switch (state.kind) {
+    case "missing":
+      return null;
+    case "safe":
+      return { year: state.year, shift: state.shift };
+    case "now":
+      return { year: input.startYear, shift: years[0].shift };
+    default:
+      return { year: planned?.year ?? null, shift: 0 };
+  }
+}
+
+export function earlyAccessText({ gap }: EarlyAccess): string {
+  return `You'd need about ${formatUSDWhole(gap)} before 59 1/2 that these accounts can't reach without a penalty. This is a rough check. Payments under rule 72(t) are one way around it.`;
+}
+
+export function stopWorkText(names: string[]): string {
+  return `Social Security for ${joinWithAnd(names)} assumes work continues until claiming. Enter the lower figure from ssa.gov for a more accurate year.`;
+}
+
+export const CAPPED_TEXT = "Some contributions are over the IRS limit, so the plan counts only the allowed amount.";

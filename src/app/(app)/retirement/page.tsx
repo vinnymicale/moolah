@@ -1,36 +1,57 @@
 import { requirePageCapability } from "@/lib/household";
 import { getRetirementPageData } from "@/lib/queries/retirement";
-import { getDemoHouseholdId } from "@/lib/demo-session";
+import { getRetirementPlanView } from "@/lib/queries/retirement-plan";
+import { getDemoViewer } from "@/lib/demo-session";
 import { userTodayISO } from "@/lib/user-tz";
 import { PageHeader, EmptyState, StatCard } from "@/components/ui-bits";
 import { formatUSDWhole } from "@/lib/money";
 import { SetupWizard } from "./SetupWizard";
-import { VerdictHeader, RequiredSavingsPanel } from "./VerdictHeader";
-import { ProjectionChart } from "./ProjectionChart";
+import { AnswerHeader } from "./AnswerHeader";
+import { shownRetirement } from "./answer-copy";
+import { BalanceChart } from "./BalanceChart";
+import { PeopleCard } from "./PeopleCard";
+import { PlanSettingsCard } from "./PlanSettingsCard";
 import { ContributionLimits } from "./ContributionLimits";
 import { GrowthAttribution } from "./GrowthAttribution";
 import { AccountAdvice } from "./AccountAdvice";
 import { ContributionSchedules } from "./ContributionSchedules";
 import { ContributionLog } from "./ContributionLog";
-import { AssumptionsPanel } from "./AssumptionsPanel";
 
 const DEMO_MODE = process.env.DEMO_MODE === "true";
+
+async function pageViewer() {
+  if (DEMO_MODE) {
+    const viewer = await getDemoViewer();
+    return {
+      householdId: viewer?.householdId ?? "",
+      viewerId: viewer?.userId ?? null,
+      canManage: true,
+      canViewTransactions: true,
+    };
+  }
+  const { householdId, userId, can } = await requirePageCapability("VIEW_RETIREMENT");
+  return {
+    householdId,
+    viewerId: userId,
+    canManage: can("MANAGE_RETIREMENT"),
+    canViewTransactions: can("VIEW_TRANSACTIONS"),
+  };
+}
 
 export default async function RetirementPage({
   searchParams,
 }: {
   searchParams: Promise<{ year?: string }>;
 }) {
-  const householdId = DEMO_MODE ? ((await getDemoHouseholdId()) ?? "") : (await requirePageCapability("VIEW_RETIREMENT")).householdId;
+  const { householdId, viewerId, canManage, canViewTransactions } = await pageViewer();
   const today = await userTodayISO();
   const yearParam = Number((await searchParams).year);
-  const data = await getRetirementPageData(
-    householdId,
-    today,
-    Number.isInteger(yearParam) ? yearParam : undefined,
-  );
+  const [view, data] = await Promise.all([
+    getRetirementPlanView({ householdId, todayISO: today, viewerId, canViewTransactions }),
+    getRetirementPageData(householdId, today, Number.isInteger(yearParam) ? yearParam : undefined),
+  ]);
 
-  if (!data.hasAccounts) {
+  if (view.status === "no-accounts") {
     return (
       <div className="page-shell">
         <PageHeader title="Retirement" subtitle="Plan for the long game." />
@@ -43,7 +64,8 @@ export default async function RetirementPage({
     );
   }
 
-  if (!data.hasPlan || !data.projection) {
+  const { input, answer, settings } = view;
+  if (!input || !answer || !settings) {
     return <SetupWizard accounts={data.accounts} />;
   }
 
@@ -51,20 +73,19 @@ export default async function RetirementPage({
     <div className="stagger page-shell">
       <PageHeader title="Retirement" subtitle="Plan for the long game." />
 
-      <VerdictHeader
-        projection={data.projection!}
-        target={data.target!}
-        requiredSavings={data.requiredSavings!}
+      <AnswerHeader
+        input={input}
+        answer={answer}
+        earlyAccess={view.earlyAccess}
+        capped={view.capped.length > 0}
       />
 
-      <div className="mb-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {view.bands.length > 0 && (
+        <BalanceChart bands={view.bands} retireYear={shownRetirement(input, answer)?.year ?? null} />
+      )}
+
+      <div className="mb-5 grid gap-4 sm:grid-cols-2">
         <StatCard label="Retirement balance" value={formatUSDWhole(data.totalBalance)} />
-        <StatCard
-          label={`Projected at ${data.assumptions!.targetRetirementAge}`}
-          value={formatUSDWhole(data.projection!.finalBalance)}
-          hint="In today's dollars"
-        />
-        <StatCard label="Target" value={formatUSDWhole(data.target!.target)} />
         <StatCard
           label="Monthly contribution"
           value={formatUSDWhole(
@@ -75,27 +96,20 @@ export default async function RetirementPage({
               ? `${formatUSDWhole(data.currentMonthlyContribution)} yours + ${formatUSDWhole(data.currentMonthlyEmployerMatch)} match`
               : undefined
           }
-          info="Employer match is included once a match formula is set, and counts toward the projection."
+          info="Employer match is included once a match formula is set, and counts toward the plan."
         />
       </div>
 
-      <ProjectionChart
-        points={data.projection!.points}
-        coastPoints={data.coastProjection!.points}
-        target={data.target!.target}
-      />
-
       <div className="card-columns">
-        <RequiredSavingsPanel
-          requiredSavings={data.requiredSavings!}
-          employerMatchMonthly={data.currentMonthlyEmployerMatch}
-        />
+        <PeopleCard people={view.people} members={view.members} canManage={canManage} />
+        <PlanSettingsCard settings={settings} canManage={canManage} />
         <ContributionLimits
           people={data.people}
           taxYear={data.currentTaxYear}
           accounts={data.accounts}
           ytdContributions={data.ytdContributions}
           availableTaxYears={data.availableTaxYears}
+          canManage={canManage}
         />
         {data.people.map((p) => (
           <AccountAdvice
@@ -105,19 +119,19 @@ export default async function RetirementPage({
           />
         ))}
         {data.growth && <GrowthAttribution growth={data.growth} />}
-        <ContributionSchedules schedules={data.contributionSchedules} accounts={data.accounts} />
+        <ContributionSchedules
+          people={data.people}
+          schedules={data.contributionSchedules}
+          accounts={data.accounts}
+          canManage={canManage}
+        />
         <ContributionLog
           accounts={data.accounts}
           recentContributions={data.recentContributions}
           currentMonthlyContribution={data.currentMonthlyContribution}
           limitsUseYtdOverride={data.people.some((p) => p.limits.usesYtdOverride)}
           taxYear={data.currentTaxYear}
-        />
-        <AssumptionsPanel
-          assumptions={data.assumptions!}
-          accounts={data.accounts}
-          employerMatch={data.employerMatches[0] ?? null}
-          schedules={data.contributionSchedules}
+          canManage={canManage}
         />
       </div>
     </div>

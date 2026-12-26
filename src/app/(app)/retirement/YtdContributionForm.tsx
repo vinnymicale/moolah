@@ -34,11 +34,13 @@ export function YtdContributionForm({
   ytdContributions,
   year,
   usesYtdOverride,
+  canManage,
 }: {
   accounts: RetirementAccountDTO[];
   ytdContributions: YtdContributionDTO[];
   year: number;
   usesYtdOverride: boolean;
+  canManage: boolean;
 }) {
   const router = useRouter();
   // Default to whichever account already has totals, so reopening the form
@@ -101,14 +103,16 @@ export function YtdContributionForm({
             ? `Using the ${year} tax-year totals you entered instead of the contribution log.`
             : "Totals come from your logged contributions."}
         </p>
-        <button
-          type="button"
-          className="btn-ghost text-xs"
-          onClick={() => setOpen((v) => !v)}
-          aria-expanded={open}
-        >
-          {open ? "Cancel" : `${usesYtdOverride ? "Edit" : "Enter"} ${year} totals`}
-        </button>
+        {canManage && (
+          <button
+            type="button"
+            className="btn-ghost text-xs"
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+          >
+            {open ? "Cancel" : `${usesYtdOverride ? "Edit" : "Enter"} ${year} totals`}
+          </button>
+        )}
       </div>
 
       {open && (
