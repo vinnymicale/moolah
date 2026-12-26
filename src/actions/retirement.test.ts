@@ -18,6 +18,8 @@ vi.mock("@/lib/prisma", () => ({
     contributionSchedule: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
     employerMatch: { upsert: vi.fn() },
     ytdContribution: { upsert: vi.fn(), deleteMany: vi.fn() },
+    retirementPerson: { count: vi.fn() },
+    retirementAccountSettings: { findFirst: vi.fn() },
     $transaction: vi.fn((ops: unknown[]) => Promise.all(ops)),
   },
 }));
@@ -69,6 +71,7 @@ beforeEach(() => {
   demoMode.value = false;
   householdMock.mockResolvedValue({ userId: "u1", householdId: "h1" } as Awaited<ReturnType<typeof requireCapability>>);
   account.findFirst.mockResolvedValue({ id: "a1", householdId: "h1" } as never);
+  vi.mocked(prisma.retirementPerson.count).mockResolvedValue(0);
 });
 
 describe("demo-mode guard", () => {
@@ -424,5 +427,48 @@ describe("clearYtdContributionsAction", () => {
     demoMode.value = true;
     expect(await clearYtdContributionsAction(2026)).toEqual({ ok: true });
     expect(ytd.deleteMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("percent-of-salary schedules need an owner", () => {
+  const percent = {
+    financialAccountId: "a1",
+    basis: "PERCENT_OF_SALARY" as const,
+    percentOfSalary: 6,
+    source: "EMPLOYEE_PRETAX" as const,
+    frequency: "MONTHLY" as const,
+    interval: 1,
+    startDate: "2026-01-01",
+  };
+  const saves = [
+    ["creating", () => createScheduleAction(percent)],
+    ["updating", () => updateScheduleAction("s1", percent)],
+  ] as const;
+
+  beforeEach(() => {
+    schedule.findFirst.mockResolvedValue({ id: "s1" } as never);
+    vi.mocked(prisma.retirementAccountSettings.findFirst).mockResolvedValue(null);
+  });
+
+  it.each(saves)("refuses %s one on an account with no owner", async (_, save) => {
+    vi.mocked(prisma.retirementPerson.count).mockResolvedValue(1);
+    expect(await save()).toEqual({ ok: false, error: "Choose who owns this account first." });
+    expect(schedule.create).not.toHaveBeenCalled();
+    expect(schedule.update).not.toHaveBeenCalled();
+  });
+
+  it.each(saves)("allows %s one before the household has any people", async (_, save) => {
+    vi.mocked(prisma.retirementPerson.count).mockResolvedValue(0);
+    expect((await save()).ok).toBe(true);
+  });
+
+  it("allows one once the account has an owner", async () => {
+    vi.mocked(prisma.retirementPerson.count).mockResolvedValue(2);
+    vi.mocked(prisma.retirementAccountSettings.findFirst).mockResolvedValue({ personId: "p1" } as never);
+    expect((await createScheduleAction(percent)).ok).toBe(true);
+    expect(prisma.retirementAccountSettings.findFirst).toHaveBeenCalledWith({
+      where: { householdId: "h1", financialAccountId: "a1" },
+      select: { personId: true },
+    });
   });
 });

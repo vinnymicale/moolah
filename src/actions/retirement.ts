@@ -113,6 +113,20 @@ async function assertOwnsAccount(householdId: string, financialAccountId: string
   if (!found) throw new UserError("Account not found");
 }
 
+/**
+ * A percent-of-salary schedule reads its owner's salary. Skipped until the
+ * household has people, because the setup wizard saves schedules first.
+ */
+async function assertSalaryKnown(householdId: string, data: z.output<typeof scheduleSchema>): Promise<void> {
+  if (data.basis !== "PERCENT_OF_SALARY") return;
+  if ((await prisma.retirementPerson.count({ where: { householdId } })) === 0) return;
+  const settings = await prisma.retirementAccountSettings.findFirst({
+    where: { householdId, financialAccountId: data.financialAccountId },
+    select: { personId: true },
+  });
+  if (!settings?.personId) throw new UserError("Choose who owns this account first.");
+}
+
 export async function saveRetirementPlanAction(
   input: RetirementPlanInput,
 ): Promise<ActionResult> {
@@ -195,6 +209,7 @@ export async function createScheduleAction(input: ScheduleInput): Promise<Action
     const { householdId } = await requireCapability("MANAGE_RETIREMENT");
     const data = scheduleSchema.parse(input);
     await assertOwnsAccount(householdId, data.financialAccountId);
+    await assertSalaryKnown(householdId, data);
     await prisma.contributionSchedule.create({
       data: {
         householdId,
@@ -231,6 +246,7 @@ export async function updateScheduleAction(
     const existing = await prisma.contributionSchedule.findFirst({ where: { id, householdId } });
     if (!existing) throw new UserError("Schedule not found");
     await assertOwnsAccount(householdId, data.financialAccountId);
+    await assertSalaryKnown(householdId, data);
     await prisma.contributionSchedule.update({
       where: { id },
       data: {
