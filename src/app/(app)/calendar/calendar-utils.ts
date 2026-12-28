@@ -22,6 +22,17 @@ export function eventIsActual(
 }
 
 /**
+ * True when an event is expected but has no posted transaction yet: a recurring
+ * occurrence with nothing matched to it, or a manual entry that hasn't cleared.
+ * Bank-synced pending transactions don't count, since the bank already has them.
+ */
+export function eventIsExpected(
+  e: Pick<CalendarEvent, "cleared" | "isVirtual" | "plaidTransactionId">,
+): boolean {
+  return e.isVirtual || (!e.cleared && !e.plaidTransactionId);
+}
+
+/**
  * A credit-card statement payment: a transfer (EXPENSE) leaving a cash account
  * whose paired transaction sits on a credit-card account. Unlike internal
  * cash-to-cash transfers, this is real money leaving the bank, so it's counted
@@ -68,12 +79,14 @@ export function computeFilteredTotals(
     enabledAccountIds: Set<string>;
     showIncome: boolean;
     showExpense: boolean;
+    /** Show only expected events on the grid. Totals still cover the whole month. */
+    expectedOnly?: boolean;
     /** "YYYY-MM" prefix of the visible month; spillover days are excluded from totals. */
     monthNum: string;
     todayISO: string;
   },
 ): FilteredCalendarTotals {
-  const { accountTypeById, enabledAccountIds, showIncome, showExpense, monthNum, todayISO } = opts;
+  const { accountTypeById, enabledAccountIds, showIncome, showExpense, expectedOnly = false, monthNum, todayISO } = opts;
   let income = 0;
   let expense = 0;
   let incomeActual = 0;
@@ -89,7 +102,7 @@ export function computeFilteredTotals(
       if (e.type === "EXPENSE" && !showExpense) return false;
       return true;
     });
-    byDay[day] = filtered;
+    byDay[day] = expectedOnly ? filtered.filter(eventIsExpected) : filtered;
 
     if (day.startsWith(monthNum)) {
       for (const e of filtered) {

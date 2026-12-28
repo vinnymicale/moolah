@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import type { CalendarEvent } from "@/lib/calendar";
 import type { AccountType } from "@/generated/prisma/enums";
-import { isStatementPayment, compact, computeFilteredTotals } from "./calendar-utils";
+import { isStatementPayment, compact, computeFilteredTotals, eventIsExpected } from "./calendar-utils";
 
 const event = (over: Partial<CalendarEvent>): CalendarEvent => ({
   id: "e",
@@ -37,6 +37,22 @@ describe("isStatementPayment", () => {
   it("is false for an internal cash-to-cash transfer", () => {
     expect(isStatementPayment({ isTransfer: true, type: "EXPENSE", transferPeerType: "CHECKING" })).toBe(false);
     expect(isStatementPayment({ isTransfer: true, type: "EXPENSE", transferPeerType: null })).toBe(false);
+  });
+});
+
+describe("eventIsExpected", () => {
+  it("is true for an unmatched recurring occurrence, past or future", () => {
+    expect(eventIsExpected(event({ isVirtual: true, date: "2026-06-01" }))).toBe(true);
+    expect(eventIsExpected(event({ isVirtual: true, date: "2026-06-30" }))).toBe(true);
+  });
+
+  it("is true for a manual entry that hasn't cleared", () => {
+    expect(eventIsExpected(event({ cleared: false }))).toBe(true);
+  });
+
+  it("is false for cleared and bank-pending transactions", () => {
+    expect(eventIsExpected(event({ cleared: true }))).toBe(false);
+    expect(eventIsExpected(event({ cleared: false, plaidTransactionId: "p1" }))).toBe(false);
   });
 });
 
@@ -152,6 +168,21 @@ describe("computeFilteredTotals", () => {
     const expenseOnly = computeFilteredTotals(events, { ...base, showIncome: false });
     expect(expenseOnly.monthIncome).toBe(0);
     expect(expenseOnly.monthExpense).toBe(200);
+  });
+
+  it("limits the grid to expected events without changing the totals", () => {
+    const events = {
+      "2026-06-09": [
+        event({ id: "posted", accountId: "chk", amount: 100, cleared: true }),
+        event({ id: "missed", accountId: "chk", amount: 40, isVirtual: true }),
+        event({ id: "off", accountId: "cc", amount: 5, isVirtual: true }),
+      ],
+    };
+    const opts = { ...base, enabledAccountIds: new Set(["chk"]) };
+    const res = computeFilteredTotals(events, { ...opts, expectedOnly: true });
+    expect(res.filteredEventsByDay["2026-06-09"].map((e) => e.id)).toEqual(["missed"]);
+    const unfiltered = computeFilteredTotals(events, opts);
+    expect({ ...res, filteredEventsByDay: null }).toEqual({ ...unfiltered, filteredEventsByDay: null });
   });
 
   it("excludes spillover days from an adjacent month from the totals", () => {

@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { ChevronLeft, ChevronRight, Plus, TrendingUp, TrendingDown } from "lucide-react";
+import { ChevronLeft, ChevronRight, Clock, Plus, TrendingUp, TrendingDown } from "lucide-react";
 import { TransactionModal } from "@/components/TransactionModal";
 import { formatUSD } from "@/lib/money";
 import { formatMonthDay, monthLabel } from "@/lib/dates";
@@ -49,6 +49,7 @@ export function CalendarView({
   );
   const [showIncome, setShowIncome] = useState(true);
   const [showExpense, setShowExpense] = useState(true);
+  const [expectedOnly, setExpectedOnly] = useState(false);
   const daySlots = useDaySlots();
 
   const catById = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
@@ -71,10 +72,11 @@ export function CalendarView({
         enabledAccountIds,
         showIncome,
         showExpense,
+        expectedOnly,
         monthNum,
         todayISO: data.todayISO,
       }),
-    [data.eventsByDay, data.todayISO, enabledAccountIds, showIncome, showExpense, monthNum, accounts],
+    [data.eventsByDay, data.todayISO, enabledAccountIds, showIncome, showExpense, expectedOnly, monthNum, accounts],
   );
 
   const net = monthIncomeActual - monthExpenseActual;
@@ -184,6 +186,18 @@ export function CalendarView({
             }`}
           >
             <TrendingDown size={11} /> Expenses
+          </button>
+          <button
+            onClick={() => setExpectedOnly((v) => !v)}
+            aria-pressed={expectedOnly}
+            title="Show only transactions that are expected but haven't posted yet"
+            className={`flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors ${
+              expectedOnly
+                ? "border-brand/40 bg-brand/10 text-brand"
+                : "border-line bg-surface2 text-muted"
+            }`}
+          >
+            <Clock size={11} /> Expected only
           </button>
 
           <span className="mx-1 h-4 w-px bg-line" />
