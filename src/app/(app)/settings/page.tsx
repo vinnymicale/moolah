@@ -1,4 +1,5 @@
 import { requirePageAdmin } from "@/lib/household";
+import { resolveModel } from "@/lib/ai-models";
 import { prisma } from "@/lib/prisma";
 import { getAccounts, getCategories } from "@/lib/queries";
 import { PageHeader } from "@/components/ui-bits";
@@ -173,6 +174,11 @@ export default async function SettingsPage() {
             currentProvider={household?.aiProvider ?? null}
             currentModel={household?.aiModel ?? null}
             hasKey={!!household?.aiApiKey}
+            defaultModels={{
+              anthropic: resolveModel("anthropic"),
+              openai: resolveModel("openai"),
+              gemini: resolveModel("gemini"),
+            }}
           />
         </section>
 

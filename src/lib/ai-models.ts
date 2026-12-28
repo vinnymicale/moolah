@@ -27,7 +27,7 @@ export function isAiProvider(value: string): value is AiProvider {
 const DEFAULT_MODELS: Record<AiProvider, string> = {
   anthropic: "claude-haiku-4-5-20251001",
   openai: "gpt-4o-mini",
-  gemini: "gemini-3.8-flash",
+  gemini: "gemini-4-hydrogen",
 };
 
 const ENV_OVERRIDES: Record<AiProvider, string> = {
@@ -51,9 +51,10 @@ export const MODEL_SUGGESTIONS: Record<AiProvider, { value: string; label: strin
     { value: "gpt-4o", label: "GPT-4o — balanced" },
   ],
   gemini: [
-    { value: "gemini-3.8-flash", label: "3.8 Flash — current generation" },
-    { value: "gemini-3.5-flash-lite", label: "3.5 Flash-Lite — fastest" },
-    { value: "gemini-3.6-flash", label: "3.6 Flash — previous generation" },
+    { value: "gemini-4-hydrogen", label: "4 Hydrogen - best on the free plan" },
+    { value: "gemini-helium", label: "Helium - about as good" },
+    { value: "gemini-3.8-flash", label: "3.8 Flash - previous generation" },
+    { value: "gemini-3.5-flash-lite", label: "3.5 Flash-Lite - fastest" },
   ],
 };
 
@@ -65,6 +66,22 @@ export function resolveModel(provider: AiProvider, userModel?: string | null): s
   return DEFAULT_MODELS[provider];
 }
 
-export function defaultModel(provider: AiProvider): string {
-  return DEFAULT_MODELS[provider];
+/**
+ * Gemini models on the free plan that can call tools, best first. Each has its
+ * own daily limit of about 20 requests, so together they last much longer than
+ * one. The last is the quickest and the least often busy. 3.5 Flash is left out
+ * because it counts against 3.6 Flash's limit.
+ */
+const GEMINI_FALLBACKS = [
+  DEFAULT_MODELS.gemini,
+  "gemini-helium",
+  "gemini-3.8-flash",
+  "gemini-3.6-flash",
+  "gemini-3-flash-preview",
+  "gemini-3.5-flash-lite",
+];
+
+/** The Gemini models asked, in order: the chosen one, then each of the others. */
+export function geminiModelOrder(chosen: string): string[] {
+  return [...new Set([chosen, ...GEMINI_FALLBACKS])];
 }

@@ -1,7 +1,7 @@
 // The assistant's three model providers. Each one wraps its own wire format in a
 // Conversation; the loop that runs tools and asks again is shared.
 
-import type { AiProvider } from "@/lib/ai-models";
+import { geminiModelOrder, type AiProvider } from "@/lib/ai-models";
 import type { ToolDef } from "./tools";
 
 export interface ChatMessage {
@@ -29,6 +29,9 @@ export class UpstreamError extends Error {
   userMessage(): string {
     if (this.status === 401 || this.status === 403) {
       return `Your ${this.provider} API key was rejected. Check it in Settings.`;
+    }
+    if (this.status === 429 && this.provider === "Gemini" && /per ?day/i.test(this.detail)) {
+      return "You've used up today's free Gemini requests. They reset at midnight Pacific time.";
     }
     if (this.status === 429) {
       return `${this.provider} is rate-limiting this key. Try again in a moment.`;
@@ -68,11 +71,12 @@ export interface ChatSetup {
   tools: ToolDef[];
 }
 
-async function postJson<T>(provider: string, url: string, headers: Record<string, string>, body: unknown): Promise<T> {
+async function postJson<T>(provider: string, url: string, headers: Record<string, string>, body: unknown, signal?: AbortSignal): Promise<T> {
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...headers },
     body: JSON.stringify(body),
+    signal,
   });
   if (!res.ok) throw new UpstreamError(provider, res.status, await res.text());
   return (await res.json()) as T;
@@ -183,8 +187,72 @@ function openai({ apiKey, model, systemPrompt, messages, tools }: ChatSetup): Co
   };
 }
 
-function gemini({ apiKey, model, systemPrompt, messages, tools }: ChatSetup): Conversation {
+/** How long to wait on one Gemini model before moving on. */
+const GEMINI_TIMEOUT_MS = 30_000;
+
+/** After this many models stall on one message, only the quickest is still tried. */
+const MAX_STALLS = 2;
+
+/**
+ * Models that stalled lately, and when to try them again, so one slow spell is
+ * waited out once and not on every message. Being out of quota is not kept:
+ * Google says so at once, and asking is free.
+ */
+const STALL_REST_MS = 10 * 60_000;
+const restingUntil = new Map<string, number>();
+
+export function forgetStalls() {
+  restingUntil.clear();
+}
+
+/** Out of quota, retired or overloaded: another model on the same key may still answer. */
+const canSwitch = (status: number) => status === 429 || status === 404 || status >= 500;
+
+/**
+ * Asks the chosen model, then the others in turn while each is out of service.
+ * A model that failed is not asked again for the rest of the message, so the
+ * tool rounds after a switch stay with the model that answered.
+ */
+function geminiModels(chosen: string) {
+  let left = geminiModelOrder(chosen);
+  let stalls = 0;
+  let first: UpstreamError | null = null;
+
+  return async function ask<T>(send: (model: string, signal: AbortSignal) => Promise<T>): Promise<T> {
+    while (left.length > 0) {
+      const [model, ...rest] = left;
+      const skip = stalls >= MAX_STALLS || (restingUntil.get(model) ?? 0) > Date.now();
+      if (skip && rest.length > 0) {
+        left = rest;
+        continue;
+      }
+      try {
+        return await send(model, AbortSignal.timeout(GEMINI_TIMEOUT_MS));
+      } catch (err) {
+        const stalled = err instanceof Error && err.name === "TimeoutError";
+        const problem = stalled ? new UpstreamError("Gemini", 504, `${model} took too long`) : err;
+        if (!(problem instanceof UpstreamError)) throw err;
+        // A bad key or request fails the same way on any model. Once one model
+        // has failed, though, a backup refusing isn't a reason to stop.
+        if (!first && !canSwitch(problem.status)) throw problem;
+        console.warn(`[chat] ${model} could not answer: ${problem.status}`);
+        if (stalled) {
+          stalls += 1;
+          restingUntil.set(model, Date.now() + STALL_REST_MS);
+        }
+        first ??= problem;
+        left = rest;
+      }
+    }
+    // The earliest failure is about the model nearest the user's choice.
+    throw first ?? new Error("No Gemini model to ask");
+  };
+}
+
+function gemini({ apiKey, model: chosen, systemPrompt, messages, tools }: ChatSetup): Conversation {
   type Part = { text?: string; functionCall?: { name: string; args?: Record<string, unknown> } };
+  type Reply = { candidates?: { content?: { role: string; parts?: Part[] }; finishReason?: string }[] };
+  const ask = geminiModels(chosen);
   const history: { role: string; parts: unknown[] }[] = messages.map((m) => ({
     role: m.role === "assistant" ? "model" : "user",
     parts: [{ text: m.content }],
@@ -192,25 +260,29 @@ function gemini({ apiKey, model, systemPrompt, messages, tools }: ChatSetup): Co
 
   return {
     async next() {
-      const data = await postJson<{ candidates?: { content?: { role: string; parts?: Part[] }; finishReason?: string }[] }>(
-        "Gemini",
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-        // Key travels in a header, not the query string, so it can't land in
-        // request logs or proxies.
-        { "x-goog-api-key": apiKey },
-        {
-          system_instruction: { parts: [{ text: systemPrompt }] },
-          contents: history,
-          tools: [
-            {
-              functionDeclarations: tools.map((t) => ({
-                name: t.name,
-                description: t.description,
-                parameters: t.parameters,
-              })),
-            },
-          ],
-        },
+      const body = {
+        system_instruction: { parts: [{ text: systemPrompt }] },
+        contents: history,
+        tools: [
+          {
+            functionDeclarations: tools.map((t) => ({
+              name: t.name,
+              description: t.description,
+              parameters: t.parameters,
+            })),
+          },
+        ],
+      };
+      const data = await ask((model, signal) =>
+        postJson<Reply>(
+          "Gemini",
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+          // Key travels in a header, not the query string, so it can't land in
+          // request logs or proxies.
+          { "x-goog-api-key": apiKey },
+          body,
+          signal,
+        ),
       );
       const candidate = data.candidates?.[0];
       if (!candidate) throw new Error("No response from Gemini");
