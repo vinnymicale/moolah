@@ -77,7 +77,8 @@ Have a request? Open an issue on GitHub.
 ### Money in & out
 - **Monthly calendar** - each day shows its income/expense events and a projected end-of-day
   cash balance that accounts for upcoming/expected and recurring transactions, with low-balance
-  warnings. Days with many events expand into a full day view.
+  warnings. Days with many events expand into a full day view. Filter by account or type,
+  or show only what's expected but hasn't posted yet.
 
 [![Monthly calendar with projected balances](docs/screenshots/calendar.png)](docs/screenshots/calendar.png)
 
