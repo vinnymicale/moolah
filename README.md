@@ -212,7 +212,8 @@ Have a request? Open an issue on GitHub.
 - **AI assistant (optional)** - bring your own Anthropic, OpenAI, or Gemini API key (Settings) and
   chat with your finances: "how much did I spend on dining out last month?", "add a $15.99/month
   Netflix expense", "set a $500 grocery budget". The key is encrypted at rest and never sent to
-  the browser. Anything that would write data (adding a transaction, a recurring bill, or a
+  the browser. When a Gemini model is out of free requests, overloaded or too slow, the next one
+  is asked; Settings lists the order. Anything that would write data (adding a transaction, a recurring bill, or a
   budget) is staged and shown as a plain-English confirmation card first - nothing is saved until
   you approve it.
 

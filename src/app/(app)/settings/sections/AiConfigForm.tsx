@@ -3,16 +3,50 @@
 import { useState, useTransition } from "react";
 import { Check, Trash2 } from "lucide-react";
 import { updateAiConfigAction, clearAiConfigAction } from "@/actions/settings";
-import { MODEL_SUGGESTIONS, defaultModel, isAiProvider } from "@/lib/ai-models";
+import { MODEL_SUGGESTIONS, geminiModelOrder, isAiProvider, type AiProvider } from "@/lib/ai-models";
+
+/** What gets asked, in order. Follows the model box as it is typed in. */
+function ModelOrder({ models }: { models: string[] }) {
+  return (
+    <div>
+      <p className="label" id="ai-model-order">Order models are used</p>
+      <ol aria-labelledby="ai-model-order" className="divide-y divide-line rounded-lg border border-line">
+        {models.map((name, i) => (
+          <li key={name} className="flex items-baseline gap-3 px-3 py-2 text-sm">
+            <span className="w-4 text-right text-muted tabular-nums">{i + 1}</span>
+            <span className="min-w-0 flex-1 break-words font-mono">{name}</span>
+            {i === 0 && <span className="text-xs text-muted">First choice</span>}
+            {i > 0 && i === models.length - 1 && <span className="text-xs text-muted">Last resort</span>}
+          </li>
+        ))}
+      </ol>
+      <p className="mt-1 text-xs text-muted">
+        If a model is out of free requests, overloaded or too slow, the next one is asked. Each has its own daily
+        limit, which resets at midnight Pacific time.{" "}
+        <a
+          href="https://aistudio.google.com/rate-limit"
+          target="_blank"
+          rel="noreferrer noopener"
+          className="underline underline-offset-2"
+        >
+          See your usage
+        </a>
+      </p>
+    </div>
+  );
+}
 
 export function AiConfigForm({
   currentProvider,
   currentModel,
   hasKey,
+  defaultModels,
 }: {
   currentProvider: string | null;
   currentModel: string | null;
   hasKey: boolean;
+  /** Resolved on the server, where the env overrides are visible. */
+  defaultModels: Record<AiProvider, string>;
 }) {
   const [provider, setProvider] = useState(currentProvider ?? "anthropic");
   const [model, setModel] = useState(currentModel ?? "");
@@ -43,7 +77,7 @@ export function AiConfigForm({
   ];
 
   const suggestions = isAiProvider(provider) ? MODEL_SUGGESTIONS[provider] : [];
-  const placeholderModel = isAiProvider(provider) ? defaultModel(provider) : "";
+  const placeholderModel = isAiProvider(provider) ? defaultModels[provider] : "";
 
   const keyPlaceholder =
     provider === "anthropic"
@@ -102,6 +136,7 @@ export function AiConfigForm({
           Leave blank to use the default ({placeholderModel}). Any model name your key can access works here.
         </p>
       </div>
+      {provider === "gemini" && <ModelOrder models={geminiModelOrder(model.trim() || placeholderModel)} />}
       <div className="flex items-center gap-2">
         <button
           onClick={save}
